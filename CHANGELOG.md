@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.44.3 - The folder dialog can open at the project's folder when the page asks to authorize it
+
+On 30/11/2026, on the owner's second Mac, every Code-mode message failed with «pasta não autorizada — escolha a pasta do
+projeto pelo botão do app». There, `pastas-autorizadas.json` was `[]` and there were no project bindings: a project's
+folder comes from the server, so it exists on every computer of the person, while the fence (F-12) is per computer and
+grows only through the native dialog. The refusal was right, but the sentence pointed to a button the page did not show.
+shvia-web #788 adds «Autorizar esta pasta» to that error; this release lets it work in one step.
+
+- **`pickFolder(inicio)`:** the dialog opens at that folder when it is one; otherwise, as before, at the last folder
+  picked. It only positions the dialog: nothing is authorized until the person confirms a folder in it, the same gesture
+  as before.
+- **The fence's refusal of a `spawn`** now carries `codigo: pasta_nao_autorizada`, so the page recognises it without
+  matching the sentence. The sentence is unchanged, because pages before #788 still read it.
+
+Checked: `cargo test`, `clippy -D warnings` for Linux and `x86_64-pc-windows-gnu`, `prova:bump`, `prova:doc`.
+Not checked: the dialog on a Mac.
+
 ## 1.44.2 - The Mac build is universal, one app for Apple Silicon and Intel Macs
 
 On 27/11/2026 the owner asked to publish the Mac build for Intel too. Until 1.44.1 it was Apple Silicon only

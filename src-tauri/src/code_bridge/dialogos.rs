@@ -139,11 +139,15 @@ pub(super) fn grava_ultima_pasta(window: &WebviewWindow, chave: &str, dir: &std:
     }
 }
 
-pub(super) fn pick_folder(window: &WebviewWindow, req: String) {
+pub(super) fn pick_folder(window: &WebviewWindow, req: String, v: &serde_json::Value) {
     use tauri_plugin_dialog::DialogExt;
     let win = window.clone();
     let mut dialogo = window.app_handle().dialog().file();
-    if let Some(dir) = ultima_pasta(window, "pasta") {
+    // 1.44.3: the page may name the folder to open at, for "Autorizar esta pasta" (a project whose folder exists on
+    // this computer but was never picked here). It only positions the dialog: nothing is authorized until the person
+    // confirms a folder in it, and a name that is not a folder falls back to the last one picked.
+    let inicio = v.get("inicio").and_then(|x| x.as_str()).map(PathBuf::from).filter(|p| p.is_dir());
+    if let Some(dir) = inicio.or_else(|| ultima_pasta(window, "pasta")) {
         dialogo = dialogo.set_directory(dir);
     }
     dialogo.pick_folder(move |path| {
