@@ -501,6 +501,10 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
   literally, so `../x` or `:(top)x` from an authorized subfolder no longer reach the rest of the
   repository. A project that is a subfolder of a repository lists only its own changes, and their
   diffs open (they came back empty before).
+  Since `1.45.1` the fence's refusal of a `spawn` carries `codigo: pasta_nao_autorizada`, and `pickFolder(inicio)`
+  opens the dialog at a folder the page names, so the page can offer «Autorizar esta pasta» on a computer where the
+  project's folder (it comes from the server) was never picked (shvia-web #788). Naming a folder only positions the
+  dialog: the fence still grows only when the person confirms a folder in it.
 - 🔒 **The runner stops being the back door** (`1.4.0`, F-13, **ADR-032**): the
   `claude-runner` policy became a testable module (`politica.mjs`), `WebFetch`/`WebSearch` left
   the read-only set, and `preToolUse` delegates to one decision function.

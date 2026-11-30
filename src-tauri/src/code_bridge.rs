@@ -299,7 +299,7 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
         }
         "bindAgentOwner" | "clearAgentOwner" | "saveAgentResumeState" | "spawn" | "send" | "kill" | "sessions" | "attach" =>
             local_agent_action(window, &req, &v, action),
-        "pickFolder" => pick_folder(window, req),
+        "pickFolder" => pick_folder(window, req, &v),
         "pickFiles" => pick_files(window, req),
         // The agent's device commands (ADR-039): the tray switch, the closed list and the
         // per-command consent all live in `aparelho.rs`, none of them in the page.

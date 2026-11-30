@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.45.2 - Move etherparse to 0.21.1 in the capture sidecar, past RUSTSEC-2026-0596
+
+RustSec published RUSTSEC-2026-0596 on 30/11/2026: etherparse before 0.21.1 can read out of bounds when it iterates over the
+IPv6 extension headers of a laxly parsed packet. The capture sidecar (`src-tauri/traffic-capture`) had 0.21.0, so `cargo deny`
+failed the "Provas" job of the PR that carries the commit below, and fails master the same way. The sidecar's lock now takes
+0.21.1, the file of Dependabot's #255, landed here as part of a versioned commit and not as a merge of that PR (the rule from
+1.6.35, `docs/build.md`, "Dependabot"). No advisory exception was added.
+
+Checked: with master's lock the local `cargo deny check advisories` of the sidecar reports RUSTSEC-2026-0596; with this one it
+passes, for the sidecar and for the app crate. The sidecar's 23 tests pass, linked against the system libpcap. Whether the
+sidecar could reach the affected path was not assessed: the upgrade removes the question.
+
+## 1.45.1 - The folder dialog can open at the project's folder when the page asks to authorize it
+
+On 30/11/2026, on the owner's second Mac, every Code-mode message failed with «pasta não autorizada — escolha a pasta do
+projeto pelo botão do app». There, `pastas-autorizadas.json` was `[]` and there were no project bindings: a project's
+folder comes from the server, so it exists on every computer of the person, while the fence (F-12) is per computer and
+grows only through the native dialog. The refusal was right, but the sentence pointed to a button the page did not show.
+shvia-web #788 adds «Autorizar esta pasta» to that error; this release lets it work in one step.
+
+- **`pickFolder(inicio)`:** the dialog opens at that folder when it is one; otherwise, as before, at the last folder
+  picked. It only positions the dialog: nothing is authorized until the person confirms a folder in it, the same gesture
+  as before.
+- **The fence's refusal of a `spawn`** now carries `codigo: pasta_nao_autorizada`, so the page recognises it without
+  matching the sentence. The sentence is unchanged, because pages before #788 still read it.
+
+Checked: `cargo test`, `clippy -D warnings` for Linux and `x86_64-pc-windows-gnu`, `prova:bump`, `prova:doc`.
+Not checked: the dialog on a Mac.
+
 ## 1.45.0 - Code mode sessions with the Claude engine reach the person's ai-memory through the hooks its installer wrote
 
 On 30/11/2026 the owner agreed that Code mode sessions should reach ai-memory when it is installed on the machine. The

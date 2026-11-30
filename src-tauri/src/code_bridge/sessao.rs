@@ -726,7 +726,11 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             window,
             req,
             false,
-            serde_json::json!({ "error": "pasta não autorizada — escolha a pasta do projeto pelo botão do app" }),
+            // `codigo` (1.45.1): the page offers "Autorizar esta pasta" on it instead of matching the sentence.
+            serde_json::json!({
+                "error": "pasta não autorizada — escolha a pasta do projeto pelo botão do app",
+                "codigo": "pasta_nao_autorizada",
+            }),
         );
     }
     // Motor: "gateway" (anna, default) ou "claude" (claude-runner — Claude Code
