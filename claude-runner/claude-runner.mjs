@@ -231,6 +231,18 @@ const APROVACAO = (() => {
  */
 const RUN = opcoesDaRun(argOf);
 
+// ai-memory (ADR-053): the session events go to the person's ai-memory exactly as their own
+// Claude Code would send them — the native hook entries the ai-memory installer wrote into
+// `$CLAUDE_CONFIG_DIR/settings.json` (or `~/.claude/settings.json`), replayed as SDK hooks because
+// `settingSources: []` keeps that file out. Read once per process; nothing wired → no hooks and the
+// runner behaves as before. Capture only: the callbacks decide nothing and add no context.
+// This process is the Code mode session, so its exit is the session's end (`SessionEnd`, which the
+// SDK does not fire for callback hooks; see `createAiMemory`).
+const { createAiMemory, discoverAiMemory, mergeHooks } = await import("./ai-memory.mjs");
+const AI_MEMORY = createAiMemory(discoverAiMemory());
+const AI_MEMORY_HOOKS = AI_MEMORY.hooks;
+process.on("exit", () => AI_MEMORY.end());
+
 // ------------------------------------------------- paradas pendentes (id → resolve)
 // The same design as `pendingGates`: the stdin reader resolves by `id`. Ids are `s-N`,
 // so they never collide with a tool_use_id. The stdin reader looks here FIRST, because
@@ -554,12 +566,12 @@ async function runTurn(text, images, plano = false) {
     includePartialMessages: true, // deltas de texto via stream_event
     permissionMode: "default",
     settingSources: [],           // NÃO herda ~/.claude/settings.json do usuário
-    hooks: {
+    hooks: mergeHooks({
       PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
       // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
       // as before and no `stop_request` ever leaves this process.
       ...(RUN.parada ? { Stop: [{ hooks: [stopHook] }] } : {}),
-    },
+    }, AI_MEMORY_HOOKS), // ai-memory capture, after ours and never deciding (ADR-053)
     // The run's cost cap, straight to the SDK. A hit cap comes back as `error_max_budget_usd`, which
     // `traduzirMensagem` turns into `warn` + `turn_done`. The SDK counts the SESSION's cost against it
     // (the cost is restored on `resume`), so the cap is added to what the session had already cost when

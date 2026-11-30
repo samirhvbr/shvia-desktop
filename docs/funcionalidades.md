@@ -696,6 +696,13 @@ through the manager that installed it, read from its real path (`brew upgrade --
 version is announced once. An update is told with both versions, a failure once per newest version with the command to run.
 `SHVIA_CODEX_AUTO=0` turns it off. Code in `src-tauri/src/code_bridge/codex_em_dia.rs`, decision in ADR-051.
 
+**1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
+wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
+`~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,
+detached, the callback returning `{}` at once (capture only). It stands in for the `SessionStart`/`SessionEnd` the SDK does
+not fire. Nothing wired, nothing changes; `SHVIA_AI_MEMORY=0` turns it off. Code in `claude-runner/ai-memory.mjs`,
+decision in ADR-053.
+
 ## Phase 8 — reaching the app from anywhere (1.10.0)
 
 **1.10.0 — the quick window and `shvia://`.** `Ctrl+Shift+Espaço` (`⌘⇧Espaço`) shows a small

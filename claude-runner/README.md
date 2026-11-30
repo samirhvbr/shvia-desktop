@@ -85,6 +85,30 @@ pessoal do usuário de auto-aprovar). Leitura (`Read`/`Glob`/…) = auto; o rest
 `gate_request` (bloqueia) → decisão do card → `allow`/`deny`. O `gate_request.id`
 é o `tool_use_id` real (casa com o `tool_result`).
 
+## ai-memory capture (1.45.0)
+
+`settingSources: []` also keeps out the hooks that `ai-memory install-hooks --agent claude-code`
+writes into the person's Claude Code settings, so until 1.44 no Code mode session reached their
+ai-memory. The runner now replays those hooks itself
+([ADR-053](../docs/decisoes.md#adr-053--code-mode-sessions-reach-the-persons-ai-memory-through-the-hooks-its-installer-wrote)):
+
+- **Discovery.** At start it reads the settings file Claude Code would read for this process
+  (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`) and takes, per event, the
+  first **native** ai-memory entry: `<…/ai-memory> [--data-dir D] hook --event E --agent claude-code …`.
+  Bin, data dir, server URL and flags are the installer's. Nothing else of that file is used.
+  Refused: the legacy `.sh` hooks (they need Claude Code's environment), an entry with
+  `--auth-token` on its command line, anything that needs a shell (`;`, `|`, a variable other than
+  `$HOME`), and an executable that is not on disk. No entry → no hooks, no change.
+- **Forwarding.** Each event runs that command with the event JSON on stdin, detached, and the hook
+  returns `{}` at once: it never decides, never adds context and never waits. The payload goes through
+  a `0600` temporary file removed right after the spawn; nothing is logged.
+- **Session start and end.** The SDK (0.3.329) fires no `SessionStart`/`SessionEnd` for callback
+  hooks, so the runner sends a `SessionStart` before the first event of a new session and a
+  `SessionEnd` when its process exits. A real one from a later SDK replaces the stand-in.
+- `SHVIA_AI_MEMORY=0` in the runner's environment turns it off.
+
+Module: `ai-memory.mjs`, proved by `ai-memory.test.mjs`.
+
 ## Approval levels, plan turns and the other flags
 
 `--aprovacao manual|edit|auto` (default `manual`) mirrors `anna`'s three levels; the SDK's
