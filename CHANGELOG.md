@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.45.3 - Land the four dependency updates Dependabot proposed on 30/11/2026
+
+Dependabot opened five PRs on 30/11/2026. Four land here as part of one versioned commit, never as a merge of the PR (the rule
+from 1.6.35, `docs/build.md`, "Dependabot"). The fifth, #255 (`etherparse` 0.21.1 in the capture sidecar), already landed in
+1.45.2. The changes are the PRs' own files, taken from their branches; outside the app's version lines, each file is
+identical to its PR's. No two of the four touch the same file. On the four PRs, the "Provas" job failed only on
+RUSTSEC-2026-0596 in `etherparse` 0.21.0, which 1.45.2 fixes.
+
+- **`@anthropic-ai/claude-agent-sdk` 0.3.332 in the Claude runner (#252).** Its changelog (0.3.330 to 0.3.332) changes
+  `Query.setPermissionMode()`, `rewindFiles()`, `listSessions()`, `stopTask()`, task notifications and tool result metadata,
+  and adds a `system/informational` message and a `PreSkillShellCommand` hook event. The runner calls none of those APIs, and
+  its translator keeps only the `init` system message, so the new message is dropped. Measured with 0.3.332 installed:
+  `prova:cd` (the real runner and SDK against a local stand-in for the API), `prova:politica` (151 passed), `prova:runner`,
+  `prova:runner-version` and `claude-runner/ai-memory.test.mjs` (3 passed).
+  - The runner's lockfile keeps its own `version` at 1.44.2: `scripts/sync-version.mjs` does not carry
+    `claude-runner/package-lock.json`.
+- **`vite` 8.4.0 at the root (#251):** the range in `package.json` and the lock, which drops `@emnapi/*`,
+  `@napi-rs/wasm-runtime`, `@tybys/wasm-util` and `tslib` and adds `napi-windows-process-start-time`. `npm run build` passes.
+- **`sha2` 0.11.2 in the app (#254)**, in `src-tauri/Cargo.lock` only.
+- **`EmbarkStudios/cargo-deny-action` 2.1.4 (#253)**, the pinned commit and its comment in both `cargo deny` steps of
+  `.github/workflows/ci.yml`.
+
 ## 1.45.2 - Move etherparse to 0.21.1 in the capture sidecar, past RUSTSEC-2026-0596
 
 RustSec published RUSTSEC-2026-0596 on 30/11/2026: etherparse before 0.21.1 can read out of bounds when it iterates over the
