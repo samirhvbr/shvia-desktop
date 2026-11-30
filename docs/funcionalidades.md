@@ -186,6 +186,9 @@ The first long runs on the owner's Mac (30/10 and 02/11/2026) found what a Linux
   state and report, so it stops reading RUNNING on the site. Its `context_sha256` is the sha256 of `null`; this app checks only that it is
   64 hex characters. It also carries 1.2.56, which reads the run record up to 64 MiB in both exports and exports a run that stopped before
   its first test.
+- **Engine 1.2.58 (1.45.6)** keeps a completed run's result when the run is resumed: the status, the end time and the scan
+  results stay until a new `finish_scan` replaces them. Until 1.2.57 every resume reopened the record first, so a resume that only
+  looked, or died, left a finished run `running` with no summary for good, and `savePentestReport()` then wrote a PDF without it.
 - **Open Docker (1.39.0)**: on a Mac whose Docker is installed and not answering, `pentestPreflight().docker.canOpen` is `true`
   and `pentestOpenDocker()` hands Docker Desktop to the system (`/usr/bin/open` with the app's own path). It asks Docker first,
   launches only for a daemon that verifiably does not answer, and answers `starting` for 45 s afterwards instead of launching
