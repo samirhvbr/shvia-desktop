@@ -59,6 +59,9 @@ const opt = (n) => {
 // --publish` passes `--exigir-ultima`; a build that is not published is not asked. The latest Release is read from the
 // public GitHub API. Not being able to read it refuses too (a check that passes when it cannot look is not a check);
 // `SHVIA_ANNA_ANTIGO_OK=1` publishes an older anna on purpose, and says so.
+// Since 1.45.4 the flag also requires an anna at all: a publish that finds none stops (see the absence branch
+// below), and `SHVIA_ANNA_ANTIGO_OK` does not waive that. `./build-local.sh --publish --no-anna` never runs this
+// script, so it stays the deliberate way to publish without the engine.
 const EXIGIR_ULTIMA = args.includes("--exigir-ultima");
 
 async function ultimaReleaseDoAnna() {
@@ -169,6 +172,16 @@ if (args.includes("--reuse-check")) {
   if (atras) recusa(atras);
 
   if (!achado) {
+    // 🔴 (1.45.4) A publish does not reuse a bundle with no anna when none is found either. Exit 3, not 0 or 1:
+    // build-local.sh reuses only on 0, which would upload this bundle without the engine, and sends every other code to
+    // the rebuild path, whose first engine step is the staging below. It refuses the same absence before `tauri build`,
+    // so nothing is compiled. Only the rebuild's preamble runs first: preflight, the updater-key check, `npm ci`,
+    // `version:sync`, the removal of the old bundle and, on a Mac, the signing setup, which stops the build first,
+    // with its own message, if its credentials are missing. 3 is this mode's "rebuild, reason on stdout", so the
+    // [reuso] line already says why.
+    if (EXIGIR_ULTIMA && !temBundle) {
+      recusa("the bundle on disk has no anna and none was found (--anna, $SHVIA_ANNA_BIN, PATH); a published build must carry it");
+    }
     console.log(`anna in the bundle: ${vBundle ?? "none"} (no other anna found)`);
     process.exit(0);
   }
@@ -197,10 +210,13 @@ if (achado?.pedido && !existsSync(origem)) {
   process.exit(1);
 }
 
-// Ausência NÃO é erro de build. O app continua funcionando sem o `anna`
-// empacotado — o `resolve_bin()` ainda procura no PATH em runtime, que é o
-// comportamento de antes deste item. Derrubar o build aqui transformaria "não
-// consegui melhorar a adoção" em "não consegui empacotar o app".
+// In a build that is not published, absence is NOT a build error. The app still works without a bundled `anna`:
+// `resolve_bin()` looks on PATH at run time, which is how it worked before item D5, and failing the build here would
+// turn "could not improve adoption" into "could not package the app".
+// 🔴 (1.45.4) A PUBLISHED build must carry it. The Mac 1.45.0 was published from a Mac with no anna installed: this
+// branch warned and exited 0, the warning scrolled by in a long log, and the app went up with no Code engine. With
+// --exigir-ultima, which only `build-local.sh --publish` passes, absence stops the build. `--no-anna` never runs this
+// script, so it stays the one deliberate way to publish without the engine.
 if (!origem || !existsSync(origem)) {
   // 🔴 (1.6.24) The destination is gitignored and PERSISTS between builds: an `anna` staged by
   // an earlier build stayed in src-tauri/binaries/, and `externalBin` bundled it while the line
@@ -210,6 +226,15 @@ if (!origem || !existsSync(origem)) {
   if (existsSync(velho)) {
     rmSync(velho);
     console.warn(`[stage-anna] removido o anna de um build anterior: ${velho}`);
+  }
+  if (EXIGIR_ULTIMA) {
+    console.error("[stage-anna] no anna found, and a published build must carry it: this one would ship without the Code engine.");
+    console.error("            Looked in --anna, then $SHVIA_ANNA_BIN, then PATH; none of them gave an anna.");
+    console.error("            Three ways out:");
+    console.error("              install it with shvia-code's install.sh:  cd ../shvia-code && ./install.sh");
+    console.error("              name it:                                  ./build-local.sh --publish --anna /path/to/anna");
+    console.error("              publish without it, on purpose:           ./build-local.sh --publish --no-anna");
+    process.exit(1);
   }
   console.warn("[stage-anna] `anna` não encontrado — o app sai SEM o motor empacotado.");
   console.warn("            Quem instalar precisará instalá-lo à mão (o Modo Code fica indisponível até lá).");
@@ -241,8 +266,9 @@ if (!versao) {
  * que parece completo.** Por isso derruba o build em vez de avisar — aviso em log
  * de build é o que ninguém lê, e a falha some dentro de um app que instala bem.
  *
- * Ausência do `anna` continua NÃO sendo erro (acima): lá o Modo Code fica
- * declaradamente indisponível. Aqui ele ficaria disponível e quebrado, que é pior.
+ * In a build that is not published, a missing `anna` is still NOT an error (above): Code
+ * mode is then declaredly unavailable. Here it would be available and broken, which is
+ * worse. A published build refuses a missing one too, since 1.45.4.
  *
  * Ao subir este piso, escreva o PORQUÊ — qual defeito a versão nova conserta.
  */

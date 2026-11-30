@@ -1,5 +1,61 @@
 # Changelog
 
+## 1.45.4 - A published Desktop build refuses to ship without anna
+
+The Mac 1.45.0 was published without anna, the Code engine: its app has only `shvia-desktop` and `traffic-capture` in
+`Contents/MacOS`, where the 1.43.3, 1.44.1 and 1.44.2 Mac apps also had `anna`. It was built on a Mac with no anna
+installed. For a missing anna, `scripts/stage-anna.mjs` printed «anna não encontrado — o app sai SEM o motor
+empacotado» and exited 0, `scripts/stage-mac-universal.mjs` then removed any Intel or universal anna without a word, and
+`build-local.sh --publish` uploaded the bundle. The warning scrolled by in a long log. `--exigir-ultima` (1.44.1) refused
+an anna older than the latest shvia-code Release, but not a missing one, and `--reuse-check` answered «anna in the bundle:
+none (no other anna found)» with exit 0, so a publish could also reuse a bundle like that.
+
+- **The staging refuses the absence when publishing.** With `--exigir-ultima`, which only `./build-local.sh --publish`
+  passes, finding no anna (`--anna`, then `$SHVIA_ANNA_BIN`, then PATH) exits 1 and names three ways out: install it
+  with shvia-code's `install.sh`, name it with `--anna <path>`, or publish without it on purpose with `--no-anna`.
+- **A publish does not reuse a bundle with no anna** when none is found either: `--reuse-check --exigir-ultima` answers
+  exit 3. `build-local.sh` reuses only on 0 and rebuilds on any other code, and the staging on the rebuild path refuses
+  the absence before `tauri build` compiles anything. Exit 0 would have uploaded the bundle. 3 is the mode's documented
+  "rebuild, reason on stdout", so the `[reuso]` line says why. The rebuild's preamble still runs first: preflight,
+  updater-key check, `npm ci`, `version:sync`, the removal of the old bundle and, on a Mac, the signing setup, which
+  stops the build first, with its own message, if its credentials are missing.
+- **A Mac publish checks the app that goes up.** `verify_macos_anna` runs in `publish_release` right after the `lipo`
+  check and before the `scp`. The `.app` inside the `.app.tar.gz` (or the `.app` when there is no tarball) must have
+  `Contents/MacOS/anna`, with `arm64 x86_64` on the universal build, unless `--no-anna`. It covers the reuse path too,
+  and would have refused 1.45.0.
+- **Unchanged:**
+  - a build that is not published still goes on without anna with the same warning, and its `--reuse-check` still
+    answers 0;
+  - `--no-anna` still skips `stage-anna` and is the deliberate way to publish without the engine;
+  - `build-local.ps1` (Windows) has no `--publish` and does not pass the flag;
+  - Linux gets the staging and reuse refusals, but no pre-upload check of its packages.
+- `docs/build.md`, an update to ADR-021 in `docs/decisoes.md` and the header of `build-local.sh` say a published build
+  carries anna.
+
+Proven on Linux, without network (no case reaches the GitHub API, because no anna is found):
+- `prova:sem-anna`, with a PATH that reaches no anna:
+  - the staging exits 0 without the flag and 1 with it, naming `--anna`, `$SHVIA_ANNA_BIN`, PATH, `install.sh` and
+    `--no-anna`;
+  - `--reuse-check` answers 0 without the flag and 3 with it, and a publish from a machine with no anna that reuses
+    a bundle carrying one still reuses it;
+  - `build-local.sh` sets `ANNA_EXIGIR_ULTIMA` on `--publish` and passes it to all four `stage-anna.mjs` calls, the
+    two `--reuse-check` and the two staging ones. On Linux nothing else stands between a publish and an upload
+    without anna, and the cases above pass the flag by hand;
+  - the real `verify_macos_anna`, cut out of `build-local.sh`, runs against a `.app.tar.gz` made by the prova, with a
+    stand-in `lipo`. The 1.45.0 app (no anna) and an anna with only the arm64 slice are refused; anna with both slices,
+    `--no-anna` and a build off a Mac pass;
+  - `publish_release` calls it before the `scp`.
+- `prova:reuso`: the real `can_reuse_build`, with no anna in the bundle and a PATH that reaches none, reuses the bundle
+  without the flag and rebuilds with it, printing why.
+- Reversal: with `scripts/stage-anna.mjs` back at 1.45.3, the three new cases about the refusal fail (exit 0 twice, and
+  a reused bundle), and the two about the unchanged local build still pass. `prova:sem-anna` also fails with
+  `build-local.sh` back at 1.45.3, with the call removed from `publish_release`, with the check always passing, with
+the flag dropped from the two staging calls, with `ANNA_EXIGIR_ULTIMA` never set on `--publish`, and with the reuse
+refusal no longer limited to a bundle that has no anna.
+
+Not measured: a real Mac publish. `verify_macos_anna` ran only here, with GNU `tar` and a stand-in `lipo`, never with
+the Mac's `tar` and `lipo`, and no build or publish ran.
+
 ## 1.45.3 - Land the four dependency updates Dependabot proposed on 30/11/2026
 
 Dependabot opened five PRs on 30/11/2026. Four land here as part of one versioned commit, never as a merge of the PR (the rule

@@ -21,7 +21,9 @@
  *  3. the engine (1.35.4) — the real `can_reuse_build`, cut out of the script and run in a temp tree
  *     with stand-in `anna` binaries, refuses the reuse when `--anna` names another version than the
  *     bundle's, or PATH has a newer one, and keeps it otherwise. Before 1.35.4 the owner's Mac
- *     reused 1.35.3 with `--anna` 0.15.3 and the bundle kept its older engine;
+ *     reused 1.35.3 with `--anna` 0.15.3 and the bundle kept its older engine. Since 1.45.4 a
+ *     publish (`ANNA_EXIGIR_ULTIMA`) with no anna in the bundle and none anywhere is not reused
+ *     either, while the same run that is not published still is;
  *  4. the rest of the run's choices (1.38.13) — the same `can_reuse_build`: `--bundles` must be what
  *     the bundle on disk recorded, `--no-pentest`/`--no-traffic` need no staged sidecar of theirs, a
  *     default run needs the capture sidecar, and the Pentest engine staged must have the SHA-256 of
@@ -29,7 +31,7 @@
  *     1.38.13 a reused bundle ignored all four.
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, utimesSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, rmSync, symlinkSync, utimesSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join, posix, relative, resolve, sep } from "node:path";
@@ -152,14 +154,22 @@ if (process.platform !== "win32") {
   /**
    * One run of can_reuse_build. `prepara(dir)` stages what the case needs, `vars(dir)` are the run's flags over a run
    * that asks for no sidecar at all, and `confere(dir)` looks at the tree before it is removed. Returns the output.
+   * `noAnnaAnywhere` leaves PATH with only the tools can_reuse_build and stage-anna call, linked into the case's bin/, so
+   * an anna installed on this machine cannot be found.
    */
-  function reusaria({ prepara = () => {}, vars = () => ({}), confere = () => {} } = {}) {
+  function reusaria({ prepara = () => {}, vars = () => ({}), confere = () => {}, noAnnaAnywhere = false } = {}) {
     const dir = mkdtempSync(join(tmpdir(), "shvia-reuso-"));
     try {
       mkdirSync(join(dir, "scripts"));
       mkdirSync(join(dir, "src-tauri/binaries"), { recursive: true });
       mkdirSync(join(dir, "src-tauri/target/release/bundle/deb"), { recursive: true });
       mkdirSync(join(dir, "bin"));
+      if (noAnnaAnywhere) {
+        for (const t of ["bash", "node", "rustc", "which", "tr", "find", "awk", "ls", "cat", "sha256sum", "shasum"]) {
+          const where = execFileSync("bash", ["-c", `command -v ${t} || true`], { encoding: "utf8" }).trim();
+          if (where.startsWith("/")) symlinkSync(where, join(dir, "bin", t));
+        }
+      }
       for (const f of ["stage-anna.mjs", "stage-pentest.mjs", "pentest-bundling.mjs"]) copyFileSync(join(RAIZ, "scripts", f), join(dir, "scripts", f));
       copyFileSync(join(RAIZ, "pentest-engine.json"), join(dir, "pentest-engine.json"));
       writeFileSync(join(dir, "version.md"), "9.9.9\n");
@@ -179,7 +189,7 @@ if can_reuse_build; then printf 'REUSA|%s|%s' "$REUSE_ANNA" "$REUSE_PENTEST"; el
       const out = execFileSync("bash", ["-c", script], {
         cwd: dir, encoding: "utf8",
         // The cache too: a check that downloaded would show here as a download, never in the real cache.
-        env: { ...process.env, PATH: `${join(dir, "bin")}:${process.env.PATH}`, XDG_CACHE_HOME: join(dir, "cache"),
+        env: { ...process.env, PATH: noAnnaAnywhere ? join(dir, "bin") : `${join(dir, "bin")}:${process.env.PATH}`, XDG_CACHE_HOME: join(dir, "cache"),
           SHVIA_ANNA_BIN: "", SHVIA_PENTEST_BIN: "", SHVIA_BUNDLE_PENTEST_ON_MAC: "" },
       });
       confere(dir);
@@ -224,6 +234,21 @@ if can_reuse_build; then printf 'REUSA|%s|%s' "$REUSE_ANNA" "$REUSE_PENTEST"; el
     });
     casosAnna++;
     julga(c.porque, c.reusa, out);
+  }
+  // 3b. 🔴 (1.45.4) No anna in the bundle and none anywhere: no --anna, no $SHVIA_ANNA_BIN, none on PATH, the build Mac
+  // of 1.45.0. A run that is not published reuses that bundle, as before. A publish (`ANNA_EXIGIR_ULTIMA`) does not: it
+  // goes to the rebuild path, whose staging refuses the absence before compiling, and the reuse line says why.
+  for (const [flag, reuses, why] of [
+    ["", true, "a run that is not published, with no anna in the bundle nor anywhere, reuses it as before"],
+    ["--exigir-ultima", false, "a publish with no anna in the bundle nor anywhere must not reuse the bundle"],
+  ]) {
+    const out = reusaria({ noAnnaAnywhere: true, vars: () => ({ NO_ANNA: 0, ANNA_EXIGIR_ULTIMA: flag }) });
+    casosAnna++;
+    julga(why, reuses, out);
+    if (!reuses && !out.includes("a published build must carry it")) {
+      falhas++;
+      console.error(`🔴 ${why}: the reason the build prints does not say why: ${out}`);
+    }
   }
 
   // 4. The rest of the run's choices (1.38.13).
