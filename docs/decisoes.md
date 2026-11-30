@@ -3328,3 +3328,69 @@ reaching an Intel Mac through the updater installs an app that does not start th
 - Pentest stays Apple Silicon only: there is no Intel Mac engine. On an Intel Mac the app offers none to install.
 - No change on the server. The download page labels a file by the architecture in its name, so `universal` needs to be
   one of the names it knows (shvia-site `public/js/download.js`).
+
+---
+
+## ADR-053 — Code mode sessions reach the person's ai-memory through the hooks its installer wrote
+
+- **Date:** 30/11/2026 · **Status:** **Accepted**, by the owner's "sim" in the session to the proposal "the runner
+  forwards the events through the native `ai-memory hook` client, only when ai-memory exists on the machine". Narrows the
+  open question that [ADR-040](#adr-040--the-app-installs-the-runners-it-needs-not-only-updates-them) left about
+  `ai-memory`; it does not install anything.
+
+### Context
+
+The owner's agents (Claude Code, Codex, OpenCode, Grok) record their sessions in a self-hosted ai-memory server through
+the hooks `ai-memory install-hooks` writes into each agent's configuration. The Claude runner starts the Agent SDK with
+`settingSources: []`, on purpose: the permission policy is a `PreToolUse` hook of ours alone, and the person's settings
+must not auto-approve anything. The same line keeps out their ai-memory hooks, so a Code mode session in the app never
+reached ai-memory. Measured on 30/11/2026 on the owner's Linux workstation: hooks wired in `~/.claude-pessoal` and
+`~/.claude-blue3`, and nothing from the app on the server. The Codex runner does not have this problem: it starts
+`codex app-server`, which reads `~/.codex/hooks.json` like the CLI.
+
+### Decision
+
+The Claude runner replays the person's **own** ai-memory hooks as programmatic SDK hooks (`claude-runner/ai-memory.mjs`):
+
+- It reads the settings file the Claude Code client would read for the same process (`$CLAUDE_CONFIG_DIR/settings.json`,
+  else `~/.claude/settings.json`, so each account profile gets its own wiring) and takes, per event, the first native
+  entry `<…/ai-memory> [--data-dir D] hook --event E --agent claude-code …`. Executable, data dir, server URL and flags
+  are what the installer wrote; the app has no ai-memory setting, URL or token of its own.
+- It runs that command, detached, with the event JSON on stdin, and the callback returns `{}` at once: capture only,
+  no decision, no added context, no waiting. A missing or failing client loses the event and nothing else.
+- The Agent SDK fires no `SessionStart`/`SessionEnd` for callback hooks (0.3.329, measured), so the runner sends a
+  `SessionStart` before the first event of a new session id and a `SessionEnd` when its process exits — one runner
+  process is one Code mode session. Without them the server would hold every app session as unfinished.
+- `SHVIA_AI_MEMORY=0` turns it off.
+
+### What this does NOT do
+
+- **It does not install or configure ai-memory.** Without the installer's native Claude Code hooks there is nothing to
+  replay and the runner behaves as before. Installing ai-memory from the app stays outside, as ADR-040 left it.
+- **It does not read anything else from the settings file**: not its permissions, not its other hooks. The policy is
+  still the runner's alone.
+- **It does not handle credentials.** The native client reads its own token file; an entry carrying `--auth-token` on
+  its command line is refused rather than copied to another argv, and the payload goes through a `0600` file that is
+  removed right after the spawn.
+- **It does not replay the legacy shell hooks** (`hooks/claude-code/*.sh`): they take the server URL and token from the
+  Claude Code process environment, which the app does not reproduce.
+- **It does not bring memory into the session.** A briefing at session start, or context per prompt, would change what
+  the model sees and needs its own decision.
+
+### Consequences
+
+- On a machine where ai-memory is wired for Claude Code, app sessions appear on the server like terminal ones
+  (`agent_kind` `claude-code`, the project resolved from the session's folder). Measured: a two-turn session gave
+  session-start, two prompts, a Bash pre/post pair, two stops and session-end.
+- A command that needs a shell is not reused. The installer writes a plain command; a hand-edited one has to be
+  reinstalled with `ai-memory install-hooks --agent claude-code --apply` to be picked up.
+- A runner killed instead of exiting sends no `SessionEnd`, as with a Claude Code process that is killed.
+
+### Alternatives
+
+- **`settingSources: ["user"]` with the policy hook still first.** It would bring the hooks, and also the person's
+  permission rules, MCP servers and every other hook into a session whose policy must be ours alone.
+- **An ai-memory setting in the app (URL + token).** A second copy of the configuration, and a credential the app would
+  have to keep; the installer's own entries are already the person's choice.
+- **Call ai-memory's HTTP endpoint from the runner.** Re-implements the client: its spool, retries, redaction and
+  project identity.
