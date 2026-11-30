@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.44.4 - Move etherparse to 0.21.1 in the capture sidecar, past RUSTSEC-2026-0596
+## 1.45.2 - Move etherparse to 0.21.1 in the capture sidecar, past RUSTSEC-2026-0596
 
 RustSec published RUSTSEC-2026-0596 on 30/11/2026: etherparse before 0.21.1 can read out of bounds when it iterates over the
 IPv6 extension headers of a laxly parsed packet. The capture sidecar (`src-tauri/traffic-capture`) had 0.21.0, so `cargo deny`
@@ -12,7 +12,7 @@ Checked: with master's lock the local `cargo deny check advisories` of the sidec
 passes, for the sidecar and for the app crate. The sidecar's 23 tests pass, linked against the system libpcap. Whether the
 sidecar could reach the affected path was not assessed: the upgrade removes the question.
 
-## 1.44.3 - The folder dialog can open at the project's folder when the page asks to authorize it
+## 1.45.1 - The folder dialog can open at the project's folder when the page asks to authorize it
 
 On 30/11/2026, on the owner's second Mac, every Code-mode message failed with «pasta não autorizada — escolha a pasta do
 projeto pelo botão do app». There, `pastas-autorizadas.json` was `[]` and there were no project bindings: a project's
@@ -28,6 +28,24 @@ shvia-web #788 adds «Autorizar esta pasta» to that error; this release lets it
 
 Checked: `cargo test`, `clippy -D warnings` for Linux and `x86_64-pc-windows-gnu`, `prova:bump`, `prova:doc`.
 Not checked: the dialog on a Mac.
+
+## 1.45.0 - Code mode sessions with the Claude engine reach the person's ai-memory through the hooks its installer wrote
+
+On 30/11/2026 the owner agreed that Code mode sessions should reach ai-memory when it is installed on the machine. The
+Claude runner starts the Agent SDK with `settingSources: []`, which keeps the person's permission rules out and, with
+them, the hooks `ai-memory install-hooks --agent claude-code` writes; no app session ever reached the server
+([ADR-053](docs/decisoes.md#adr-053--code-mode-sessions-reach-the-persons-ai-memory-through-the-hooks-its-installer-wrote)).
+
+- `claude-runner/ai-memory.mjs` reads the settings file Claude Code would read for the runner's process
+  (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`) and takes, per event, the first native
+  `ai-memory … hook --event E --agent claude-code` entry. Legacy `.sh` hooks, entries with `--auth-token` on the command
+  line, commands that need a shell and a missing executable are refused. No entry, no hooks: the runner behaves as before.
+- Each event runs that command detached, with the event JSON on stdin through a `0600` file removed right after the
+  spawn; the SDK hook returns `{}` at once and never decides, adds context or waits.
+- The SDK fires no `SessionStart`/`SessionEnd` for callback hooks (0.3.329), so the runner sends a `SessionStart` before
+  a new session's first event and a `SessionEnd` when its process exits. Measured against the real server: a two-turn
+  session recorded session-start, both prompts, a Bash pre/post pair, both stops and session-end.
+- `SHVIA_AI_MEMORY=0` turns it off. Both installers copy the new module, and `prova:politica` runs its test.
 
 ## 1.44.2 - The Mac build is universal, one app for Apple Silicon and Intel Macs
 

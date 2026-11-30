@@ -501,7 +501,7 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
   literally, so `../x` or `:(top)x` from an authorized subfolder no longer reach the rest of the
   repository. A project that is a subfolder of a repository lists only its own changes, and their
   diffs open (they came back empty before).
-  Since `1.44.3` the fence's refusal of a `spawn` carries `codigo: pasta_nao_autorizada`, and `pickFolder(inicio)`
+  Since `1.45.1` the fence's refusal of a `spawn` carries `codigo: pasta_nao_autorizada`, and `pickFolder(inicio)`
   opens the dialog at a folder the page names, so the page can offer «Autorizar esta pasta» on a computer where the
   project's folder (it comes from the server) was never picked (shvia-web #788). Naming a folder only positions the
   dialog: the fence still grows only when the person confirms a folder in it.
@@ -699,6 +699,13 @@ through the manager that installed it, read from its real path (`brew upgrade --
 `npm install -g @openai/codex@<latest>` with the npm of that prefix). An install of any other kind is not touched; a newer
 version is announced once. An update is told with both versions, a failure once per newest version with the command to run.
 `SHVIA_CODEX_AUTO=0` turns it off. Code in `src-tauri/src/code_bridge/codex_em_dia.rs`, decision in ADR-051.
+
+**1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
+wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
+`~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,
+detached, the callback returning `{}` at once (capture only). It stands in for the `SessionStart`/`SessionEnd` the SDK does
+not fire. Nothing wired, nothing changes; `SHVIA_AI_MEMORY=0` turns it off. Code in `claude-runner/ai-memory.mjs`,
+decision in ADR-053.
 
 ## Phase 8 — reaching the app from anywhere (1.10.0)
 

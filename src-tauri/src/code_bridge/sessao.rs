@@ -726,7 +726,7 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             window,
             req,
             false,
-            // `codigo` (1.44.3): the page offers "Autorizar esta pasta" on it instead of matching the sentence.
+            // `codigo` (1.45.1): the page offers "Autorizar esta pasta" on it instead of matching the sentence.
             serde_json::json!({
                 "error": "pasta não autorizada — escolha a pasta do projeto pelo botão do app",
                 "codigo": "pasta_nao_autorizada",

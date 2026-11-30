@@ -73,7 +73,7 @@ function caso(nome, ok, detalhe) { if (!ok) falhas.push(`${nome}: ${detalhe}`); 
 // Cases 7 and 8: an install of claude-runner 1.0.0 already in place, with a stand-in SDK, and a source at
 // 2.0.0 whose lock either needs a package npm must fetch (offline with an empty cache, `npm ci` fails the
 // way a lost network makes it fail) or needs nothing (it passes, with no network).
-const MODULOS = ["claude-runner.mjs", "politica.mjs", "parada.mjs", "orientacao.mjs", "uso.mjs"];
+const MODULOS = ["claude-runner.mjs", "politica.mjs", "parada.mjs", "orientacao.mjs", "uso.mjs", "ai-memory.mjs"];
 function manifestos(versao, dependencia) {
   const deps = dependencia ? { "left-pad": "1.3.0" } : undefined;
   const raiz = { name: "shvia-claude-runner", version: versao, ...(deps && { dependencies: deps }) };

@@ -179,7 +179,7 @@ pub const BRIDGE_JS: &str = r#"(function () {
     attach: function (sessao, desde) { return post('attach', { sessao: sessao, desde: desde || 0 }); }, // {ate, lacuna, encerrada}; as linhas depois de `desde` chegam em seguida pelo onEvent
     onEvent: function (cb) { if (typeof cb === 'function') listeners.push(cb); },
     // pasta / vínculo
-    // `inicio` (1.44.3): the folder the dialog opens at. Only a string is passed on; picking still needs the person.
+    // `inicio` (1.45.1): the folder the dialog opens at. Only a string is passed on; picking still needs the person.
     pickFolder: function (inicio) { return post('pickFolder', typeof inicio === 'string' && inicio ? { inicio: inicio } : null); },
     // Escolhe arquivos com o diálogo NATIVO, que abre na última pasta usada
     // (o <input type="file"> do WebView não deixa escolher a pasta inicial e
