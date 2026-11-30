@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.45.0 - The Claude engine of Code mode reports to ai-memory when the person has it installed
+
+On 30/11/2026 the owner asked for ai-memory on the Desktop. The measurement came first: a Code-mode session run by the
+Claude engine left nothing on the memory server, while the same person's terminal sessions did. The runner starts the
+Agent SDK with `settingSources: []` (it must not read the person's `settings.json`, or that file could auto-approve
+writes), and that file is where `ai-memory install-hooks` puts its hooks. So they never fired
+([ADR-053](docs/decisoes.md#adr-053--the-claude-engine-forwards-the-lifecycle-to-ai-memory-and-reads-nothing-else-from-settingsjson)).
+
+- New `claude-runner/ai-memory.mjs`. It reads the Claude config dir's `settings.json` (the account's `CLAUDE_CONFIG_DIR`,
+  else `~/.claude`) and takes **only** ai-memory's own hook commands and its `AI_MEMORY_*` env. Permissions, other
+  hooks and other env stay out, so the permission policy is still the only authority.
+- What it will run is closed: the native `ai-memory … hook --event …` client, or the older
+  `…/ai-memory/hooks/<agent>/<event>.sh`. The line is split by the module, not by a shell, so a line with `;`, `|`, `$`
+  or a redirect is refused. An entry that mentions ai-memory but is not recognised is counted and never run.
+- The forwarded events answer `{}` and decide nothing. A hook that fails, hangs (8 s, or the hook's own `timeout`) or
+  is missing never stops a turn; the first failure of a run is one `warn`.
+- The SDK fires the prompt, tool and stop callbacks but **not** SessionStart or SessionEnd, and the runner opens one
+  `query()` per turn. So the runner sends the session's start (first message with a session id) and its end (`exit`,
+  EOF, or the one-shot turn ending) itself, once each. Without the end ai-memory would keep every Desktop session open
+  and offer it as a cut-off one to hand off.
+- Off when ai-memory is not in that config dir, with `SHVIA_AI_MEMORY=0`, and on Windows (its hook commands are
+  PowerShell-shaped). Not wired to the memory briefing: nothing from the server is injected into the model here, this
+  only reports.
+- `node claude-runner.mjs --ai-memory` prints what a run would forward (on or off, why, which events) and exits, with no
+  SDK and no model call, and no command or secret in the output.
+- `install.sh`, `install.ps1` and the installer proofs list the new module.
+- Proved: 13 tests in `ai-memory.test.mjs`, each guard shown to fail when removed. Measured with the real SDK, one turn
+  per case: the installed 1.44.2 runner left no session on the server; this one left `user-prompt`, `session-start`,
+  `stop` and `session-end`, with `ended_at` set and the tokens counted from the transcript.
+- The Codex engine needs nothing: it starts `codex app-server`, which reads the person's `~/.codex` hooks itself.
+
 ## 1.44.2 - The Mac build is universal, one app for Apple Silicon and Intel Macs
 
 On 27/11/2026 the owner asked to publish the Mac build for Intel too. Until 1.44.1 it was Apple Silicon only

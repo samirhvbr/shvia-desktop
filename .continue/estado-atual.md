@@ -12,7 +12,9 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > **Ler primeiro.** Notas de continuidade: o que está **em aberto**. O que já
 > está implementado mora em [`../docs/funcionalidades.md`](../docs/funcionalidades.md),
 > e o porquê das decisões em [`../docs/decisoes.md`](../docs/decisoes.md).
-> Last updated: **23/11/2026** (version 1.44.0). 1.44.0 = the app keeps the person's Codex CLI current once a day through
+> Last updated: **30/11/2026** (version 1.45.0). 1.45.0 = the Claude engine of Code mode reports to ai-memory when the person has it
+> installed (ADR-053; `SHVIA_AI_MEMORY=0` turns it off; the Mac still needs the ai-memory client and token, which the app does not install);
+> 1.44.0 = the app keeps the person's Codex CLI current once a day through
 > the manager that installed it (Homebrew or npm; ADR-051, `SHVIA_CODEX_AUTO=0` turns it off); 1.43.4 = the About dialog
 > has a Claude Code row (the Agent SDK's, not the terminal's `claude`) and names the anna row. Open: a real Homebrew upgrade
 > and the whole pass inside the app on a Mac. Previously, 1.43.3 = the pin moves to engine 1.2.57 (Release `shvia-v1.2.57`), which

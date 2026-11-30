@@ -696,6 +696,12 @@ through the manager that installed it, read from its real path (`brew upgrade --
 version is announced once. An update is told with both versions, a failure once per newest version with the command to run.
 `SHVIA_CODEX_AUTO=0` turns it off. Code in `src-tauri/src/code_bridge/codex_em_dia.rs`, decision in ADR-051.
 
+**1.45.0 — Code mode reports to ai-memory when the person has it installed.** The Claude runner (`claude-runner/ai-memory.mjs`)
+takes ai-memory's own hook commands, and only those, from the Claude config dir's `settings.json` and registers them as
+SDK hooks, so a Desktop session reaches the memory server like a terminal one. It sends the session's start and end itself
+(the SDK fires neither). It reports and injects nothing into the model, is off where ai-memory is not installed, with
+`SHVIA_AI_MEMORY=0` and on Windows, and `claude-runner.mjs --ai-memory` shows what it would forward. Decision in ADR-053.
+
 ## Phase 8 — reaching the app from anywhere (1.10.0)
 
 **1.10.0 — the quick window and `shvia://`.** `Ctrl+Shift+Espaço` (`⌘⇧Espaço`) shows a small

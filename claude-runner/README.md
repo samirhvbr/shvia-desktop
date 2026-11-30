@@ -199,3 +199,16 @@ write in that turn. Tests: `politica.test.mjs`, `plano.test.mjs`.
 The account is chosen by the desktop, not by a flag: it sets the profile's variable
 (`CLAUDE_CONFIG_DIR` or `CLAUDE_SECURESTORAGE_CONFIG_DIR`) in the runner's environment
 ([docs/code/CONTAS-CLAUDE.md](../docs/code/CONTAS-CLAUDE.md)).
+
+## ai-memory (1.45.0)
+
+The runner ignores the person's `settings.json` on purpose (`settingSources: []`), which also kept ai-memory's hooks from
+firing. `ai-memory.mjs` reads that file for one thing: ai-memory's own hook commands and `AI_MEMORY_*` env, and registers
+them as SDK hooks that answer `{}`. The runner sends SessionStart and SessionEnd itself, because the SDK fires neither.
+
+- On when the account's config dir (`CLAUDE_CONFIG_DIR`, else `~/.claude`) has ai-memory's hooks. Off otherwise, with
+  `SHVIA_AI_MEMORY=0`, and on Windows.
+- `node claude-runner.mjs --ai-memory` prints `{"type":"ai_memory","ativo":…,"motivo":…,"eventos":[…]}` and exits.
+- Only the native `ai-memory … hook --event …` client and the older `…/ai-memory/hooks/<agent>/<event>.sh` are run,
+  split without a shell. Nothing from the memory server is sent to the model.
+- Tests: `node --test claude-runner/ai-memory.test.mjs` (part of `npm run prova:politica`).

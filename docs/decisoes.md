@@ -3328,3 +3328,45 @@ reaching an Intel Mac through the updater installs an app that does not start th
 - Pentest stays Apple Silicon only: there is no Intel Mac engine. On an Intel Mac the app offers none to install.
 - No change on the server. The download page labels a file by the architecture in its name, so `universal` needs to be
   one of the names it knows (shvia-site `public/js/download.js`).
+
+---
+
+## ADR-053 — The Claude engine forwards the lifecycle to ai-memory, and reads nothing else from settings.json
+
+- **Date:** 30/11/2026 · **Status:** **Accepted**, by the owner's words: ai-memory has to be installed on the Desktop
+  too, and the Desktop is used on the Mac. This is the question ADR-040 left open ("where it would be installed: each
+  Claude account's hooks, a CLI").
+
+### Context
+
+The Claude runner starts the Agent SDK with `settingSources: []` so that the person's `settings.json` cannot
+auto-approve a write or a command: the Code-mode cards are the only permission authority. `ai-memory install-hooks
+--agent claude-code` writes its hooks into that same `settings.json`, so they never fire for a session the Desktop runs.
+Measured on 30/11/2026, one turn each way, the same account: the installed 1.44.2 runner left no session on the memory
+server; the terminal does. The Codex engine has no such gap: it starts `codex app-server`, which reads `~/.codex`.
+
+### Decision
+
+The runner reads the Claude config dir's `settings.json` for **one thing**: ai-memory's own hook commands and its
+`AI_MEMORY_*` env. It registers them as SDK hooks that answer `{}`. It sends SessionStart and SessionEnd itself, because
+the SDK fires neither (and the runner opens one `query()` per turn).
+
+- **Why not `settingSources: ["user"]`.** It would bring back everything the setting exists to keep out. Reading the whole
+  file and filtering would be the same door with a worse lock.
+- **Why a closed list of commands.** The commands come from a file the runner does not otherwise trust. Only the native
+  `ai-memory … hook --event …` client and the old `…/ai-memory/hooks/<agent>/<event>.sh` are run, split by the module and
+  never by a shell, so `;`, `|`, `$` and redirects are refused. A line that mentions ai-memory and is not recognised is
+  counted, never run.
+- **Why nothing from the server goes into the model.** Terminal sessions get a briefing and a handoff at start. Here the
+  runner only reports. Injecting memory into Code mode changes what the model reads and belongs to its own decision.
+- **Why it is off by default for everyone who has not installed ai-memory.** No entry in that config dir, no change.
+  `SHVIA_AI_MEMORY=0` turns it off for someone who has it. Windows is left out: its hook commands are PowerShell.
+
+### Consequences
+
+- A person who installs ai-memory (`install-hooks --agent claude-code`) gets their Desktop sessions captured with no step
+  in the app. The Mac needs the client and the token first; the app does not install them (the part of ADR-040 that
+  stays open).
+- `claude-runner.mjs --ai-memory` says what a machine would forward, without opening a session.
+- Sessions the runner starts and cannot end (the process is killed) stay open on the server, as a terminal session does
+  when the window is closed.

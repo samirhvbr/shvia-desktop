@@ -49,6 +49,9 @@ import { EDICAO, LEITURA, PATH_ARG, decidirSeguro, previa, decidirNoPlano } from
 import { encerrarPendentes, esperarDecisao, montarStopRequest, opcoesDaRun, orcamentoDoTurno, saidaDoHook } from "./parada.mjs";
 // Steering the turn in flight (1.11.0): pure for the same reason, proved by `orientacao.test.mjs`.
 import { criarOrientacao } from "./orientacao.mjs";
+// ai-memory (1.45.0): the Claude sessions this runner drives reach the memory server through the
+// person's own installed hooks, picked one by one (see `ai-memory.mjs`). Proved by `ai-memory.test.mjs`.
+import { criarHooksDoAiMemory, mesclarHooks } from "./ai-memory.mjs";
 
 // ---------------------------------------------------------------- saída NDJSON
 function emit(obj) {
@@ -122,6 +125,18 @@ if (process.env.ANTHROPIC_API_KEY) {
       "ANTHROPIC_API_KEY presente no ambiente — removida DESTE processo para forçar auth por assinatura (claude login).",
   });
   delete process.env.ANTHROPIC_API_KEY;
+}
+
+// ai-memory: read once at start, BEFORE the SDK is imported, so `--ai-memory` answers on a machine
+// whose runner has no dependencies yet (the same reason `--version` does). It prints what this run
+// would forward and exits: no SDK, no model call, and no secret in the output.
+const AIMEM = criarHooksDoAiMemory({
+  pastaDeProjeto: argOf("--cwd") || process.cwd(),
+  aviso: (message) => emit({ type: "warn", message }),
+});
+if (process.argv.includes("--ai-memory")) {
+  emit({ type: "ai_memory", ...AIMEM.resumo });
+  process.exit(0);
 }
 
 // O SDK entra por import DINÂMICO, e só depois do `--version` acima. Com o
@@ -554,12 +569,17 @@ async function runTurn(text, images, plano = false) {
     includePartialMessages: true, // deltas de texto via stream_event
     permissionMode: "default",
     settingSources: [],           // NÃO herda ~/.claude/settings.json do usuário
-    hooks: {
-      PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
-      // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
-      // as before and no `stop_request` ever leaves this process.
-      ...(RUN.parada ? { Stop: [{ hooks: [stopHook] }] } : {}),
-    },
+    // The policy hook first, then ai-memory's own hooks (none when it is not installed): they answer
+    // `{}` and never decide anything, so the permission authority above stays the only one.
+    hooks: mesclarHooks(
+      {
+        PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
+        // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
+        // as before and no `stop_request` ever leaves this process.
+        ...(RUN.parada ? { Stop: [{ hooks: [stopHook] }] } : {}),
+      },
+      AIMEM.hooks,
+    ),
     // The run's cost cap, straight to the SDK. A hit cap comes back as `error_max_budget_usd`, which
     // `traduzirMensagem` turns into `warn` + `turn_done`. The SDK counts the SESSION's cost against it
     // (the cost is restored on `resume`), so the cap is added to what the session had already cost when
@@ -592,6 +612,7 @@ async function runTurn(text, images, plano = false) {
     estado = r.estado;
     sessionId = estado.sessionId;
     custoDaSessao = estado.custoDaSessao;
+    if (sessionId) void AIMEM.iniciarSessao(sessionId, { model: MODEL }); // once per run; the SDK does not fire SessionStart
     for (const ev of r.eventos) emit(ev);
   }
 }
@@ -611,7 +632,10 @@ async function pump() {
     orientacao.encerrarTurno();
     busy = false;
     if (queue.length) pump();
-    else if (stdinClosed) process.exit(0); // one-shot: turno acabou, stdin em EOF
+    else if (stdinClosed) {
+      await AIMEM.encerrarSessao(); // one-shot: turno acabou, stdin em EOF
+      process.exit(0);
+    }
   }
 }
 
@@ -636,7 +660,8 @@ rl.on("line", (raw) => {
   }
   if (msg.type === "exit") {
     rl.close();
-    process.exit(0);
+    void AIMEM.encerrarSessao().finally(() => process.exit(0)); // the session's end goes to ai-memory first, bounded
+    return;
   }
   if (msg.type === "steer") {
     // `busy` and the query are set in the same tick a turn starts, so a turn never runs without it.
@@ -678,5 +703,5 @@ rl.on("close", () => {
   pendingGates.clear();
   encerrarPendentes(pendingStops); // stop pendente sem host vira `stop`, igual ao gate
   stdinClosed = true;
-  if (!busy && queue.length === 0) process.exit(0); // one-shot já ocioso
+  if (!busy && queue.length === 0) void AIMEM.encerrarSessao().finally(() => process.exit(0)); // one-shot já ocioso
 });
