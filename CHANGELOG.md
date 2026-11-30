@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.44.4 - Move etherparse to 0.21.1 in the capture sidecar, past RUSTSEC-2026-0596
+
+RustSec published RUSTSEC-2026-0596 on 30/11/2026: etherparse before 0.21.1 can read out of bounds when it iterates over the
+IPv6 extension headers of a laxly parsed packet. The capture sidecar (`src-tauri/traffic-capture`) had 0.21.0, so `cargo deny`
+failed the "Provas" job of the PR that carries the commit below, and fails master the same way. The sidecar's lock now takes
+0.21.1, the file of Dependabot's #255, landed here as part of a versioned commit and not as a merge of that PR (the rule from
+1.6.35, `docs/build.md`, "Dependabot"). No advisory exception was added.
+
+Checked: with master's lock the local `cargo deny check advisories` of the sidecar reports RUSTSEC-2026-0596; with this one it
+passes, for the sidecar and for the app crate. The sidecar's 23 tests pass, linked against the system libpcap. Whether the
+sidecar could reach the affected path was not assessed: the upgrade removes the question.
+
 ## 1.44.3 - The folder dialog can open at the project's folder when the page asks to authorize it
 
 On 30/11/2026, on the owner's second Mac, every Code-mode message failed with «pasta não autorizada — escolha a pasta do
