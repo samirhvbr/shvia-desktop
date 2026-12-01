@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.45.8 - Record the cross-spawn 7.1.2 that Dependabot's #262 merged as it came
+
+Dependabot's #262 (`cross-spawn` 7.0.6 → 7.1.2 in `claude-runner/package-lock.json`) was merged as it was on 01/12/2026,
+so it reached master without a version or a CHANGELOG entry, like #243 before 1.43.2. It is recorded here. `cross-spawn`
+is an indirect dependency of the runner, pulled by `@modelcontextprotocol/sdk` (`^7.0.5`); nothing else in the lock moved.
+Dependabot also regenerated the lock's own `version`, from 1.44.2 to 1.45.5, still behind, because
+`scripts/sync-version.mjs` does not carry `claude-runner/package-lock.json` (noted in 1.43.2).
+
 ## 1.45.8 - A Linux publish that cannot stage the Pentest engine stops instead of shipping without it
 
 The same hole `anna` had until 1.45.4. On Linux the engine is bundled by default from the release pinned in
