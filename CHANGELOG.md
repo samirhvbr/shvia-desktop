@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.45.7 - A Pentest run the person stopped reaches the site as stopped, not crashed
+
+«Parar» ends the engine with SIGINT to its process group, and the engine records an interrupted run as `interrupted`
+(its signal handler and its `KeyboardInterrupt` path both write it). The history sync knew `completed`, `stopped` and
+`failed` and sent everything else as `crashed`, so every run the person stopped showed on the site as «Ela terminou com
+uma falha inesperada», in red. Found by another session on 30/11/2026, read in the code; not reproduced on a screen.
+
+The fix:
+- `sync::run_status` decides the status the server receives. A run that this app stopped (the person, or the app
+  closing) is `stopped` when the engine wrote `interrupted`, or never got to close its record before the group was
+  killed. What the engine had already finished stays `completed` or `failed`.
+- Without that memory, an interruption stays `crashed`, as before, matching the site's admin label «Interrompida /
+  falha do processo». That covers the operating system ending the engine, and a run stopped as the app closed and
+  synced only after a restart. The memory is the in-process run registry (`Run::stopped`), which keeps ended runs;
+  it is not written to disk.
+- The server's accepted statuses do not change (`running`, `paused`, `completed`, `stopped`, `failed`, `crashed`), and
+  the engine is not touched.
+
+Proof: one test runs the status table: stopped here with `interrupted`, `running` or no status, finished before the
+stop, and no stop here. Removing the `stopped_here` arm turns it red.
+
+Not measured: a real «Parar» on a running assessment, end to end to the site.
+
 ## 1.45.6 - Pin the Pentest engine at 1.2.58, so resuming a completed run keeps its result and its PDF
 
 On 24/11/2026 the owner's run `money-shvia-org_6af7` ended in `finish_scan` at 23:16 UTC (`completed`, with a summary).
