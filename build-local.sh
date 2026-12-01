@@ -31,8 +31,9 @@
 #   ./build-local.sh --no-sign       # (macOS) NÃO assina/notariza — build de teste
 #   ./build-local.sh --skip-git-pull # NÃO sincroniza com o remoto antes do build
 #   ./build-local.sh --anna /caminho/para/anna   # empacota ESTE anna (item D5)
-#   ./build-local.sh --no-anna       # NÃO empacota o motor (app sai sem Modo Code
-#                                    # pronto — o usuário terá de instalar à mão)
+#   ./build-local.sh --no-anna       # do NOT bundle the engine (the app ships without Code mode
+#                                    # ready; the user installs anna by hand). Since 1.45.4 it is
+#                                    # the only way to --publish without anna
 #   ./build-local.sh --pentest /path/to/pentest  # bundle THIS Pentest engine (Linux/macOS)
 #   ./build-local.sh --no-pentest    # do NOT bundle the Pentest engine (the app then says so,
 #                                    # E_PENTEST_NOT_BUNDLED, instead of carrying a stale one)
@@ -99,12 +100,14 @@
 #     ficou de fora do upload e o endpoint continuou devolvendo 200 (o manifesto
 #     estava certo), então a falha só aparecia quando o app tentava baixar.
 #
-# MOTOR EMPACOTADO (item D5): o `anna` é o gargalo de adoção do Modo Code — hoje é
-# pré-requisito externo, e quem instala o app não tem a feature até resolver isso à
-# mão. Por padrão o build empacota o `anna` do PATH como sidecar (`externalBin`),
-# e SEMPRE imprime qual versão está indo — empacotar "o que estiver instalado" é
-# como uma versão velha vai parar dentro de um release. Sem `anna` no PATH, o build
-# segue e avisa.
+# BUNDLED ENGINE (item D5): `anna` is the adoption bottleneck of Code mode. As an external
+# prerequisite, whoever installs the app has no Code mode until they sort it out by hand. By
+# default the build bundles the `anna` on PATH as a sidecar (`externalBin`) and ALWAYS prints
+# which version goes in: packaging "whatever is installed" is how an old version ends up in a
+# release. With no `anna` found, a local build goes on and warns. A --publish stops instead
+# (1.45.4: the Mac 1.45.0 went up without the engine, behind that warning), unless --no-anna
+# says to publish without it on purpose; before uploading, a Mac publish also checks that the
+# app that goes up carries Contents/MacOS/anna, with both slices.
 #
 # PENTEST ENGINE: on Linux it is bundled the same way as `anna`, by scripts/stage-pentest.mjs, from
 # `--pentest`, $SHVIA_PENTEST_BIN or the release pinned in pentest-engine.json (checked against a
@@ -651,6 +654,54 @@ confere_fatias_do_mac() {
   return "$falhou"
 }
 
+# 🔴 A Mac publish carries anna (1.45.4). The Mac 1.45.0 went up with only shvia-desktop and traffic-capture in
+# Contents/MacOS: the build Mac had no anna, stage-anna warned and went on, and the warning scrolled by. Staging now
+# refuses that absence on a publish (scripts/stage-anna.mjs --exigir-ultima); this reads the app that is about to go up,
+# the same one confere_fatias_do_mac reads, so a reused bundle passes through it too. It runs only before a publish, so a
+# local build without anna is still allowed, and `--no-anna` is the deliberate way to publish without the engine.
+# Measured by scripts/prova-empacota-sem-anna.mjs with a stand-in `lipo`.
+verify_macos_anna() {
+  [ "${_BUILD_OS:-}" = macOS ] || return 0
+  if [ "${NO_ANNA:-0}" = "1" ]; then
+    echo "    (--no-anna: this publish does not require anna in the app)"
+    return 0
+  fi
+  local expected="arm64" base="src-tauri/target/release/bundle/macos" tgz app tmp="" found failed=0
+  if [ -n "${MAC_TARGET:-}" ]; then expected="arm64 x86_64"; fi
+  tgz="$(find "$base" -maxdepth 1 -name '*.app.tar.gz' -print -quit 2>/dev/null || true)"
+  if [ -n "$tgz" ]; then
+    tmp="$(mktemp -d)"
+    tar -xzf "$tgz" -C "$tmp"
+    app="$(find "$tmp" -maxdepth 1 -name '*.app' -print -quit)"
+  else
+    app="$(find "$base" -maxdepth 1 -name '*.app' -print -quit 2>/dev/null || true)"
+  fi
+  if [ -z "$app" ]; then
+    echo "  ✗ no .app nor .app.tar.gz in $base to check that the app carries anna." >&2
+    [ -n "$tmp" ] && rm -rf "$tmp"
+    return 1
+  fi
+  if [ ! -f "$app/Contents/MacOS/anna" ]; then
+    echo "  ✗ $(basename "${tgz:-$app}") has no Contents/MacOS/anna: this app would go up without the Code engine." >&2
+    failed=1
+  else
+    found="$(lipo -archs "$app/Contents/MacOS/anna" 2>/dev/null | tr ' ' '\n' | sort | tr '\n' ' ' | sed 's/ $//' || true)"
+    if [ "$found" = "$expected" ]; then
+      echo "    ✔ the app that goes up carries anna ($found)"
+    else
+      echo "  ✗ anna in the app that goes up carries [${found:-not a Mach-O}], expected [$expected]" >&2
+      failed=1
+    fi
+  fi
+  [ -n "$tmp" ] && rm -rf "$tmp"
+  if [ "$failed" -ne 0 ]; then
+    echo "    Nothing was sent. Rebuild with the engine: ./build-local.sh --publish --force, with anna installed" >&2
+    echo "    (cd ../shvia-code && ./install.sh) or named with --anna <path>. To publish without it on purpose: --no-anna." >&2
+    return 1
+  fi
+  return 0
+}
+
 # macOS: destrava imagens .dmg DESTE repo que ficaram montadas de um build anterior.
 # Contexto do bug: o bundle_dmg.sh cria um rw.*.dmg temporário, monta em
 # /Volumes/dmg.XXXX (nome interno do volume = "ShvIA"), arruma a janela via
@@ -1119,6 +1170,8 @@ can_reuse_build() {
   # silence (owner's Mac, 1.35.1 and 1.35.3). stage-anna answers with the lookup it stages with
   # (scripts/stage-anna.mjs, --reuse-check) and changes nothing. Two branches, not an array of
   # arguments: macOS bash 3.2 aborts on an empty array under `set -u`.
+  # 1.45.4: on a publish, a bundle with no anna and none found answers exit 3, so it is rebuilt, and the staging on that
+  # path refuses the absence before `tauri build` compiles anything. Every non-zero code is "rebuild" here; only 0 reuses.
   if [ "$NO_ANNA" = "1" ]; then
     if ls src-tauri/binaries/anna-* >/dev/null 2>&1; then
       REUSE_MOTIVO="--no-anna, and the bundle on disk carries anna"
@@ -1387,6 +1440,7 @@ publish_release() {
   done
 
   confere_fatias_do_mac || return 1
+  verify_macos_anna || return 1
   confere_assinatura_apple || return 1
   confere_chaves_do_manifesto || return 1
 
@@ -1508,7 +1562,8 @@ while [ $# -gt 0 ]; do
 done
 
 # A published release packages the latest anna Release, not just one above the floor (1.44.1, scripts/stage-anna.mjs
-# --exigir-ultima). SHVIA_ANNA_ANTIGO_OK=1 publishes an older one on purpose.
+# --exigir-ultima), and never no anna at all (1.45.4; --no-anna is the deliberate way to publish without it).
+# SHVIA_ANNA_ANTIGO_OK=1 publishes an older one on purpose.
 ANNA_EXIGIR_ULTIMA=""
 if [ "$PUBLISH" = "1" ]; then ANNA_EXIGIR_ULTIMA="--exigir-ultima"; fi
 

@@ -803,6 +803,17 @@ so a navigation between the load event and evaluation does not transfer capabili
   (exige `npx tauri build`, que é pesado) e o `build-local.ps1`. **O teste real é
   instalar o `.dmg` numa máquina SEM `anna` e abrir o Modo Code.**
 
+### Update (30/11/2026, 1.45.4): a published build carries anna
+
+"Ausência não derruba o build" still holds for a build that is not published, and no longer holds for a published one.
+The Mac 1.45.0 was published without anna: the build Mac had none, `stage-anna.mjs` warned and exited 0, and nothing
+between that warning and the upload looked again. A Mac that updated to it had the SHVIA engine only through an `anna`
+of its own on PATH. Shipping without the engine is now a choice someone makes, never what happens when a machine lacks it:
+`build-local.sh --publish` passes `--exigir-ultima`, and with it a missing anna stops the staging, a bundle without one
+is not reused, and a Mac publish checks that the app going up has `Contents/MacOS/anna`. `--no-anna` is the one way
+to publish without it. A local build keeps the behavior above, so a machine with no anna can still build the app to
+test it. Details in [build.md](build.md#what-is-packaged-and-what-must-exist-at-runtime).
+
 ## ADR-022 — Auto-update ligado: o par minisign existe, e o updater é dirigido pelo Rust
 
 - **Data:** 2026-07-28 · **Status:** aceito · **Versão:** 1.0.0 · **Item:** D1

@@ -67,8 +67,15 @@ from SHVIA-CODE (`./install.sh` builds it from source) or pass `--anna <path>`.
 `--exigir-ultima`, and both staging and bundle reuse then compare the engine with the latest Release of
 `samirhvbr/shvia-code` (public GitHub API): an older one stops the publish, and so does not being able to read the
 Release. `SHVIA_ANNA_ANTIGO_OK=1` publishes an older engine on purpose and says so in the log. A build that is not
-published is not asked, and `build-local.ps1` (Windows, no `--publish`) does not pass the flag. Absence removes a stale staged binary, and the wrappers override
-`externalBin` with an empty list. A path named with `--anna` or `SHVIA_ANNA_BIN` that does not exist is not an
+published is not asked, and `build-local.ps1` (Windows, no `--publish`) does not pass the flag.
+**And a published build carries anna (1.45.4).** The Mac 1.45.0 was published without it: the build Mac had no `anna`,
+staging warned that the app would ship without the engine and went on, and the warning scrolled by in the log. With
+`--exigir-ultima`, finding no anna (`--anna`, then `SHVIA_ANNA_BIN`, then PATH) now stops the staging and names three
+ways out: install it with shvia-code's `install.sh`, name it with `--anna <path>`, or publish without it on purpose
+with `--no-anna`. Such a publish does not reuse a bundle with no anna either (see [Reuso](#reuso-não-recompila-o-que-já-está-pronto)),
+and before the upload a Mac publish checks the app that goes up (see [Publicar](#publicar---publish-macos-e-linux)).
+Absence removes a stale staged binary in either case. In a build that is not published the build then goes on, and
+`build-local.sh` leaves the missing sidecar out of `externalBin` (`build-local.ps1` passes an empty list). A path named with `--anna` or `SHVIA_ANNA_BIN` that does not exist is not an
 absence: it stops the build (1.38.13), because a typo used to publish a release with no Code engine. `--no-anna`/`-NoAnna` therefore means **no bundled SHVIA
 engine**, not that every other local/remote Code engine disappears. An independently
 installed engine can still be discovered at runtime.
@@ -221,7 +228,8 @@ Macs without a second updater file or an endpoint that picks by architecture.
   `src-tauri/target/release/bundle`, so the manifest, the reuse check and the publish read the usual place.
   The files are `ShvIA_<version>_universal.dmg` and `ShvIA.app.tar.gz`.
 - **Gate:** after the build and again before a publish, every executable in `Contents/MacOS` must carry
-  `arm64 x86_64` (`lipo -archs`), read from the `.app.tar.gz` that existing installs download.
+  `arm64 x86_64` (`lipo -archs`), read from the `.app.tar.gz` that existing installs download. Before a publish,
+  `Contents/MacOS/anna` must also be there, with both slices, unless `--no-anna` (1.45.4).
 - **`--mac-arm-only`:** an Apple Silicon-only build for a quicker local test. `--publish` refuses it: an
   Intel Mac updated to it could no longer start the app.
 - **Windows** — `.msi` (WiX) + `-setup.exe` (NSIS).
@@ -607,6 +615,12 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    responde, e só os usuários de Windows param de receber update. Isso substitui o
    passo manual de "copiar o `release.json` de uma máquina para a outra".
 
+   **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
+   `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
+   (`verify_macos_anna`, next to the `lipo` check). The reuse path passes through it too. It is the second line
+   behind the staging, which already refuses a publish with no anna (see
+   [What is packaged](#what-is-packaged-and-what-must-exist-at-runtime)). `npm run prova:sem-anna`.
+
    **Since 1.6.22 an unsigned Mac build cannot be published.** `--publish` with `--no-sign` is
    refused before anything runs, and at publish time on macOS the `.app` must pass
    `codesign --verify --deep --strict` and the `.dmg` `stapler validate` — the reuse path, which
@@ -768,7 +782,11 @@ would package, with the same lookup it stages with, and compares its version wit
 (`--anna`, `$SHVIA_ANNA_BIN`) is another version than the bundle's, when the one on PATH is
 **newer**, when the bundle has none and this run would package one, and with `--no-anna` when the
 bundle carries one. An older `anna` on PATH does not displace the bundle's. The reuse line says
-which engine it keeps ("anna in the bundle: …").
+which engine it keeps ("anna in the bundle: …"). On a publish (1.45.4), a bundle with no `anna` is not
+reused when none is found either: the check answers "rebuild" (exit 3), and the staging on that path refuses
+the absence before `tauri build` compiles anything. What runs first is the rebuild's preamble: the preflight, the
+updater-key check, `npm ci`, `version:sync`, the removal of the old bundle and, on a Mac, the signing setup, which
+stops the build first, with its own message, if its credentials are missing.
 
 **And so are the other choices of the run (1.38.13).** `--bundles`, `--pentest`, `--no-pentest` and
 `--no-traffic` also act only on the rebuild path, and until 1.38.12 a reused bundle ignored them:
