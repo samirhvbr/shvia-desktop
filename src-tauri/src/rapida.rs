@@ -246,11 +246,25 @@ fn mostrar(app: &AppHandle, w: &WebviewWindow) {
     let _ = w.set_focus();
 }
 
-/// The app's own windows: every ShvIA window except the quick one.
+/// The app's own windows: every ShvIA window except the quick one, and never the agent's browser
+/// (`code_bridge::AGENT_BROWSER_WINDOW`, ADR-042).
+///
+/// Everything that counts or picks "the app's windows" asks here: the tray's "Abrir o ShvIA", the
+/// macOS Dock and a second start of the app (all three through `tray::mostrar`), the "Sobre" and
+/// "Diagnóstico" menu items, the "last window closes to the tray" rule and the cleanup of the quick
+/// window. The agent's window holds a third-party page. Until 1.45.5 it counted here, so "Sobre"
+/// and "Diagnóstico" could be written into that page (build, versions, server address, install
+/// path), the tray and a second start could bring it up in place of ShvIA, and closing the last
+/// ShvIA window while it was open did not hide that window in the tray.
 pub fn normais(app: &AppHandle) -> Vec<WebviewWindow> {
-    app.webview_windows()
+    own_windows(app.webview_windows())
+}
+
+/// The rule of [`normais`], over labels, so a test runs it without an app.
+fn own_windows<W>(windows: impl IntoIterator<Item = (String, W)>) -> Vec<W> {
+    windows
         .into_iter()
-        .filter(|(label, _)| label != JANELA)
+        .filter(|(label, _)| label != JANELA && label != crate::code_bridge::AGENT_BROWSER_WINDOW)
         .map(|(_, w)| w)
         .collect()
 }
@@ -306,5 +320,62 @@ mod tests {
         let ids: std::collections::HashSet<_> = OPCOES.iter().map(|o| o.id).collect();
         assert_eq!(ids.len(), OPCOES.len(), "two options share an id");
         assert!(!ids.contains(&DESLIGADO));
+    }
+
+    /// Neither the quick window nor the agent's browser is one of "the app's windows" (1.45.5,
+    /// ADR-042). The agent's window holds a third-party page, and "Sobre" and "Diagnóstico" write
+    /// the build, the versions, the server address and the install path into the window they pick.
+    ///
+    /// The rule runs on labels. The rest is a SOURCE check, declared as such, because a unit test
+    /// cannot start the app or open a menu: `normais` is that rule over the app's windows, both
+    /// menu items pick their window from `normais` and show it before their `eval` (the pick can
+    /// be ShvIA's window hidden in the tray, and `set_focus` does not show a hidden window), and a
+    /// second start goes through `tray::mostrar`, which rebuilds `main` when the agent's window is
+    /// the only one left.
+    #[test]
+    fn the_agents_browser_and_the_quick_window_are_not_the_apps_windows() {
+        let open = [
+            ("main".to_string(), "main"),
+            (JANELA.to_string(), "quick"),
+            (crate::code_bridge::AGENT_BROWSER_WINDOW.to_string(), "agent's browser"),
+            ("win-2".to_string(), "second"),
+        ];
+        assert_eq!(own_windows(open), ["main", "second"]);
+
+        // Comment lines out, so a comment that names the right call cannot pass for it.
+        fn code(source: &str) -> String {
+            let source = source.split("#[cfg(test)]").next().unwrap_or(source);
+            source.lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+        }
+        fn after<'a>(source: &'a str, mark: &str) -> &'a str {
+            let i = source.find(mark).unwrap_or_else(|| panic!("{mark:?} moved: update this ruler"));
+            &source[i + mark.len()..]
+        }
+        fn before<'a>(source: &'a str, mark: &str) -> &'a str {
+            &source[..source.find(mark).unwrap_or_else(|| panic!("{mark:?} is gone: update this ruler"))]
+        }
+
+        let rapida = code(include_str!("rapida.rs"));
+        assert!(
+            before(after(&rapida, "pub fn normais("), "\n}").contains("own_windows(app.webview_windows())"),
+            "`normais` no longer applies `own_windows` to the app's windows"
+        );
+
+        let lib = code(include_str!("lib.rs"));
+        let diagnostico = code(include_str!("diagnostico.rs"));
+        let about = before(after(&lib, "\"about\" => {"), ".eval(&js)");
+        let diagnostics_arm = before(after(&lib, "\"diagnostics\" => {"), " => {");
+        let abrir = before(after(&diagnostico, "pub fn abrir("), ".eval(&js)");
+        assert!(diagnostics_arm.contains("diagnostico::abrir(&app)"), "the Diagnóstico item no longer opens `diagnostico::abrir`");
+        for (item, choice) in [("Sobre", about), ("Diagnóstico", abrir)] {
+            assert!(choice.contains("rapida::normais(app)"), "{item} no longer picks its window from `rapida::normais`");
+            assert!(!choice.contains("webview_windows"), "{item} picks from every window again, the agent's browser included");
+            assert!(choice.contains(".show()"), "{item} no longer shows its window: hidden in the tray, it gets the modal unseen");
+        }
+        let second_start = before(after(&lib, "tauri_plugin_single_instance::init("), "}));");
+        assert!(
+            second_start.contains("tray::mostrar(app)"),
+            "a second start no longer goes through `tray::mostrar`: with only the agent's window left, it brings nothing up"
+        );
     }
 }

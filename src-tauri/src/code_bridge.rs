@@ -57,6 +57,9 @@ mod aparelho;
 mod ipv4_search;
 pub use ipv4_search::cancelar_varredura;
 mod navegador;
+// The agent's browser window, which `rapida::normais` leaves out of the app's windows (1.45.5).
+#[cfg(desktop)]
+pub(crate) use navegador::JANELA as AGENT_BROWSER_WINDOW;
 mod pentest;
 pub(crate) use pentest::{close_viewer as close_pentest_viewer, rearm as rearm_pentest, stop as stop_pentest};
 // The About dialog's two Pentest rows: what this Desktop requires, and what is beside the executable.

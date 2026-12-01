@@ -36,8 +36,9 @@ use tauri::{Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 pub(crate) const COMANDOS: [&str; 5] =
     ["browser.open", "browser.read", "browser.click", "browser.type", "browser.close"];
 
-/// The label of the agent's window. No capability covers it (a ruler reads `default.json`).
-pub(super) const JANELA: &str = "agente-navegador";
+/// The label of the agent's window. No capability covers it (a ruler reads `default.json`), and
+/// it is not one of the app's windows (`rapida::normais`): it holds a third-party page.
+pub(crate) const JANELA: &str = "agente-navegador";
 
 /// The script the window runs; see its header for what it can and cannot be trusted with.
 const JS: &str = include_str!("navegador.js");

@@ -1,5 +1,69 @@
 # Changelog
 
+## 1.45.5 - The agent's browser window is not one of the app's windows
+
+Since 1.23.0 the agent's browser window (`agente-navegador`, ADR-042), which holds whatever site the agent opened,
+counted as one of ShvIA's own windows. `rapida::normais`, which everything that counts or picks those windows asks, left
+out only the quick window, and "Diagnóstico" picked from every window. Read in the code, not seen on a screen:
+
+- **"Sobre" and "Diagnóstico" were written into the third-party page.** Both open in the focused window. The agent's
+  window gets the app menu bar on Linux and Windows (Tauri gives a window built without a menu the app's), and on macOS
+  the global menu acts on it when it is in front. The About modal carries the desktop build and the anna, Pentest,
+  Codex and Claude Code versions, and its server-version check asked that site for `/api/v1/version`. The Diagnóstico
+  panel carries the server address and the install path. The page's scripts can read both. With no window focused,
+  "Diagnóstico" took whichever window its map gave first, which could also be the agent's.
+- **The tray, the Dock and a second start could bring up that page in place of ShvIA.** `tray::mostrar` ("Abrir o
+  ShvIA", the macOS Dock, `shvia://abrir`) prefers `main`, and with `main` gone it showed the agent's window instead of
+  rebuilding ShvIA's. A second start of the app focused the first window of a map with no order, which could be the
+  agent's.
+- **Closing the last ShvIA window did not hide it in the tray while the agent's window was open.** The count saw two
+  windows, so with "fechar mantém rodando" on the window was closed, its page with it (with a Code session open, after
+  asking whether to end it), and the next "Abrir o ShvIA" showed the agent's window.
+
+The fix:
+- `rapida::normais` leaves out the agent's window as well as the quick window, so the "last window" rule and the
+  cleanup of the quick window stop counting it too. The rule is `own_windows`, a function over labels, and `normais`
+  applies it to the app's windows. The label is still defined once, in `navegador.rs`; `code_bridge` re-exports it as
+  `AGENT_BROWSER_WINDOW`.
+- `diagnostico::abrir` picks its window through `normais`, the focused one or else the first, as "Sobre" does. Chosen
+  from the quick window's menu bar, it now opens in ShvIA's window, as "Sobre" has since 1.10.0; 1.45.4 opened it in
+  the quick window. The quick window is always on top, so it can sit over the panel until it is put away (read in the
+  code, not seen).
+- **"Sobre" and "Diagnóstico" show the window they pick** before they unminimize and focus it, the order
+  `tray::mostrar` uses. The pick can be ShvIA's window hidden in the tray: with "fechar mantém rodando" on, closing the
+  last ShvIA window hides it, now also while the agent's window is open. Chosen from the agent's window or the quick
+  window, the menu would then write the modal into a window nobody sees, because `set_focus` does nothing on a hidden
+  window on any of the three systems (tao 0.37.1): the click would look dead, and the modal would still be there,
+  stale, when ShvIA came back. Now ShvIA's window comes back from the tray with the modal.
+- **A second start of the app goes through `tray::mostrar`**: `main`, else another ShvIA window, shown even when it is
+  hidden in the tray, or `main` rebuilt when there is none. There can be none while the app runs: with "fechar mantém
+  rodando" off (the person's choice, or forced off when the tray could not be installed), closing the last ShvIA
+  window while the agent's window is open closes that window, the quick window goes with it, and the agent's window
+  keeps the app alive. Picking from `normais` alone would find nothing then and bring nothing up. With no window at
+  all the instance is still starting, and the handler leaves `main` to `setup`: on Linux and macOS the plugin calls the
+  handler from a thread of its own, and building `main` from there would race `setup` for the label.
+- One line in ADR-042.
+
+Not changed:
+- "Recarregar" and the Linux "Fechar janela" still act on the focused window, the agent's included. They write nothing
+  of ShvIA's into it.
+
+Proven on Linux:
+- `cargo test --locked`: 531 passed, 0 failed, 4 ignored (the ones that need the screen portal, a live codex-runner and
+  a capture capability). The new `rapida::tests::the_agents_browser_and_the_quick_window_are_not_the_apps_windows` runs
+  the rule on labels and checks the source: `normais` applies `own_windows`, "Sobre" and "Diagnóstico" pick from
+  `normais` and call `show()` before their `eval`, and a second start calls `tray::mostrar`.
+- Reversal: the test fails with the rule back to the quick window only (the agent's window comes back in the list), with
+  the Diagnóstico picker back at 1.45.4, with "Sobre" picking from `webview_windows()`, with `normais` filtering on its
+  own instead of through `own_windows`, with the `show()` taken out of either menu item, and with a second start back
+  to the first window of `normais`. Each failure names its cause.
+- `cargo clippy --locked --all-targets -- -D warnings` on Linux and on `x86_64-pc-windows-gnu`, both with
+  `-A clippy::nonminimal_bool`: clippy 1.96 flags `resume_owner.rs:294`, which is the same on master.
+
+Not measured: no app ran, so no screen shows the modal in ShvIA's window, that window coming back from the tray with it,
+or a second start rebuilding `main`. macOS was neither built nor linted here, and Windows only through the GNU
+cross-check.
+
 ## 1.45.4 - A published Desktop build refuses to ship without anna
 
 The Mac 1.45.0 was published without anna, the Code engine: its app has only `shvia-desktop` and `traffic-capture` in

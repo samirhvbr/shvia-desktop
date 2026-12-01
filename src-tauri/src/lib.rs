@@ -1483,14 +1483,18 @@ pub fn run() {
         if argv.iter().skip(1).any(|a| esquema::e_link(a)) {
             return;
         }
-        // Segunda invocação: trazer de volta o que já existe. `show` antes de
-        // `unminimize` porque a janela pode estar recolhida na bandeja (hidden), e
-        // `unminimize` numa janela oculta não a torna visível.
-        if let Some(w) = rapida::normais(app).first() {
-            let _ = w.show();
-            let _ = w.unminimize();
-            let _ = w.set_focus();
+        // No window at all yet: this instance is still starting, and its `setup` builds and shows
+        // `main`. The callback can arrive before that (on Linux and macOS the plugin calls it from
+        // a thread of its own), and building `main` from here would race `setup` for the label.
+        if app.webview_windows().is_empty() {
+            return;
         }
+        // A second start brings the app back the way the tray's "Abrir o ShvIA" does: `main`, else
+        // another ShvIA window, shown even when it is hidden in the tray, or `main` rebuilt when
+        // there is none. There can be none while the app runs: the agent's browser is not one of
+        // the app's windows (1.45.5), and with "fechar mantém rodando" off it keeps the app alive
+        // after the last ShvIA window closed.
+        tray::mostrar(app);
     }));
     let builder = builder
         // Remote pages have no opener IPC capability. Its default click script
@@ -1698,9 +1702,13 @@ pub fn run() {
                     .find(|w| w.is_focused().unwrap_or(false))
                     .or_else(|| windows.first());
                 if let Some(win) = alvo {
-                    // Sem janela em foco (ex.: macOS com tudo minimizado e menu
-                    // global clicável), traz a janela alvo à frente — senão o
-                    // modal abre invisível e o menu parece morto.
+                    // Brings the target forward, or the modal opens where nobody sees it and the menu
+                    // looks dead: with no window focused (macOS with everything minimized and the
+                    // global menu still clickable), or with ShvIA's window hidden in the tray while
+                    // the menu was chosen from the quick window or the agent's browser. Show first,
+                    // as `tray::mostrar` does: `set_focus` does nothing on a hidden window on any of
+                    // the three systems (tao 0.37.1).
+                    let _ = win.show();
                     let _ = win.unminimize();
                     let _ = win.set_focus();
                     let _ = win.eval(&js);

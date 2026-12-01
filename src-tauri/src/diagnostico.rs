@@ -36,7 +36,7 @@
 //! [ADR-001]: ../../docs/decisoes.md
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
 
@@ -204,7 +204,9 @@ pub fn coletar(app: &AppHandle) -> Vec<Item> {
     itens
 }
 
-/// Abre o painel na janela em foco.
+/// Opens the panel in the focused ShvIA window, else in the first one, as "Sobre" does. Never in
+/// the agent's browser: the panel carries the server address and the install path, and that
+/// window holds a third-party page (`rapida::normais`, 1.45.5).
 pub fn abrir(app: &AppHandle) {
     let itens = coletar(app);
 
@@ -221,15 +223,19 @@ pub fn abrir(app: &AppHandle) {
         .replace("__SHVIA_BUILD__", &app.package_info().version.to_string())
         .replace("__SHVIA_OS__", std::env::consts::OS);
 
-    let janelas = app.webview_windows();
+    let janelas = crate::rapida::normais(app);
     let alvo = janelas
-        .values()
+        .iter()
         .find(|w| w.is_focused().unwrap_or(false))
-        .or_else(|| janelas.values().next());
+        .or_else(|| janelas.first());
 
     if let Some(win) = alvo {
-        // Sem isto, o painel abriria invisível numa janela minimizada e o menu pareceria
-        // morto — mesma correção que o modal "Sobre" precisou.
+        // Brought forward first, as the "Sobre" modal is, or the panel opens where nobody sees it
+        // and the menu looks dead. Show, unminimize, focus: the order of `tray::mostrar`. The pick
+        // can be ShvIA's window hidden in the tray while the menu was chosen from the quick window
+        // or the agent's browser, and `set_focus` does nothing on a hidden or minimized window on
+        // any of the three systems (tao 0.37.1).
+        let _ = win.show();
         let _ = win.unminimize();
         let _ = win.set_focus();
         let _ = win.eval(&js);

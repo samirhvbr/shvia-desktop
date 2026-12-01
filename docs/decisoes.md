@@ -2837,6 +2837,9 @@ and a real site. A page that checks `isTrusted` on a click will ignore the agent
   carry the reply past the moment the server stopped waiting.
 - The text read goes to the server and into the model: it is untrusted, and the server says so to the model.
   Which model may see it is the server's rule (`FerramentasNoChat`), as for the screen capture.
+- The window is not one of the app's windows (1.45.5): `rapida::normais` leaves it out, as it leaves out the quick window
+  (ADR-038), so "Sobre" and "Diagnóstico" never write into its page, the tray, the Dock and a second start never bring it
+  up in place of ShvIA, and it does not count when the last ShvIA window closes to the tray.
 
 ## ADR-043 — The Claude subscription token is made by the desktop and goes to the server without passing the page
 
