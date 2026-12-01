@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.45.8 - A Linux publish that cannot stage the Pentest engine stops instead of shipping without it
+
+The same hole `anna` had until 1.45.4. On Linux the engine is bundled by default from the release pinned in
+`pentest-engine.json`, and when the staging could not get it (no network and nothing cached, or a pin with no asset for
+the platform) it warned, exited 0 and the build went on without it, `--publish` included. Until 1.45.6 the pin of the
+engine 1.2.58 was held back for exactly this: its Release had only the Mac binary, so a Linux publish would have gone
+up with no Pentest behind one warning in a long log.
+
+- `scripts/stage-pentest.mjs --publish`, which only `build-local.sh --publish` passes, turns those absences into a
+  build error that names the three ways out: fix the cause, name an engine with `--pentest`, or publish without it on
+  purpose with `--no-pentest`, which never runs the script. The stale engine of an earlier build is still removed.
+- `--reuse-check --publish` answers "rebuild" (exit 3) when the pin has no asset for the platform, so a bundle without
+  the engine is not reused for a publish either; the staging on the rebuild path then refuses before compiling.
+- A Mac is not asked: it does not bundle the engine by default (`scripts/pentest-bundling.mjs`), and its publish goes
+  on as before. `SHVIA_BUNDLE_PENTEST_ON_MAC=1` makes it bundle the engine, and then the same rule applies.
+- `npm run prova:pentest` runs the staging as Linux with `--publish` (404 and no asset: exit 1, the way out named, the
+  stale engine removed; the reuse check: 3) and as a Mac (exit 0); `npm run prova:reuso` runs the real
+  `can_reuse_build` with and without `PENTEST_PUBLICAR`. Both fail with the script or the wiring of `build-local.sh`
+  reverted to 1.45.7.
+
 ## 1.45.7 - A Pentest run the person stopped reaches the site as stopped, not crashed
 
 «Parar» ends the engine with SIGINT to its process group, and the engine records an interrupted run as `interrupted`

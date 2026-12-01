@@ -111,7 +111,9 @@
 #
 # PENTEST ENGINE: on Linux it is bundled the same way as `anna`, by scripts/stage-pentest.mjs, from
 # `--pentest`, $SHVIA_PENTEST_BIN or the release pinned in pentest-engine.json (checked against a
-# SHA-256 written in the repository). There is no lookup on PATH. On macOS it is NOT bundled by default:
+# SHA-256 written in the repository). There is no lookup on PATH. A local build with no engine (no network, no asset
+# pinned for the platform) goes on without it and says so; a --publish stops instead (1.45.8), unless --no-pentest says
+# to publish without it on purpose. On macOS it is NOT bundled by default:
 # a PyInstaller one-file engine is refused by library validation once the app is signed with the hardened
 # runtime (a signed 1.32.3 carried it and it did not start), so the app downloads the pinned copy on first
 # use, with the person's consent (docs/pentest-compatibility.md). An engine named with `--pentest`, or
@@ -1212,9 +1214,9 @@ can_reuse_build() {
   else
     local pentest_rc=0
     if [ -n "$PENTEST_FROM" ]; then
-      REUSE_PENTEST="$(node scripts/stage-pentest.mjs --reuse-check --from "$PENTEST_FROM" 2>&1)" || pentest_rc=$?
+      REUSE_PENTEST="$(node scripts/stage-pentest.mjs --reuse-check --from "$PENTEST_FROM" ${PENTEST_PUBLICAR:+"$PENTEST_PUBLICAR"} 2>&1)" || pentest_rc=$?
     else
-      REUSE_PENTEST="$(node scripts/stage-pentest.mjs --reuse-check 2>&1)" || pentest_rc=$?
+      REUSE_PENTEST="$(node scripts/stage-pentest.mjs --reuse-check ${PENTEST_PUBLICAR:+"$PENTEST_PUBLICAR"} 2>&1)" || pentest_rc=$?
     fi
     if [ "$pentest_rc" -ne 0 ]; then
       REUSE_MOTIVO="$REUSE_PENTEST"
@@ -1566,6 +1568,10 @@ done
 # SHVIA_ANNA_ANTIGO_OK=1 publishes an older one on purpose.
 ANNA_EXIGIR_ULTIMA=""
 if [ "$PUBLISH" = "1" ]; then ANNA_EXIGIR_ULTIMA="--exigir-ultima"; fi
+# The same for the Pentest engine (1.45.8): where the platform bundles it by default (Linux), a publish that cannot stage
+# it stops instead of shipping without it (scripts/stage-pentest.mjs --publish). --no-pentest is the deliberate way.
+PENTEST_PUBLICAR=""
+if [ "$PUBLISH" = "1" ]; then PENTEST_PUBLICAR="--publish"; fi
 
 # 🔴 What is published must be what is committed (1.6.34). Nothing tied a publish to the
 # repository: uncommitted changes — this checkout is shared by several sessions — shipped as
@@ -1821,9 +1827,9 @@ if [ "$REUSE" -eq 0 ]; then
     echo "    (skipped: --no-pentest — the app will ship WITHOUT the Pentest engine)"
     rm -f src-tauri/binaries/pentest-*
   elif [ -n "$PENTEST_FROM" ]; then
-    node scripts/stage-pentest.mjs --from "$PENTEST_FROM"
+    node scripts/stage-pentest.mjs --from "$PENTEST_FROM" ${PENTEST_PUBLICAR:+"$PENTEST_PUBLICAR"}
   else
-    node scripts/stage-pentest.mjs
+    node scripts/stage-pentest.mjs ${PENTEST_PUBLICAR:+"$PENTEST_PUBLICAR"}
   fi
 
   step "[D7] packet-capture sidecar into the bundle"
