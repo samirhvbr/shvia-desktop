@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.45.6 - A Pentest run the person stopped reaches the site as stopped, not crashed
+## 1.45.7 - A Pentest run the person stopped reaches the site as stopped, not crashed
 
 «Parar» ends the engine with SIGINT to its process group, and the engine records an interrupted run as `interrupted`
 (its signal handler and its `KeyboardInterrupt` path both write it). The history sync knew `completed`, `stopped` and
@@ -23,6 +23,24 @@ stop, and no stop here. Removing the `stopped_here` arm turns it red.
 
 Not measured: a real «Parar» on a running assessment, end to end to the site.
 
+## 1.45.6 - Pin the Pentest engine at 1.2.58, so resuming a completed run keeps its result and its PDF
+
+On 24/11/2026 the owner's run `money-shvia-org_6af7` ended in `finish_scan` at 23:16 UTC (`completed`, with a summary).
+A `--resume` the next morning reopened its record before any new work, and that process ended two seconds later. The
+run stayed `running` for good, with no summary, and its PDF came out without one. The run was restored by hand.
+
+- **The fix is in the engine.** Fork 1.2.58 (samirhvbr/strix#67) reopens the record on resume only when the run had not
+  completed. A completed run keeps its status, end time and results until a new `finish_scan` replaces them.
+- **Why the Desktop pins it.** Its «Retomar a mesma execução local» calls the same resume on an ended run, and
+  `savePentestReport()` reads the same record.
+- **What the pin does.** `pentest-engine.json` moves from 1.2.57 to 1.2.58, with the sha256 and size of each asset of the
+  Release `shvia-v1.2.58`. The floor (`PENTEST_MINIMO`) does not move.
+- **Assets.** `pentest-aarch64-apple-darwin` was built on the owner's Mac from the tag: 95,383,280 bytes, sha256
+  `6891a2ac…`, `--fork-version` 1.2.58. `pentest-x86_64-unknown-linux-gnu` was built on Linux from the same commit
+  (`982caf14`): 107,645,896 bytes, sha256 `bb98f5dc…`, attached on 01/12/2026. Each sha256 and size pinned here was
+  checked on the file downloaded back from the Release, and both lines are in its `SHA256SUMS`.
+
+Not measured: a real resume of a completed run with the 1.2.58 binary.
 ## 1.45.5 - The agent's browser window is not one of the app's windows
 
 Since 1.23.0 the agent's browser window (`agente-navegador`, ADR-042), which holds whatever site the agent opened,
