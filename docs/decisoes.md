@@ -3408,3 +3408,76 @@ The Claude runner replays the person's **own** ai-memory hooks as programmatic S
   have to keep; the installer's own entries are already the person's choice.
 - **Call ai-memory's HTTP endpoint from the runner.** Re-implements the client: its spool, retries, redaction and
   project identity.
+
+## ADR-054 — The person takes the agent's browser over and hands it back, and the app enforces the pause
+
+**02/12/2026 · 1.46.0 · status: accepted (item «Assumir o navegador do agente» of the OpenClaw × Hermes comparison,
+approved by the owner on 30/11/2026)**
+
+### Context
+
+ADR-042 has the person sign in by hand in the agent's window. They could always click and type in it, but nothing paused
+the agent meanwhile: on a site already allowed, `browser.read` and `browser.open` ran with no dialog while the person
+typed (a 2FA code included), and a «Clicar» given to a dialog that was on screen when the person started using the window
+still clicked. The only answer a person could give was «Recusar», which tells the model to give up. The window also
+belonged to the app, not to a conversation: another conversation's agent could navigate the page the person was signing
+in to.
+
+### Decision
+
+1. **A state the app owns.** `Controle` in `navegador.rs`: who holds the window (`Agente` or `Pessoa { sessao }`), an
+   epoch that moves on every change of hands, on a Stop of the window's conversation and on a close (never on a no-op),
+   the conversation the window was opened for, and the reading the agent may act on. It is pure, the static only wraps
+   it, and it is tested on local values.
+2. **A fence, not a flag.** `executar` admits a command first (`admitir`): while the person holds the window every
+   command answers `pessoa_no_controle`, and from another conversation `outra_conversa`, before any dialog or read. An
+   admitted command keeps its epoch and re-checks it (`vale`) after the person's answer and before it touches the page,
+   so a yes given while the window changed hands does nothing; «Recusar» is answered as given. A reading counts only if
+   it finished under its epoch (`marcar_leitura`); a change of hands takes the numbers of the last reading.
+3. **The person's controls are native.** The «Navegador do agente» menu (Assumir o controle, CmdOrCtrl+Shift+A; Devolver
+   ao agente, CmdOrCtrl+Shift+D), enabled by state; on Linux and Windows it is the agent window's own menu bar. One tray
+   item while the window exists: on Linux it is the route that still works while a consent dialog's modal grab holds the
+   app's windows. The window's title, set by the app, puts the state first. Never a button inside the agent's window:
+   the page owns its DOM.
+4. **The chat shows the state and may ask.** `navegadorControle`, `navegadorAssumir {conversa}`, `navegadorDevolver
+   {sessao, conversa}` and `navegadorCancelar {conversa}`, plus the `navegador_controle` event to every ShvIA window
+   (`recursos.navegadorControle`). Taking over is the safe direction, so any ShvIA page may ask. Handing back from a page
+   needs the CURRENT takeover's number and the window's conversation: an older takeover answers `sessao_antiga`, another
+   conversation `outra_conversa`. The native menu and the tray hand back whatever takeover is current: that is the
+   person at the machine.
+5. **One conversation per window.** The page sends the turn's conversation as the fifth argument of `aparelho`; the
+   window created by `browser.open` belongs to it until it closes. A page that sends none (older) is admitted as before.
+6. **No automatic release.** The person's control ends only on «Devolver» or when the window closes (which also ends the
+   conversation's hold and voids everything waiting). An idle release would need to see input in a page the app has no
+   channel into, and a release in the middle of a 2FA would let the next read see the person's screen.
+7. **What the pages learn** is only `janela`, `dono`, `sessao` and `conversa`: never the site, the address or the title.
+8. **A takeover while a consent dialog is on screen does not raise the agent's window.** Raised, it covered the dialog,
+   which has no parent, while the dialog's modal grab kept the window from taking a click: measured on Xvnc, the dialog
+   was answered by nobody. The person answers the dialog first; either answer does nothing.
+
+### Consequences
+
+- Handing back keeps the site grants of the window: the agent may read, with no dialog, whatever page of an allowed site
+  the person left open. ADR-042's grant was always "until the window closes"; this says so.
+- A forgotten takeover keeps the agent's browser paused across turns, visible in the title, the menu, the tray and the
+  chat's notice.
+- A takeover in the instant between `vale` and the click itself is not caught; a click cannot be undone. The same window
+  Hermes accepts.
+- Ctrl/⌘+Shift+A and D act in every ShvIA window that has the app menu, the main one included; with no agent window both
+  items are disabled and the keys do nothing.
+
+### Not built
+
+- **`browser.handover`**, the agent asking the person to take over and waiting for the hand-back in the same turn. The
+  model is told to end its answer and ask the person to hand back, which is what OpenClaw and Hermes do; a blocking wait
+  holds a PHP worker per turn and is ShvIA's own invention, to build only if a measurement shows it is worth it.
+- Closing a consent dialog that is already on screen from outside (rfd has no handle for it).
+- A window per account: two accounts in one app still share one agent window, now held by one conversation at a time.
+
+### Measured
+
+`scripts/medir-navegador-local.sh`, scenario `assumir`, against the debug build on Linux/X11 (Xvnc, no window manager):
+28 checks, 67 of 67 with the other three scenarios. With the post-dialog fence removed the portal received the click
+given after the takeover and the run failed. Not measured: macOS (the global menu; WKWebView may let the page take
+⌘⇧A/D first), Windows (WebView2 and the accelerators), a Wayland session, the tray (Xvnc has no tray host), and the
+WEB notice against this app with a real model.

@@ -1,5 +1,52 @@
 # Changelog
 
+## 1.46.0 - The person can take over the agent's browser and hand it back, and a yes the agent was waiting for loses its effect
+
+The comparison with OpenClaw and Hermes (item «Assumir o navegador do agente», approved on 30/11/2026), on top of the
+agent's own window (1.23.0, ADR-042) and of 1.45.5, which made that window stop counting as one of the app's.
+
+**Before:** the person could always click and type in the agent's window, but nothing paused the agent. On a site
+already allowed, `browser.read` and `browser.open` ran with no dialog while the person typed, a 2FA code included. A
+«Clicar» given to a dialog that was on screen when the person started using the window still clicked. And another
+conversation's agent could navigate the page the person was signing in to.
+
+**Now (ADR-054):**
+- **Who holds the window** is a state of the app (`Controle` in `navegador.rs`), with an epoch that moves on every change
+  of hands, on a Stop and on a close.
+- **While the person holds it**, every browser command answers `pessoa_no_controle` before any dialog or read. A command
+  admitted before, a dialog on screen included, is re-checked after the person's answer and before it touches the page,
+  so its yes does nothing. «Recusar» is answered as given. A reading that finished after a change of hands is thrown away.
+- **Native controls.** The «Navegador do agente» menu (Assumir o controle, CmdOrCtrl+Shift+A; Devolver ao agente,
+  CmdOrCtrl+Shift+D), enabled by state, which on Linux and Windows is the agent window's own menu bar; one tray item while
+  the window exists. The window's title says «Você está no controle · agente pausado · Devolver: …» while the person
+  holds it.
+- **The chat shows it** (SHVIA-WEB): `navegadorControle`, `navegadorAssumir`, `navegadorDevolver {sessao, conversa}`,
+  `navegadorCancelar {conversa}` and the `navegador_controle` event (`recursos.navegadorControle`). A «Devolver» from an
+  older takeover answers `sessao_antiga`; one from another conversation answers `outra_conversa`.
+- **One conversation per window:** the page sends the turn's conversation with `aparelho` (fifth argument), and another
+  conversation's agent gets `outra_conversa` until the window closes. An older page sends none and works as before.
+- **Stop** from the chat voids what is still waiting for that conversation (`cancelado`); another conversation's Stop
+  does not.
+- **Closing the window** ends the takeover and releases the conversation.
+- **Handing back** keeps the site grants, and a click still asks. The pages learn only `janela`, `dono`, `sessao` and
+  `conversa`.
+- **No raise over a dialog.** A takeover while a consent dialog is on screen leaves the agent's window where it is. The
+  first measurement found that raising it covered the dialog, which has no parent, while the dialog's modal grab kept the
+  window from taking a click.
+
+**Checked:**
+- `cargo test`: 11 new tests of the pure state, plus a ruler on where the fence sits in `abrir`, `ler`, `agir` and
+  `executar`. Removing the admission, the reading reset, the takeover number, the cancel's conversation check, the
+  post-dialog fence or the reading's mark each turns a test red.
+- `scripts/medir-navegador-local.sh`, new scenario `assumir`, against the debug build on Linux/X11: 67 of 67 with the
+  other three scenarios. It covers the five commands refused with no dialog, the person typing in the window found by its
+  new title, the takeover and the Stop while a click dialog was on screen (the robot clicked «Clicar», and the portal
+  received nothing), an old takeover and another conversation refused, Ctrl+Shift+A, Ctrl+Shift+D and Ctrl+W in the agent
+  window, and a click after handing back that still asks and lands.
+- With the post-dialog fence removed, the portal received the click and the run failed.
+- Not run: macOS, Windows, Wayland, the tray (Xvnc has no tray host), and the WEB notice against this app with a real
+  model.
+
 ## 1.45.8 - Record the cross-spawn 7.1.2 that Dependabot's #262 merged as it came
 
 Dependabot's #262 (`cross-spawn` 7.0.6 → 7.1.2 in `claude-runner/package-lock.json`) was merged as it was on 01/12/2026,

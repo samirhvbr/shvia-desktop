@@ -199,8 +199,23 @@ pub const BRIDGE_JS: &str = r#"(function () {
     // 1.12.3) is how long the page says the request still has; the desktop takes the smaller of it and
     // its own 170 s, and a `restante` of 0 or less answers 'expirou' without opening anything. Absent
     // (a page that does not send it) means its own 170 s; an older shell ignores the argument.
-    aparelho: function (comando, motivo, args, restante) { return post('aparelho', { comando: comando, motivo: motivo || '', args: args || {}, restante: restante }); },
+    // `conversa` (optional, 1.46.0): the conversation the turn belongs to. The agent's browser is opened
+    // for one, and another conversation's agent gets `outra_conversa`; an older shell ignores it.
+    aparelho: function (comando, motivo, args, restante, conversa) { return post('aparelho', { comando: comando, motivo: motivo || '', args: args || {}, restante: restante, conversa: conversa }); },
     aparelhoStatus: function () { return post('aparelhoStatus'); }, // {ligado, comandos:[...]}
+    // Who holds the agent's browser (recursos.navegadorControle, 1.46.0, ADR-054). Each answers
+    // {janela, dono:'agente'|'pessoa', sessao, conversa}; every change also arrives as the event
+    // {type:'navegador_controle', ...the same fields}. The page only shows it: while the person holds the
+    // window, the app refuses every browser command itself (`pessoa_no_controle`).
+    navegadorControle: function () { return post('navegadorControle'); },
+    // Takes the window from the agent and brings it forward. Fails 'sem_janela' with no window.
+    navegadorAssumir: function (conversa) { return post('navegadorAssumir', { conversa: conversa }); },
+    // Hands back the takeover `sessao`, from the conversation the window was opened for: 'sessao_antiga'
+    // when that takeover already ended, 'outra_conversa' from another conversation.
+    navegadorDevolver: function (sessao, conversa) { return post('navegadorDevolver', { sessao: sessao, conversa: conversa }); },
+    // The person stopped a turn of `conversa`: whatever the agent asked and is still waiting, a dialog on
+    // screen included, does nothing after this. {cancelado: bool}.
+    navegadorCancelar: function (conversa) { return post('navegadorCancelar', { conversa: conversa }); },
     // Item D3: grava a config de um cliente de CLI no host. {client, baseUrl, apiKey, model}
     // → {written:true, path, backup:null} | {written:false} when native consent is cancelled.
     // Credential-bearing old contents stay in memory; no persistent backup is created.
@@ -383,7 +398,11 @@ pub const BRIDGE_JS: &str = r#"(function () {
     //           shell CAN capture, not that it is allowed to on this machine yet — that is what `trafficPermissionStatus`
     //           answers. Without the flag the page shows the "desktop required" panel, the same way it already does when this
     //           whole object is absent on a plain browser.
-    recursos: { imagem: true, conta: true, run: true, sessoes: true, retomada: true, retomadaPorConta: true, plano: true, orientar: true, aparelho: true, uso: true, assinatura: __SHVIA_ASSINATURA__, varreduraIPv4: true, captura: true, pentestRuns: 5 },
+    //   navegadorControle: the person can take over the agent's browser and hand it back (1.46.0, ADR-054) —
+    //           `navegadorControle`, `navegadorAssumir`, `navegadorDevolver`, `navegadorCancelar`, the
+    //           `navegador_controle` event and the fifth argument of `aparelho`. Without it the page shows no
+    //           notice and sends no conversation: the app it talks to has no takeover to show.
+    recursos: { imagem: true, conta: true, run: true, sessoes: true, retomada: true, retomadaPorConta: true, plano: true, orientar: true, aparelho: true, uso: true, assinatura: __SHVIA_ASSINATURA__, varreduraIPv4: true, captura: true, pentestRuns: 5, navegadorControle: true },
     // chamados pelo Rust (eval):
     _reply: function (id, ok, data) { var r = reqs[id]; if (r) { delete reqs[id]; ok ? r.res(data) : r.rej(data); } },
     _emit: function (evt, sessao, seq) { if (evt && typeof evt === 'object') { if (sessao) evt.sessao = sessao; if (seq) evt.seq = seq; } for (var i = 0; i < listeners.length; i++) { try { listeners[i](evt); } catch (e) {} } }

@@ -12,7 +12,10 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > **Ler primeiro.** Notas de continuidade: o que está **em aberto**. O que já
 > está implementado mora em [`../docs/funcionalidades.md`](../docs/funcionalidades.md),
 > e o porquê das decisões em [`../docs/decisoes.md`](../docs/decisoes.md).
-> Last updated: **01/12/2026** (version 1.45.6). 1.45.6 = the pin moves to engine 1.2.58 (Release `shvia-v1.2.58`): resuming a
+> Last updated: **02/12/2026** (version 1.46.0). 1.46.0 = the person takes the agent's browser over and hands it back
+> (ADR-054): the app refuses every browser command while they hold it, a yes the agent was waiting for loses its effect,
+> the window belongs to one conversation, and SHVIA-WEB shows who holds it. Open: macOS, Windows and the tray, and the
+> WEB notice against this app with a real model. Previously, 1.45.6 = the pin moves to engine 1.2.58 (Release `shvia-v1.2.58`): resuming a
 > completed run keeps its status, end time and results until a new `finish_scan`, so «Retomar» on an ended run and its PDF no
 > longer lose the summary; open: a real resume of a completed run on the 1.2.58 binary. Previously, 1.45.0 = Claude Code mode sessions reach the person's ai-memory by replaying
 > the native hooks its installer wrote into the Claude Code settings (ADR-053, `SHVIA_AI_MEMORY=0` turns it off). Open: an app

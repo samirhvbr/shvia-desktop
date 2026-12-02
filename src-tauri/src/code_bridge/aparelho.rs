@@ -151,7 +151,10 @@ pub(super) fn aparelho(window: &WebviewWindow, req: &str, v: &serde_json::Value)
             }
             let comando = c.to_string();
             let args = v.get("args").cloned().unwrap_or_default();
-            fora_da_ui(window, req, move |w| navegador::executar(w, &comando, &motivo, &args, inicio, teto));
+            // The conversation the page says this turn belongs to (1.46.0): the window is opened for
+            // one, and another conversation's agent may not drive it. An older page sends none.
+            let conversa = v.get("conversa").cloned();
+            fora_da_ui(window, req, move |w| navegador::executar(w, &comando, &motivo, &args, conversa.as_ref(), inicio, teto));
         }
         _ => reply(window, req, false, falha("comando_desconhecido", "comando de aparelho que este app não tem")),
     }

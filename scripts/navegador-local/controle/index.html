@@ -14,8 +14,8 @@ async function main() {
   var cenario = (await (await fetch('/cenario')).text()).trim();
   // aparelho() resolves on success and REJECTS with {erro, codigo} on failure.
   // Every answer is also logged whole (`dump`), so the exact JSON the app sends can become the server's fixtures.
-  var A = function (c, m, a) {
-    return S.aparelho(c, m, a || {}, 170).then(
+  var A = function (c, m, a, conversa) {
+    return S.aparelho(c, m, a || {}, 170, conversa).then(
       function (r) { L('dump', { c: c, ok: true, r: r }); return { ok: true, r: r }; },
       function (e) { L('dump', { c: c, ok: false, e: e }); return { ok: false, e: e }; });
   };
@@ -30,6 +30,8 @@ async function main() {
     await passou('a lista de comandos nao traz browser.* com a chave desligada', st.comandos.indexOf('browser.open') < 0 && st.navegador === false, st);
     await L('FIM', cenario); return;
   }
+
+  if (cenario === 'assumir') { await assumir(S, A, ref); await L('FIM', cenario); return; }
 
   if (cenario === 'cookie') {
     var o = await A('browser.open', 'ver se o login ficou', { url: 'http://127.0.0.1:8765/vazia.html' });
@@ -120,6 +122,145 @@ async function main() {
   await esperar(1500);
   await A('browser.close', '');
   await L('FIM', cenario);
+}
+// ADR-054: the person takes the agent's window over and hands it back. Conversation 12 opened the
+// window; 99 is another conversation of the same page. What the portal really received is checked
+// by medir-navegador-local.sh (the page cannot see it).
+async function assumir(S, A, ref) {
+  var evs = [];
+  S.onEvent(function (e) { if (e && e.type === 'navegador_controle') evs.push(e); });
+  var esperarEv = async function (desde, pred) {
+    for (var i = 0; i < 80; i++) { if (evs.slice(desde).some(pred)) return true; await esperar(100); }
+    return false;
+  };
+  var contar = async function (o) { return Number(await (await fetch('/' + o)).text()); };
+  var pessoa = async function (v) {
+    await fetch('/acao?v=' + encodeURIComponent(v));
+    for (var i = 0; i < 60 && (await (await fetch('/acao')).text()); i++) await esperar(250);
+  };
+  var ok = function (r) { return { ok: true, r: r }; }, err = function (e) { return { ok: false, e: e }; };
+  var C = function (c, m, a, conv) { return A(c, m, a, conv === undefined ? '12' : conv); };
+  // A command whose dialog stays on screen until the page lets the robot answer it.
+  var pendente = async function (c, m, a) {
+    var antes = await contar('abertos');
+    await modo('esperar');
+    var p = C(c, m, a);
+    for (var i = 0; i < 50 && (await contar('abertos')) === antes; i++) await esperar(200);
+    return { p: p, viu: (await contar('abertos')) > antes };
+  };
+  var refs = function (l) {
+    var el = (l.r && l.r.elementos) || [];
+    return { pagar: ref(el, function (e) { return e.rotulo === 'Confirmar pagamento'; }), depois: ref(el, function (e) { return e.rotulo === 'Depois'; }), codigo: ref(el, function (e) { return e.rotulo === 'Código'; }) };
+  };
+
+  await passou('a casca anuncia o controle do navegador', !!(S.recursos && S.recursos.navegadorControle) && typeof S.navegadorDevolver === 'function', S.recursos);
+  var v0 = await S.navegadorControle();
+  await passou('sem janela: janela false, dono agente', v0.janela === false && v0.dono === 'agente', v0);
+  var semJ = await S.navegadorAssumir('12').then(ok, err);
+  await passou('assumir sem janela: sem_janela', !semJ.ok && semJ.e.codigo === 'sem_janela', semJ);
+
+  await modo('aceitar');
+  var e0 = evs.length;
+  var ab = await C('browser.open', 'abrir o portal', { url: 'http://127.0.0.1:8765/assumir.html' });
+  await passou('abre o portal para a conversa 12', ab.ok && ab.r.titulo === 'Portal de pagamento', ab);
+  await passou('evento: janela aberta, do agente, da conversa 12', await esperarEv(e0, function (e) { return e.janela === true && e.dono === 'agente' && e.conversa === '12'; }), evs);
+
+  var d0 = await contar('dialogos');
+  var outraLe = await C('browser.read', 'ler', {}, '99');
+  var outraAbre = await C('browser.open', 'abrir', { url: 'http://127.0.0.1:8765/pagina.html' }, '99');
+  await passou('outra conversa nao le nem abre: outra_conversa, sem dialogo', !outraLe.ok && outraLe.e.codigo === 'outra_conversa' && !outraAbre.ok && outraAbre.e.codigo === 'outra_conversa' && (await contar('dialogos')) === d0, [outraLe, outraAbre]);
+
+  await pessoa('foto-menu:agente');
+  var l1 = await C('browser.read', 'ler o portal');
+  var r1 = refs(l1);
+  await passou('ler o portal (site ja permitido)', l1.ok && r1.pagar && r1.depois && r1.codigo, l1);
+
+  // 1. The person takes over from the chat.
+  e0 = evs.length;
+  var t1 = await S.navegadorAssumir('12');
+  await passou('assumir pela conversa: dono pessoa, com o numero da tomada', t1.dono === 'pessoa' && typeof t1.sessao === 'number' && t1.conversa === '12', t1);
+  await passou('evento: dono pessoa, mesma tomada', await esperarEv(e0, function (e) { return e.dono === 'pessoa' && e.sessao === t1.sessao; }), evs.slice(e0));
+  await passou('o estado nao diz o site, o endereco nem o titulo', !/127\.0\.0\.1|Portal|assumir\.html/.test(JSON.stringify(t1) + JSON.stringify(evs)), t1);
+  var d1 = await contar('dialogos');
+  var cinco = [
+    await C('browser.read', 'ler'), await C('browser.click', 'pagar', { ref: r1.pagar }),
+    await C('browser.type', 'digitar', { ref: r1.codigo, texto: '123' }),
+    await C('browser.open', 'abrir', { url: 'http://127.0.0.1:8765/assumir.html' }), await C('browser.close', ''),
+  ];
+  await passou('com a pessoa no controle os 5 comandos dao pessoa_no_controle, sem dialogo', cinco.every(function (x) { return !x.ok && x.e.codigo === 'pessoa_no_controle'; }) && (await contar('dialogos')) === d1, cinco);
+  await pessoa('pessoa-digita');
+  await pessoa('foto-menu:pessoa');
+
+  // 2. An old takeover cannot hand back the current one; another conversation cannot either.
+  var dv1 = await S.navegadorDevolver(t1.sessao, '12');
+  await passou('devolver pela conversa certa com a tomada atual', dv1.dono === 'agente' && dv1.sessao === null, dv1);
+  var t2 = await S.navegadorAssumir('12');
+  var velho = await S.navegadorDevolver(t1.sessao, '12').then(ok, err);
+  var ainda = await S.navegadorControle();
+  await passou('devolver com a tomada antiga: sessao_antiga, e a pessoa segue no controle', !velho.ok && velho.e.codigo === 'sessao_antiga' && ainda.dono === 'pessoa' && ainda.sessao === t2.sessao, [velho, ainda]);
+  var deOutra = await S.navegadorDevolver(t2.sessao, '99').then(ok, err);
+  await passou('devolver de outra conversa: outra_conversa', !deOutra.ok && deOutra.e.codigo === 'outra_conversa' && (await S.navegadorControle()).dono === 'pessoa', deOutra);
+  e0 = evs.length;
+  await pessoa('tecla:ctrl+shift+d');
+  var porTecla = await esperarEv(e0, function (e) { return e.dono === 'agente'; });
+  await passou('Ctrl+Shift+D na janela do agente devolve (menu Navegador do agente)', porTecla, evs.slice(e0));
+  if (!porTecla) await S.navegadorDevolver(t2.sessao, '12').then(ok, err);
+
+  // 3. Handed back: the numbers of before are gone, the grants are not, and a click still asks.
+  var refVelha = await C('browser.click', 'pagar', { ref: r1.pagar });
+  await passou('ref da leitura de antes da tomada: sem_leitura', !refVelha.ok && refVelha.e.codigo === 'sem_leitura', refVelha);
+  var d2 = await contar('dialogos');
+  var l2 = await C('browser.read', 'ler de novo');
+  await passou('ler de novo sem dialogo (o site segue permitido)', l2.ok && (await contar('dialogos')) === d2, l2);
+  var r2 = refs(l2);
+
+  // 4. A click waiting for the person's yes loses it when the person takes over.
+  var pend = await pendente('browser.click', 'confirmar o pagamento', { ref: r2.pagar });
+  await L('passo', '4: dialogo na tela=' + pend.viu + '; assumindo');
+  var t3 = await S.navegadorAssumir('12').then(ok, err);
+  await L('passo', '4: assumir respondeu ' + JSON.stringify(t3));
+  await modo('aceitar');
+  var rp = await pend.p;
+  await passou('clique que esperava o dialogo, com a pessoa assumindo: pessoa_no_controle (o robo clicou em Clicar)', pend.viu && t3.ok && !rp.ok && rp.e.codigo === 'pessoa_no_controle' && rp.e.erro.indexOf('o clique foi feito') < 0, { viu: pend.viu, t3: t3, rp: rp });
+  await S.navegadorDevolver(t3.ok ? t3.r.sessao : -1, '12').then(ok, err);
+
+  // 5. Stopping the turn: another conversation's Stop does nothing; this one's voids the waiting yes.
+  var l3 = await C('browser.read', 'ler');
+  var r3 = refs(l3);
+  pend = await pendente('browser.click', 'confirmar o pagamento', { ref: r3.pagar });
+  var c99 = await S.navegadorCancelar('99');
+  var c12 = await S.navegadorCancelar('12');
+  await modo('aceitar');
+  var rc = await pend.p;
+  await passou('Parar o turno: o clique que esperava da cancelado; o Parar de outra conversa nao conta', pend.viu && c99.cancelado === false && c12.cancelado === true && !rc.ok && rc.e.codigo === 'cancelado' && rc.e.erro.indexOf('o clique foi feito') < 0, { c99: c99, c12: c12, rc: rc });
+
+  // 6. The normal permissions: the next turn reads without a dialog and its click still asks.
+  var l4 = await C('browser.read', 'ler');
+  var r4 = refs(l4);
+  var d4 = await contar('dialogos');
+  var cd = await C('browser.click', 'adiar', { ref: r4.depois });
+  await passou('depois de tudo, clicar ainda pergunta e funciona', cd.ok && cd.r.feito === true && (await contar('dialogos')) === d4 + 1, cd);
+
+  // 7. The person closes the window while holding it.
+  var t4 = await S.navegadorAssumir('12');
+  e0 = evs.length;
+  await pessoa('tecla:ctrl+w');
+  var fechou = await esperarEv(e0, function (e) { return e.janela === false && e.dono === 'agente'; });
+  var v7 = await S.navegadorControle();
+  var l7 = await C('browser.read', 'ler');
+  await passou('fechar a janela com a pessoa no controle: devolve ao agente, sem janela', t4.dono === 'pessoa' && fechou && v7.janela === false && v7.dono === 'agente' && v7.conversa === null && !l7.ok && l7.e.codigo === 'sem_janela', { evs: evs.slice(e0), v7: v7, l7: l7 });
+
+  // 8. A new window is any conversation's, and the native shortcut takes it over.
+  var ab2 = await C('browser.open', 'abrir de novo', { url: 'http://127.0.0.1:8765/assumir.html' }, '99');
+  await passou('reaberta pela conversa 99 (pergunta de novo: as concessoes morreram com a janela)', ab2.ok, ab2);
+  e0 = evs.length;
+  await pessoa('tecla:ctrl+shift+a');
+  var porA = await esperarEv(e0, function (e) { return e.dono === 'pessoa' && e.conversa === '99'; });
+  await passou('Ctrl+Shift+A na janela do agente assume (menu Navegador do agente)', porA, evs.slice(e0));
+  var v8 = await S.navegadorControle();
+  if (v8.dono === 'pessoa') await S.navegadorDevolver(v8.sessao, '99').then(ok, err);
+  var fe = await C('browser.close', '', {}, '99');
+  await passou('devolvida, o agente fecha a janela', fe.ok && fe.r.fechada === true, fe);
 }
 main().catch(function (e) { L('FALHOU', 'excecao no cenario: ' + (e && e.message ? e.message : e)); });
 </script>
