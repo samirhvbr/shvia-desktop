@@ -1,20 +1,95 @@
 # Windows validation runbook (the owner runs it)
 
 > **Why this exists.** The Windows build did not compile from 0.9.0 to 1.6.8. Since 1.6.8 it
-> compiles, and since 1.6.37 CI cross-checks it on every change to `src-tauri/`. It has
-> **never run on a Windows machine**. CI checks the `x86_64-pc-windows-gnu` target, while the
-> real build is MSVC (`x86_64-pc-windows-msvc`). Since 1.12.4 a `windows-latest` job in
-> `plataformas.yml` also compiles, lints and tests the MSVC target and runs `install.ps1` for the
-> Codex runner, so a compile break or a failing test there shows up in the PR; it does not RUN the
-> app. So this runbook is still the first time the MSVC build and the Windows-only code run
-> for a person: the WebView2 bridge (`windows_ipc.rs`), the tray,
-> engine lookup (`where`, `%LOCALAPPDATA%\Programs`), the runners installed by `install.ps1`
-> (1.6.56–1.6.58), and the updater's installer hand-off.
+> compiles, and since 1.6.37 CI cross-checks it on every change to `src-tauri/`. CI checks the
+> `x86_64-pc-windows-gnu` target, while the real build is MSVC (`x86_64-pc-windows-msvc`). Since
+> 1.12.4 a `windows-latest` job in `plataformas.yml` also compiles, lints and tests the MSVC target
+> and runs `install.ps1` for the Codex runner, so a compile break or a failing test there shows up
+> in the PR; it does not RUN the app. The first time the owner's build script ran on Windows
+> (26/09/2026) it failed twice where no Linux proof could look (1.7.2, 1.7.3). The first Windows
+> installer on a Release is the owner's **1.44.1** (built 26/11/2026), and it is still the only one.
 > The owner answered "I'll do it — send the runbook" on 23/09/2026.
 
-About 45 minutes on Windows 11 x64 (Windows 10 works if WebView2 is installed). Mark each step
-✅ or ❌. For a ❌, copy the first error line and what the screen said. Paste the filled table at
-the end into the panel or an issue.
+## What is known before the Windows machine (02/12/2026)
+
+- **Install: one installer, two months old.** Releases 1.44.2 to 1.45.8 carry Linux and macOS
+  files and no Windows file. A person installing today gets 1.44.1, from before the Code mode's
+  «Autorizar esta pasta» opens the dialog at the project folder (1.45.1) and before the agent's
+  browser stopped counting as an app window (1.45.5).
+- **Update: production offers nothing to Windows.** Measured on 02/12/2026 with the call the app
+  makes, `GET https://ai.shvia.org/api/v1/desktop/update/<target>/1.44.1?bundle=nsis`:
+  `linux-x86_64` and `darwin-aarch64` get `200` with 1.45.8, `windows-x86_64` gets `204`. The
+  server reads the platforms of the latest `release.json`, and the latest one has no `windows`.
+  So a 1.44.1 install never updates by itself, and *Verificar atualizações…* says there is none.
+  That ends only when a Windows build is published with its `release.json` (`build-local.ps1`
+  has no `--publish`, see [build](build.md)). Until then the update is running a newer
+  installer over the old one, which is what step W2 below does.
+- **First Code task: no gateway engine on Windows.** No shvia-code Release carries a Windows
+  `anna` (0.16.8 has only `anna-x86_64-unknown-linux-musl`), so a Windows build has no bundled
+  engine and the default engine answers `anna não encontrado…`. The first read task runs on the
+  **Claude (assinatura)** or **Codex** engine, whose runners the app installs at its first start
+  when Node 18+ is on the PATH (ADR-040).
+
+## The installer CI builds (since 1.45.9)
+
+`.github/workflows/windows-installer.yml` builds the installers with this repository's own
+`build-local.ps1 -NoAnna -NoSign -SkipGitPull`, under Windows PowerShell 5.1, on a clean
+`windows-latest` runner, then runs `scripts/windows-installer-smoke.ps1`:
+
+1. installs the newest Windows installer on a Release (1.44.1), checked against its `.sha256`;
+2. installs the new build over it, and checks the installed version;
+3. checks that the install carries both runner installers;
+4. starts the installed app: it must stay up, WebView2 must create its profile, and the first-start
+   runner install must leave both runners in `%LOCALAPPDATA%`;
+5. runs each bundled runner installer the way the *Instalar runner* button does (Windows
+   PowerShell 5.1, `-ExecutionPolicy Bypass -File`), and asks each runner for `--version`.
+
+It does not sign in, authorize a folder or run a Code task: that is section W. Its result table is
+on the run's summary page.
+
+**To get the installer without building it:** Actions → *Windows installer* → the newest green
+run → *Artifacts* → `ShvIA-<version>-windows-unsigned-test-build` (kept 14 days), or
+
+```powershell
+gh run list -R samirhvbr/shvia-desktop -w windows-installer.yml -L 1
+gh run download <run id> -R samirhvbr/shvia-desktop -n ShvIA-<version>-windows-unsigned-test-build
+```
+
+To make a fresh one from `master`: `gh workflow run windows-installer.yml -R samirhvbr/shvia-desktop`.
+These installers are **unsigned test builds, without updater artifacts: never attach them to a
+Release.** A Release's Windows files still come from `build-local.ps1` on the owner's machine,
+with the updater key.
+
+## W. Install, update, sign in, authorize a folder, first read task (about 20 minutes)
+
+The record the owner asked for on 02/12/2026. Fill the header first, then mark each step ✅ or ❌.
+For a ❌, write **the exact step** (W-number and what was clicked) and **the first error line**,
+copied, not paraphrased, plus what the screen said.
+
+| | |
+|---|---|
+| App version under test (*Ajuda → Sobre*) | |
+| Installer file and where it came from (CI run id, or a Release) | |
+| Windows edition and build (`winver`) | |
+| WebView2 runtime version (*Ajuda → Diagnóstico…*, or `edge://version` in Edge) | |
+| Node version (`node --version`), or "none" | |
+
+| # | Do | Expected |
+|---|---|---|
+| W1 | On a machine without ShvIA, install **1.44.1** from its Release (`ShvIA_1.44.1_x64-setup.exe`). SmartScreen: *More info* → *Run anyway* | It installs; *Ajuda → Sobre* says 1.44.1 |
+| W2 | Quit ShvIA (tray → *Sair do ShvIA*). Run the new installer (CI artifact) | It installs over 1.44.1 without asking to uninstall; *Sobre* says the new version; the window keeps its size and place |
+| W3 | *Ajuda → Verificar atualizações…* | Today: "no update" (production has no Windows build; see above). Write down what it says |
+| W4 | Sign in at the ShvIA login page | The dashboard opens; a chat answer **streams** token by token |
+| W5 | Wait up to five minutes after the first start, then open Code mode → engine **Claude (assinatura)** (or **Codex**) | No "runner não encontrado": the app installed the runner at its start. If Node is missing, the app says so in a notification |
+| W6 | Code mode → *Vincular pasta do projeto*, pick a folder with a few files (a path with an accent or a space is a better test) | The native dialog opens; Files lists the folder; Changes shows `git status` if it is a repository |
+| W7 | Send "liste os arquivos desta pasta e leia o README" | The engine answers with the files of THAT folder. If it says «pasta não autorizada», press «Autorizar esta pasta», pick the same folder, and write down whether the task then runs |
+| W8 | Send a second, longer task and press **Parar** mid-turn | It stops; Task Manager shows no `node.exe` left for it |
+
+If W7 fails with «pasta não autorizada» even after the folder was picked in the dialog, that is a
+defect, not a setting: copy `%APPDATA%\cloud.blue3.shvia\pastas-autorizadas.json` and
+`modo-code-bindings.json` (same folder) into the report; they hold folder paths only.
+
+The sections below are the full runbook, building from source; with the CI installer, start at 2.
 
 ## 0. Once per machine
 
@@ -126,9 +201,19 @@ the script reads them, as `build-local.sh` does.
 
 ## Report
 
+Paste the section W header first. A ❌ note is the exact step and the first error line.
+
 | step | ✅/❌ | note |
 |---|---|---|
-| 1 build (time: ___ min) | | |
+| W1 install 1.44.1 | | |
+| W2 update to the new installer | | |
+| W3 *Verificar atualizações…* (what it said) | | |
+| W4 sign in, streaming answer | | |
+| W5 runner installed at the first start (engine: ___) | | |
+| W6 folder picked, Files and Changes | | |
+| W7 first read task (after «Autorizar esta pasta»? yes/no) | | |
+| W8 *Parar*, no `node.exe` left | | |
+| 1 build (time: ___ min; skipped with the CI installer) | | |
 | 2.1–2.4 | | |
 | 3.1–3.6 | | |
 | 4.1–4.2 | | |

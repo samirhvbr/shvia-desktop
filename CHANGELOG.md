@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.45.9 - The Windows runbook records the install, the update and the first Code task, with what is known before the machine
+
+The owner asked on 02/12/2026 for the install, the update and the flow sign in → folder authorization → first read
+task to be reproduced on a Windows machine first, with the version and the exact step of any failure.
+`docs/roteiro-validacao-windows.md` had a 45-minute pass from source and a report table with no place for either.
+
+- **"What is known before the Windows machine"**, measured or read on 02/12/2026: Releases 1.44.2 to 1.45.8 carry no
+  Windows file, so a person installing today gets 1.44.1; production's updater answers `204` to `windows-x86_64` (the
+  app's own call, `200` with 1.45.8 for Linux and macOS), so a 1.44.1 install never updates by itself; and no
+  shvia-code Release has a Windows `anna`, so the first read task runs on the Claude or Codex engine, whose runners the
+  app installs at its first start when Node is on the PATH.
+- **"The installer CI builds"**: what `windows-installer.yml` checks, how to download its unsigned test build with
+  `gh run download`, how to dispatch a fresh one, and that it never goes to a Release.
+- **Section W**, about 20 minutes: a header with the app version, the installer's origin, the Windows build, the
+  WebView2 and Node versions; then W1 install 1.44.1, W2 the new installer over it, W3 *Verificar atualizações…*, W4 sign
+  in, W5 the runner installed by the first start, W6 *Vincular pasta do projeto*, W7 the first read task (and whether
+  it needed «Autorizar esta pasta»), W8 *Parar* with no `node.exe` left. A ❌ is written as the exact step and the first
+  error line. A «pasta não autorizada» that survives the dialog is called a defect, with the two files to attach.
+- **The report table** starts with W1–W8; building from source becomes optional with the CI installer.
+
+Documentation only; nothing here was run on Windows.
+
 ## 1.45.9 - Build the Windows installer on a Windows runner and install it there, as a test build that is never published
 
 The only Windows installer on a Release is the owner's 1.44.1 (26/11/2026); 1.44.2 to 1.45.8 carry Linux and macOS
