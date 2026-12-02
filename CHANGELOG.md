@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.45.9 - On Windows the app starts a runner installer by a plain path, so the first start and «Instalar runner» install the engines
+
+Found by the second run of `windows-installer.yml` (run 46918061901), the first that started the installed app: on a
+clean `windows-latest` runner with Node 22, the app stayed up and WebView2 made its profile, but the first-start install
+(ADR-040) failed for both runners: `FalhouAoInstalar { erro: "erro: não consegui copiar o runner: Cannot process argument
+because the value of argument \"drive\" is null…" }`, at `install.ps1` line 69, `Join-Path $Dir $f`. The app passed the
+installer to Windows PowerShell 5.1 by the path `resource_dir()` gives on Windows, `\\?\C:\Users\…\ShvIA\_up_\…\install.ps1`,
+so the script's `$PSScriptRoot` was a verbatim path, which 5.1's `Join-Path` cannot split into a drive. The same two
+scripts, started by a plain path a minute later in the same run, installed and answered `--version`. Every Windows build since 1.7.1
+has this code (read, not run on each): the first start and the *Instalar runner* button (same `instalar_runner`) could never install the Claude or
+Codex engine, so the Code mode's first task on Windows needed someone to run `install.ps1` by hand.
+
+- **`caminho_para_o_interprete`** (`motores.rs`) drops the `\\?\` prefix before the path goes to PowerShell: `\\?\C:\…`
+  becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`. A path that is not verbatim, not valid Unicode,
+  or 260 characters or longer without the prefix (the limit the prefix lifts) is left as it is. `instalar_runner` uses it;
+  Linux and macOS paths never carry the prefix and do not change.
+- **Test:** `the_installer_path_loses_the_verbatim_prefix_powershell_cannot_use` covers the measured path, UNC, the paths
+  left alone and the long one, and that `instalar_runner` goes through it. Reversal measured: with the call removed it
+  fails. The real proof is the smoke's "installed by the first start" check on the next run of this pull request.
+- **The runbook** says 1.44.1 cannot install a runner by itself and what to do there.
+
 ## 1.45.9 - The Windows smoke starts the app's own executable, not the anna.exe an older install left beside it
 
 The first run of `windows-installer.yml` (run 46916349419, this pull request) measured on `windows-latest` (Windows Server

@@ -24,6 +24,13 @@
   That ends only when a Windows build is published with its `release.json` (`build-local.ps1`
   has no `--publish`, see [build](build.md)). Until then the update is running a newer
   installer over the old one, which is what step W2 below does.
+- **Runner install: broken on Windows until 1.45.9.** The app ran each bundled runner installer by the
+  `\\?\C:\…` path `resource_dir()` gives on Windows, and Windows PowerShell 5.1 stops at its first
+  `Join-Path` (`the value of argument "drive" is null`). Measured on a `windows-latest` runner with the
+  installed app (CI run 46918061901): the first-start install failed for both runners, and the same
+  scripts started by a plain path installed both. The code is the same since 1.7.1, so on 1.44.1
+  neither the first start nor *Instalar runner* can install the Claude or Codex engine (read, not run
+  there): run `install.ps1` by hand on 1.44.1, or test from 1.45.9.
 - **First Code task: no gateway engine on Windows.** No shvia-code Release carries a Windows
   `anna` (0.16.8 has only `anna-x86_64-unknown-linux-musl`), so a Windows build has no bundled
   engine and the default engine answers `anna não encontrado…`. The first read task runs on the

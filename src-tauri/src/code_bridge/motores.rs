@@ -422,12 +422,42 @@ pub(super) fn script_do_instalador(app: &tauri::AppHandle, base: &str) -> Result
     ))
 }
 
+/// The installer's path as Windows PowerShell 5.1 can use it: without the `\\?\` prefix (1.45.9).
+///
+/// On Windows `resource_dir()` answers a verbatim path (`\\?\C:\Users\…\ShvIA`), and the script then
+/// sees it as `$PSScriptRoot`. Measured on a `windows-latest` runner with the installed app (run 46918061901,
+/// `windows-installer.yml`): the first-start install of both runners failed at `Join-Path $Dir $f` with
+/// `Cannot process argument because the value of argument "drive" is null`, so neither the first start nor
+/// the *Instalar runner* button could ever install the Claude or Codex engine on Windows; the same script
+/// started with a plain path installed both. `C:\` paths lose the prefix, `\\?\UNC\server\share` becomes
+/// `\\server\share`; a path that is not verbatim, is not valid Unicode, or would pass the 260-character
+/// limit without the prefix (which is what the prefix lifts) is returned as it is.
+pub(crate) fn caminho_para_o_interprete(p: &std::path::Path) -> PathBuf {
+    let Some(texto) = p.to_str() else { return p.to_path_buf() };
+    let simples = if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{resto}")
+    } else if let Some(resto) = texto.strip_prefix(r"\\?\") {
+        let b = resto.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+            resto.to_string()
+        } else {
+            return p.to_path_buf();
+        }
+    } else {
+        return p.to_path_buf();
+    };
+    if simples.len() >= 260 {
+        return p.to_path_buf();
+    }
+    PathBuf::from(simples)
+}
+
 /// Roda o instalador que veio no app (`INSTALADOR`) e devolve a saída dele.
 ///
 /// Any runner the app ships (1.7.1: the Codex one too). The caller holds the runner's install
 /// lock (`atualizacao::tentar_instalar`): the button and the check at every start share it.
 pub(super) fn instalar_runner(app: &tauri::AppHandle, base: &str) -> Result<String, (&'static str, String)> {
-    let script = script_do_instalador(app, base)?;
+    let script = caminho_para_o_interprete(&script_do_instalador(app, base)?);
     // `-ExecutionPolicy Bypass` applies to THIS run only: a machine on the default
     // (Restricted) policy would refuse the script, and the button is the user's consent.
     let (mut cmd, sem_interprete) = if cfg!(windows) {
@@ -734,6 +764,28 @@ mod tests_motor {
         assert!(motor_do_engine("gateway").1.contains("anna"));
         // E nenhuma delas manda o usuário para o instalador do vizinho.
         assert!(!motor_do_engine("codex").1.contains("claude login"));
+    }
+
+    /// The installer reaches Windows PowerShell 5.1 by a plain path (1.45.9): a verbatim `\\?\` path made
+    /// `Join-Path` fail inside install.ps1 on a real Windows runner, and no runner could be installed.
+    #[test]
+    fn the_installer_path_loses_the_verbatim_prefix_powershell_cannot_use() {
+        use super::caminho_para_o_interprete as plain;
+        use std::path::{Path, PathBuf};
+        let ps1 = r"\\?\C:\Users\runneradmin\AppData\Local\ShvIA\_up_\claude-runner\install.ps1";
+        assert_eq!(plain(Path::new(ps1)), PathBuf::from(r"C:\Users\runneradmin\AppData\Local\ShvIA\_up_\claude-runner\install.ps1"));
+        assert_eq!(plain(Path::new(r"\\?\UNC\server\share\ShvIA\install.ps1")), PathBuf::from(r"\\server\share\ShvIA\install.ps1"));
+        // Not verbatim, or verbatim but not a drive or UNC path: as it is.
+        for same in [r"C:\ShvIA\install.ps1", "/usr/lib/shvia/_up_/claude-runner/install.sh", r"\\?\Volume{0}\install.ps1"] {
+            assert_eq!(plain(Path::new(same)), PathBuf::from(same), "{same}");
+        }
+        // The prefix is what lifts the 260-character limit: a path that needs it keeps it.
+        let long = format!(r"\\?\C:\{}\install.ps1", "a".repeat(260));
+        assert_eq!(plain(Path::new(&long)), PathBuf::from(&long));
+        // And the button's path goes through it.
+        let fonte = include_str!("motores.rs");
+        let corpo = fonte.split("fn instalar_runner").nth(1).and_then(|x| x.split("\n}\n").next()).unwrap_or("");
+        assert!(corpo.contains("caminho_para_o_interprete(&script_do_instalador("), "the installer is started by the verbatim path again");
     }
 
     /// A fonte do runner está declarada no `bundle.resources`, e o caminho que a ponte
