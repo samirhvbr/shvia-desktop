@@ -119,7 +119,10 @@ a plain `X.Y.Z` for `--fork-version`, one below the floor, or one that prints a 
 version than the manifest pins. A path named with `--from`/`--pentest` or `SHVIA_PENTEST_BIN`
 that is not a file fails it too (1.38.13). What does not fail it is an absence (no network and no
 cache, no asset for the platform): the build goes on without the engine and removes any engine an
-earlier build staged. `npm run prova:pentest` runs each of those cases against a local HTTP
+earlier build staged. A publish is the exception (1.45.8): `build-local.sh --publish` passes `--publish`, and where
+the platform bundles the engine by default (Linux) the same absence stops the build, the way a missing `anna` does
+since 1.45.4. `--no-pentest` is the deliberate way to publish without it, and a Mac, which does not bundle the engine
+by default, is not asked. `npm run prova:pentest` runs each of those cases against a local HTTP
 server and keeps the floor in the script equal to the one in `compatibility.rs`.
 
 **Windows.** The controlled profile refuses to run on Windows, so the engine is declared per
@@ -796,7 +799,8 @@ stops the build first, with its own message, if its credentials are missing.
 value; a bundle from before 1.38.13 has no record and is rebuilt once. `stage-pentest.mjs
 --reuse-check` compares, by SHA-256, the staged engine with the one this run would bundle (the
 named file, the pinned asset, or none on a Mac by default), and `--no-pentest` needs no staged
-engine. The capture sidecar must be staged unless `--no-traffic`, and absent with it.
+engine. On a publish (1.45.8), a pin with no asset for a platform that bundles the engine is "rebuild" too, and the
+staging on that path refuses it before compiling. The capture sidecar must be staged unless `--no-traffic`, and absent with it.
 
 Para forçar: `--force`, ou apague `src-tauri/target/release/bundle`.
 

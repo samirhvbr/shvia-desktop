@@ -258,6 +258,11 @@ if can_reuse_build; then printf 'REUSA|%s|%s' "$REUSE_ANNA" "$REUSE_PENTEST"; el
     m.assets = { ...m.assets, [triple]: { file: `pentest-${triple}`, sha256: sha(conteudo) } };
     writeFileSync(join(dir, "pentest-engine.json"), JSON.stringify(m));
   };
+  const semPin = (dir) => {
+    const m = JSON.parse(readFileSync(join(dir, "pentest-engine.json"), "utf8"));
+    m.assets = {};
+    writeFileSync(join(dir, "pentest-engine.json"), JSON.stringify(m));
+  };
   const comPentest = (extra = {}) => (dir) => ({ NO_PENTEST: 0, ...(typeof extra === "function" ? extra(dir) : extra) });
   const escolhas = [
     { porque: "the run asks for what the bundle was built with", reusa: true },
@@ -288,6 +293,12 @@ if can_reuse_build; then printf 'REUSA|%s|%s' "$REUSE_ANNA" "$REUSE_PENTEST"; el
       { porque: "a default run after a --no-pentest build", vars: comPentest(), prepara: (d) => fixaPin(d, "motor A"), reusa: false },
       { porque: "a default run, and the bundle carries another engine than the pin", vars: comPentest(),
         prepara: (d) => { estagia(d, "pentest", "motor B"); fixaPin(d, "motor A"); }, reusa: false },
+      // 🔴 1.45.8: a pin with no engine for this platform is "nothing to bundle" for a local build, and "rebuild" for a
+      // publish, whose staging then refuses the absence. PENTEST_PUBLICAR is what build-local.sh --publish sets.
+      { porque: "a default run, the pin has no engine for this platform and the bundle has none", vars: comPentest(),
+        prepara: (d) => semPin(d), reusa: true },
+      { porque: "a publish, the pin has no engine for this platform and the bundle has none", vars: comPentest({ PENTEST_PUBLICAR: "--publish" }),
+        prepara: (d) => semPin(d), reusa: false },
     ] : [
       { porque: "a default run where the engine is not bundled, and the bundle has none", vars: comPentest(), reusa: true },
       { porque: "a default run where the engine is not bundled, and the bundle carries one", vars: comPentest(),
