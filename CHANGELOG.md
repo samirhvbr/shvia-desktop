@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.45.9 - Build the Windows installer on a Windows runner and install it there, as a test build that is never published
+
+The only Windows installer on a Release is the owner's 1.44.1 (26/11/2026); 1.44.2 to 1.45.8 carry Linux and macOS
+files only. Production's updater, asked on 02/12/2026 with the app's own call
+(`/api/v1/desktop/update/<target>/1.44.1?bundle=nsis`), answers `200` with 1.45.8 to `linux-x86_64` and
+`darwin-aarch64` and `204` to `windows-x86_64`, because the latest `release.json` has no `windows` platform. So a
+Windows install stays at 1.44.1, and checking a current Windows build needed a Windows machine with Rust, Node and the
+MSVC Build Tools. The first time `build-local.ps1` ran on Windows (26/09/2026) it failed twice where no Linux proof
+could look (1.7.2, 1.7.3).
+
+- **`.github/workflows/windows-installer.yml`.** On `windows-latest`, it runs this repository's
+  `build-local.ps1 -NoAnna -NoSign -SkipGitPull` under Windows PowerShell 5.1, the shell the owner builds in. No
+  engine (no shvia-code Release has a Windows `anna`), no certificate (none exists, by decision), no updater key (CI
+  has none), so the installers are unsigned and carry no updater artifact. They are uploaded as a workflow artifact
+  kept 14 days, never to a Release. It runs on manual dispatch and on pull requests that change `build-local.ps1`, the
+  smoke or the workflow. The repository is public, so the runner minutes are not billed.
+- **`scripts/windows-installer-smoke.ps1`** (pwsh 7, run by that workflow) does what a person does before signing in:
+  downloads the newest Windows installer on a Release and checks it against its `.sha256`, installs it silently
+  (NSIS `/S`), installs the new build over it and checks the installed version (the update a Windows person runs by
+  hand while the updater offers nothing), checks that both runner installers are inside the install, starts the
+  installed app and waits for it to stay up, for the WebView2 profile and for the first-start runner install
+  (ADR-040) to leave both runners in `%LOCALAPPDATA%`, then runs each bundled runner installer the way the *Instalar
+  runner* button does (Windows PowerShell 5.1, `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File`) and asks
+  each runner for `--version`. The other Windows job (`plataformas.yml`) runs the repository's Codex installer under
+  pwsh, not the installed copy under 5.1. Every check lands in the job summary and in `result.md`; a failed one
+  exits 1 after all the others ran.
+- **`docs/build.md`** gets the workflow under CI and says why it is not the release matrix.
+
+Not covered by CI, and why: signing in, authorizing a Code folder and the first Code task need the owner's account and
+a person at the window; they are the runbook's new section W (the other 1.45.9 entry). Checked here: `prova:bump`, `prova:doc`,
+`prova:dependabot` and the other proofs. No pwsh on this machine, so the smoke script was not parsed here: the first
+run of the workflow, on this pull request, is its first execution.
+
 ## 1.45.8 - Record the cross-spawn 7.1.2 that Dependabot's #262 merged as it came
 
 Dependabot's #262 (`cross-spawn` 7.0.6 → 7.1.2 in `claude-runner/package-lock.json`) was merged as it was on 01/12/2026,
