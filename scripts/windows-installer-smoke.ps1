@@ -163,8 +163,22 @@ if ($newSetup) {
 # ── 3. What the install carries ──────────────────────────────────────────────────────────────────
 $exe = $null
 if ($installDir -and (Test-Path -LiteralPath $installDir)) {
-  $exe = Get-ChildItem -LiteralPath $installDir -Filter '*.exe' | Where-Object { $_.Name -notlike 'uninstall*' } | Select-Object -First 1
-  Add-Result 'app executable' $(if ($exe) { 'ok' } else { 'fail' }) $(if ($exe) { $exe.FullName } else { "no .exe besides the uninstaller in $installDir" })
+  $exes = @(Get-ChildItem -LiteralPath $installDir -Filter '*.exe')
+  Add-Result 'executables in the install' 'info' (($exes | ForEach-Object { "$($_.Name) ($([math]::Round($_.Length / 1MB, 1)) MB, $($_.LastWriteTime.ToString('yyyy-MM-dd')))" }) -join ', ')
+  # The app's own executable is the one the uninstall entry shows as its icon. Not "the first .exe": the
+  # first run of this smoke (1.45.9) picked anna.exe, which a 1.44.1 install had left in the folder.
+  $icon = if ($entry -and $entry.PSObject.Properties['DisplayIcon']) { ("$($entry.DisplayIcon)" -replace ',\d+$', '').Trim('"', ' ') } else { '' }
+  $exe = if ($icon -and (Test-Path -LiteralPath $icon)) { Get-Item -LiteralPath $icon } else {
+    $exes | Where-Object { $_.Name -notlike 'uninstall*' -and $_.Name -notlike 'anna*' } | Select-Object -First 1
+  }
+  Add-Result 'app executable' $(if ($exe) { 'ok' } else { 'fail' }) $(if ($exe) { "$($exe.FullName) (uninstall entry icon: $(if ($icon) { $icon } else { 'none' }))" } else { "no app .exe in $installDir" })
+  # This build carries no engine (-NoAnna). An anna.exe here was left by the previous install, and the app
+  # finds an engine beside its executable first, so the gateway engine would run that one.
+  $staleAnna = Join-Path $installDir 'anna.exe'
+  if (Test-Path -LiteralPath $staleAnna) {
+    $annaVersion = (& $staleAnna --version 2>&1 | Out-String).Trim()
+    Add-Result 'anna.exe left by the previous install' 'info' "$annaVersion, written $((Get-Item -LiteralPath $staleAnna).LastWriteTime.ToString('yyyy-MM-dd')): the update did not remove a file the new build does not carry"
+  }
   foreach ($r in 'claude-runner', 'codex-runner') {
     $found = @((Join-Path $installDir "_up_\$r\install.ps1"), (Join-Path $installDir "$r\install.ps1")) |
       Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1

@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.45.9 - The Windows smoke starts the app's own executable, not the anna.exe an older install left beside it
+
+The first run of `windows-installer.yml` (run 46916349419, this pull request) measured on `windows-latest` (Windows Server
+2025 build 26100, WebView2 157.0.4341.60, Node 22.23.5): `build-local.ps1 -NoAnna -NoSign -SkipGitPull` under Windows
+PowerShell 5.1 built both installers in 5 min 19 s (`ShvIA_1.45.9_x64-setup.exe` 2.4 MB, `.msi` 3.3 MB); the 1.44.1
+installer from its Release matched its `.sha256` and installed silently; 1.45.9 installed over it and the uninstall
+entry read 1.45.9; both runner installers were in the install (`_up_\claude-runner`, `_up_\codex-runner`), ran under
+Windows PowerShell 5.1 the way the button runs them (exit 0) and answered `--version` (claude-runner 1.45.9,
+codex-runner 1.8.0).
+
+The "first start" check failed, and the defect was the smoke's: it started "the first .exe besides the uninstaller",
+and that was `anna.exe`, which exited 0 after 5 s. The 1.44.1 installer carried an `anna.exe`, and the 1.45.9 installer,
+built without one, left it in the folder.
+
+- **The app's executable** is now the one the uninstall entry names as its icon (`DisplayIcon`), with a fallback that
+  skips the uninstaller and `anna*`. The executables in the install are listed with size and date.
+- **An `anna.exe` the previous install left** is recorded with its `--version` and date: the app looks for an engine
+  beside its executable first, so on a machine updated this way the gateway engine runs that older copy.
+
 ## 1.45.9 - The Windows runbook records the install, the update and the first Code task, with what is known before the machine
 
 The owner asked on 02/12/2026 for the install, the update and the flow sign in → folder authorization → first read
