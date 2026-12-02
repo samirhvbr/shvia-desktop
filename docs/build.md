@@ -883,6 +883,23 @@ multiplier; the path filter was chosen to scope checks to changes that can affec
 code. This review did not recheck plan, pricing or quota. The platform jobs compile, lint
 and test; they do not package or sign, and release builds stay local.
 
+### Windows installer, for validation only (1.45.9)
+
+[windows-installer.yml](../.github/workflows/windows-installer.yml) builds the Windows installers on
+`windows-latest` with this repository's `build-local.ps1 -NoAnna -NoSign -SkipGitPull`, under Windows
+PowerShell 5.1, and then `scripts/windows-installer-smoke.ps1` installs the newest Windows installer on
+a Release, installs the new build over it, starts the installed app (it must stay up, WebView2 must
+create its profile and the first-start runner install must finish) and runs the bundled runner
+installers the way the *Instalar runner* button does. It runs on manual dispatch and on pull requests
+that change `build-local.ps1`, the smoke or the workflow.
+
+It is **not** the release matrix above. With no updater key and no certificate in CI, the installers
+are unsigned and carry no updater artifact; they are uploaded as a workflow artifact kept 14 days and
+must never be attached to a Release. Why it exists: the only Windows installer on a Release is 1.44.1,
+production's updater answers `204` to `windows-x86_64` (measured 02/12/2026), and checking a current
+Windows build otherwise needs a Windows machine with Rust and the MSVC Build Tools. Signing in, the
+Code folder and the first task stay in [the Windows runbook](roteiro-validacao-windows.md), section W.
+
 ### Dependabot (1.6.35)
 
 `.github/dependabot.yml` watches every manifest: `cargo` in `src-tauri/`, `npm` at the root and
