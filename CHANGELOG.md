@@ -1,5 +1,106 @@
 # Changelog
 
+## 1.45.9 - Put the installer-path helper after instalar_runner, where the bundle test's source slice does not count it
+
+The previous commit placed `caminho_para_o_interprete` between `script_do_instalador` and `instalar_runner`.
+`a_fonte_do_runner_e_procurada_em_mais_de_um_lugar` reads that stretch of source and refuses it past 3,000 bytes, so it
+failed at 3,437. The helper now sits after `instalar_runner`; nothing else moved. `cargo test --locked`: 533 passed.
+
+## 1.45.9 - On Windows the app starts a runner installer by a plain path, so the first start and «Instalar runner» install the engines
+
+Found by the second run of `windows-installer.yml` (run 46918061901), the first that started the installed app: on a
+clean `windows-latest` runner with Node 22, the app stayed up and WebView2 made its profile, but the first-start install
+(ADR-040) failed for both runners: `FalhouAoInstalar { erro: "erro: não consegui copiar o runner: Cannot process argument
+because the value of argument \"drive\" is null…" }`, at `install.ps1` line 69, `Join-Path $Dir $f`. The app passed the
+installer to Windows PowerShell 5.1 by the path `resource_dir()` gives on Windows, `\\?\C:\Users\…\ShvIA\_up_\…\install.ps1`,
+so the script's `$PSScriptRoot` was a verbatim path, which 5.1's `Join-Path` cannot split into a drive. The same two
+scripts, started by a plain path a minute later in the same run, installed and answered `--version`. Every Windows build since 1.7.1
+has this code (read, not run on each): the first start and the *Instalar runner* button (same `instalar_runner`) could never install the Claude or
+Codex engine, so the Code mode's first task on Windows needed someone to run `install.ps1` by hand.
+
+- **`caminho_para_o_interprete`** (`motores.rs`) drops the `\\?\` prefix before the path goes to PowerShell: `\\?\C:\…`
+  becomes `C:\…`, `\\?\UNC\server\share\…` becomes `\\server\share\…`. A path that is not verbatim, not valid Unicode,
+  or 260 characters or longer without the prefix (the limit the prefix lifts) is left as it is. `instalar_runner` uses it;
+  Linux and macOS paths never carry the prefix and do not change.
+- **Test:** `the_installer_path_loses_the_verbatim_prefix_powershell_cannot_use` covers the measured path, UNC, the paths
+  left alone and the long one, and that `instalar_runner` goes through it. Reversal measured: with the call removed it
+  fails. The real proof is the smoke's "installed by the first start" check on the next run of this pull request.
+- **The runbook** says 1.44.1 cannot install a runner by itself and what to do there.
+
+## 1.45.9 - The Windows smoke starts the app's own executable, not the anna.exe an older install left beside it
+
+The first run of `windows-installer.yml` (run 46916349419, this pull request) measured on `windows-latest` (Windows Server
+2025 build 26100, WebView2 157.0.4341.60, Node 22.23.5): `build-local.ps1 -NoAnna -NoSign -SkipGitPull` under Windows
+PowerShell 5.1 built both installers in 5 min 19 s (`ShvIA_1.45.9_x64-setup.exe` 2.4 MB, `.msi` 3.3 MB); the 1.44.1
+installer from its Release matched its `.sha256` and installed silently; 1.45.9 installed over it and the uninstall
+entry read 1.45.9; both runner installers were in the install (`_up_\claude-runner`, `_up_\codex-runner`), ran under
+Windows PowerShell 5.1 the way the button runs them (exit 0) and answered `--version` (claude-runner 1.45.9,
+codex-runner 1.8.0).
+
+The "first start" check failed, and the defect was the smoke's: it started "the first .exe besides the uninstaller",
+and that was `anna.exe`, which exited 0 after 5 s. The 1.44.1 installer carried an `anna.exe`, and the 1.45.9 installer,
+built without one, left it in the folder.
+
+- **The app's executable** is now the one the uninstall entry names as its icon (`DisplayIcon`), with a fallback that
+  skips the uninstaller and `anna*`. The executables in the install are listed with size and date.
+- **An `anna.exe` the previous install left** is recorded with its `--version` and date: the app looks for an engine
+  beside its executable first, so on a machine updated this way the gateway engine runs that older copy.
+
+## 1.45.9 - The Windows runbook records the install, the update and the first Code task, with what is known before the machine
+
+The owner asked on 02/12/2026 for the install, the update and the flow sign in → folder authorization → first read
+task to be reproduced on a Windows machine first, with the version and the exact step of any failure.
+`docs/roteiro-validacao-windows.md` had a 45-minute pass from source and a report table with no place for either.
+
+- **"What is known before the Windows machine"**, measured or read on 02/12/2026: Releases 1.44.2 to 1.45.8 carry no
+  Windows file, so a person installing today gets 1.44.1; production's updater answers `204` to `windows-x86_64` (the
+  app's own call, `200` with 1.45.8 for Linux and macOS), so a 1.44.1 install never updates by itself; and no
+  shvia-code Release has a Windows `anna`, so the first read task runs on the Claude or Codex engine, whose runners the
+  app installs at its first start when Node is on the PATH.
+- **"The installer CI builds"**: what `windows-installer.yml` checks, how to download its unsigned test build with
+  `gh run download`, how to dispatch a fresh one, and that it never goes to a Release.
+- **Section W**, about 20 minutes: a header with the app version, the installer's origin, the Windows build, the
+  WebView2 and Node versions; then W1 install 1.44.1, W2 the new installer over it, W3 *Verificar atualizações…*, W4 sign
+  in, W5 the runner installed by the first start, W6 *Vincular pasta do projeto*, W7 the first read task (and whether
+  it needed «Autorizar esta pasta»), W8 *Parar* with no `node.exe` left. A ❌ is written as the exact step and the first
+  error line. A «pasta não autorizada» that survives the dialog is called a defect, with the two files to attach.
+- **The report table** starts with W1–W8; building from source becomes optional with the CI installer.
+
+Documentation only; nothing here was run on Windows.
+
+## 1.45.9 - Build the Windows installer on a Windows runner and install it there, as a test build that is never published
+
+The only Windows installer on a Release is the owner's 1.44.1 (26/11/2026); 1.44.2 to 1.45.8 carry Linux and macOS
+files only. Production's updater, asked on 02/12/2026 with the app's own call
+(`/api/v1/desktop/update/<target>/1.44.1?bundle=nsis`), answers `200` with 1.45.8 to `linux-x86_64` and
+`darwin-aarch64` and `204` to `windows-x86_64`, because the latest `release.json` has no `windows` platform. So a
+Windows install stays at 1.44.1, and checking a current Windows build needed a Windows machine with Rust, Node and the
+MSVC Build Tools. The first time `build-local.ps1` ran on Windows (26/09/2026) it failed twice where no Linux proof
+could look (1.7.2, 1.7.3).
+
+- **`.github/workflows/windows-installer.yml`.** On `windows-latest`, it runs this repository's
+  `build-local.ps1 -NoAnna -NoSign -SkipGitPull` under Windows PowerShell 5.1, the shell the owner builds in. No
+  engine (no shvia-code Release has a Windows `anna`), no certificate (none exists, by decision), no updater key (CI
+  has none), so the installers are unsigned and carry no updater artifact. They are uploaded as a workflow artifact
+  kept 14 days, never to a Release. It runs on manual dispatch and on pull requests that change `build-local.ps1`, the
+  smoke or the workflow. The repository is public, so the runner minutes are not billed.
+- **`scripts/windows-installer-smoke.ps1`** (pwsh 7, run by that workflow) does what a person does before signing in:
+  downloads the newest Windows installer on a Release and checks it against its `.sha256`, installs it silently
+  (NSIS `/S`), installs the new build over it and checks the installed version (the update a Windows person runs by
+  hand while the updater offers nothing), checks that both runner installers are inside the install, starts the
+  installed app and waits for it to stay up, for the WebView2 profile and for the first-start runner install
+  (ADR-040) to leave both runners in `%LOCALAPPDATA%`, then runs each bundled runner installer the way the *Instalar
+  runner* button does (Windows PowerShell 5.1, `-NoProfile -NonInteractive -ExecutionPolicy Bypass -File`) and asks
+  each runner for `--version`. The other Windows job (`plataformas.yml`) runs the repository's Codex installer under
+  pwsh, not the installed copy under 5.1. Every check lands in the job summary and in `result.md`; a failed one
+  exits 1 after all the others ran.
+- **`docs/build.md`** gets the workflow under CI and says why it is not the release matrix.
+
+Not covered by CI, and why: signing in, authorizing a Code folder and the first Code task need the owner's account and
+a person at the window; they are the runbook's new section W (the other 1.45.9 entry). Checked here: `prova:bump`, `prova:doc`,
+`prova:dependabot` and the other proofs. No pwsh on this machine, so the smoke script was not parsed here: the first
+run of the workflow, on this pull request, is its first execution.
+
 ## 1.45.8 - Record the cross-spawn 7.1.2 that Dependabot's #262 merged as it came
 
 Dependabot's #262 (`cross-spawn` 7.0.6 → 7.1.2 in `claude-runner/package-lock.json`) was merged as it was on 01/12/2026,
