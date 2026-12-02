@@ -54,6 +54,9 @@ while [ ! -e "$T/parar" ]; do
     if [ "$modo" = esperar ]; then touch "$T/aberto-$id"; continue; fi
     eval "$(xdotool getwindowgeometry --shell "$id" 2>/dev/null)" || continue
     [ -n "${WIDTH:-}" ] || continue
+    # With no window manager nothing keeps a dialog on top: a window raised after it (the end-to-end run
+    # raises the app's windows to click them) would take the robot's click. A person brings it forward.
+    xdotool windowraise "$id" 2>/dev/null; sleep 0.3
     n=$((n+1)); import -window "$id" "$T/dialogo-$n-$modo.png" 2>/dev/null
     if [ "$modo" = recusar ]; then fx=$((WIDTH * 3 / 4)); else fx=$((WIDTH / 4)); fi
     xdotool mousemove --window "$id" "$fx" $((HEIGHT - 18)) click 1 2>>"$T/robo.log"

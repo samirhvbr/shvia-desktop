@@ -1,0 +1,17 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Contador de cliques</title></head>
+<body>
+<h1>Contador de cliques</h1>
+<p>Cliques: <span id="n">0</span></p>
+<label for="campo">Anotação</label><input id="campo" name="campo" type="text" autofocus>
+<button type="button" id="clicar" onclick="contar()">Somar um</button>
+<script>
+// The end-to-end takeover measurement (SHVIA-DESKTOP ADR-054): every real click and every change of
+// the field reaches the test server on its own, so what happened on the page is known from OUTSIDE the
+// app and the agent.
+function ping(k, v) { new Image().src = 'http://127.0.0.1:8766/log?k=' + k + '&v=' + encodeURIComponent(v) + '&r=' + Math.random(); }
+var n = 0;
+function contar() { n += 1; document.getElementById('n').textContent = String(n); ping('contador', String(n)); }
+document.getElementById('campo').addEventListener('input', function (e) { ping('campo', e.target.value); });
+ping('carregou', location.pathname);
+</script>
+</body></html>
