@@ -760,6 +760,15 @@ that quotes the agent's reason as the agent's; a password or token field is neve
 back into the app. Code in `navegador.rs` and `navegador.js`, decision in ADR-042, measured on Linux by
 `scripts/medir-navegador-local.sh` (39 of 39); macOS and Windows are not run.
 
+**1.46.0 — taking the agent's browser over and handing it back.** The «Navegador do agente» menu (Assumir o controle,
+Ctrl/⌘+Shift+A; Devolver ao agente, Ctrl/⌘+Shift+D), a tray item while the window exists, and SHVIA-WEB's notice above
+the composer pause the agent: while the person holds the window every browser command is refused before any dialog or
+read, and a «Clicar» given to a dialog that was on screen at the takeover or at a Stop does nothing. Handing back keeps the
+site grants and takes the numbers of the last reading. The window belongs to the conversation that opened it; another
+conversation's agent, an older takeover and another conversation's «Devolver» are refused. The pages learn only who holds
+the window, never where it is. Decision in ADR-054, measured on Linux by the same script (scenario `assumir`, 67 of 67);
+macOS, Windows and the tray are not run.
+
 ## Phase 11 — the network from this machine (1.31.0)
 
 **1.31.0 — IPv4 Search.** The shell can scan one private IPv4 range (up to a /16) for the ports the person names

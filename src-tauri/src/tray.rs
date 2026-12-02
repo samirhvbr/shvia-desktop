@@ -220,6 +220,21 @@ fn montar_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
 
+    // ADR-054: while the agent's window exists, one item takes it over or hands it back. On Linux
+    // it is the route that still works while a consent dialog of the agent is on screen: the
+    // dialog's modal grab stops the clicks and keys of every window of the app, menus included,
+    // and the tray menu is drawn by the desktop, not by those windows.
+    let (janela, com_a_pessoa) = crate::code_bridge::agent_browser_state();
+    let controle = if janela {
+        Some(if com_a_pessoa {
+            MenuItem::with_id(app, "tray-agent-browser-return", "Devolver o navegador ao agente", true, None::<&str>)?
+        } else {
+            MenuItem::with_id(app, "tray-agent-browser-take", "Assumir o navegador do agente", true, None::<&str>)?
+        })
+    } else {
+        None
+    };
+
     // On GTK the predefined `quit` is dropped silently (see the app menu in lib.rs), so
     // until 1.6.9 the Linux tray had no way to quit. A plain item handled below instead.
     #[cfg(target_os = "linux")]
@@ -228,24 +243,16 @@ fn montar_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     // user request (`code` set) rather than "the last window closed".
     #[cfg(not(target_os = "linux"))]
     let sair = PredefinedMenuItem::quit(app, Some("Sair do ShvIA"))?;
-    Menu::with_items(
-        app,
-        &[
-            &rotulo_host,
-            &PredefinedMenuItem::separator(app)?,
-            &abrir,
-            &rapida,
-            &atalho,
-            &atualizar,
-            &PredefinedMenuItem::separator(app)?,
-            &autostart,
-            &recolher,
-            &aparelho,
-            &navegador,
-            &PredefinedMenuItem::separator(app)?,
-            &sair,
-        ],
-    )
+    let separador_fim = PredefinedMenuItem::separator(app)?;
+    let mut itens: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = vec![&rotulo_host];
+    let separador_topo = PredefinedMenuItem::separator(app)?;
+    let separador_meio = PredefinedMenuItem::separator(app)?;
+    itens.extend([&separador_topo as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &abrir, &rapida, &atalho, &atualizar, &separador_meio, &autostart, &recolher, &aparelho, &navegador]);
+    if let Some(c) = &controle {
+        itens.push(c);
+    }
+    itens.extend([&separador_fim as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &sair]);
+    Menu::with_items(app, &itens)
 }
 
 /// "Atalho da janela rápida" (ADR-038): the chords of `rapida::OPCOES`, "Desligado", and — read,
@@ -392,8 +399,17 @@ fn tratar_menu(app: &AppHandle, id: &str) {
             gravar(app, p);
             recarregar_menu(app);
         }
+        // ADR-054. Two ids, each doing only what its label says: a menu drawn before a change of
+        // hands does nothing instead of the opposite.
+        "tray-agent-browser-take" => crate::code_bridge::agent_browser_take(app),
+        "tray-agent-browser-return" => crate::code_bridge::agent_browser_return(app),
         _ => {}
     }
+}
+
+/// Rebuilds the tray menu from the real state; the agent's browser calls it after a change of hands.
+pub fn recarregar(app: &AppHandle) {
+    recarregar_menu(app);
 }
 
 /// Reconstrói o menu a partir do estado real.

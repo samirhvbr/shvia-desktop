@@ -1640,12 +1640,40 @@ pub fn run() {
                     &sobre,
                 ],
             )?;
-            Menu::with_items(handle, &[&arquivo, &editar, &ajuda])
+            // ADR-054: the person takes the agent's browser over and hands it back. On Linux and Windows
+            // the agent's window has this same menu bar, so it is where the person is looking; on macOS
+            // it is the global menu. Both items start disabled: `navegador::refletir` turns on the one
+            // that applies while the window exists. Never a button inside that window: the page owns
+            // its DOM and could fake or hide one.
+            let assumir = MenuItem::with_id(
+                handle,
+                code_bridge::AGENT_BROWSER_TAKE,
+                "Assumir o controle",
+                false,
+                Some("CmdOrCtrl+Shift+A"),
+            )?;
+            let devolver = MenuItem::with_id(
+                handle,
+                code_bridge::AGENT_BROWSER_RETURN,
+                "Devolver ao agente",
+                false,
+                Some("CmdOrCtrl+Shift+D"),
+            )?;
+            let navegador = Submenu::with_id_and_items(
+                handle,
+                code_bridge::AGENT_BROWSER_MENU,
+                "Navegador do agente",
+                true,
+                &[&assumir, &devolver],
+            )?;
+            Menu::with_items(handle, &[&arquivo, &editar, &navegador, &ajuda])
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
             "new-window" => {
                 let _ = open_new_window(app);
             }
+            id if id == code_bridge::AGENT_BROWSER_TAKE => code_bridge::agent_browser_take(app),
+            id if id == code_bridge::AGENT_BROWSER_RETURN => code_bridge::agent_browser_return(app),
             // Linux only (see the menu above). `exit` goes through `RunEvent::Exit`, which
             // kills every sidecar and any pending login; closing the focused window goes
             // through `decidir_fechar`, the same as its title-bar button.

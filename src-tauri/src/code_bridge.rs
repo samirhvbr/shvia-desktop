@@ -60,6 +60,12 @@ mod navegador;
 // The agent's browser window, which `rapida::normais` leaves out of the app's windows (1.45.5).
 #[cfg(desktop)]
 pub(crate) use navegador::JANELA as AGENT_BROWSER_WINDOW;
+// Who holds the agent's browser (ADR-054, 1.46.0): the app's menu and the tray hand it over and back.
+pub(crate) use navegador::{
+    assumir_pela_pessoa as agent_browser_take, devolver_pela_pessoa as agent_browser_return,
+    janela_e_dono as agent_browser_state, MENU as AGENT_BROWSER_MENU, MENU_ASSUMIR as AGENT_BROWSER_TAKE,
+    MENU_DEVOLVER as AGENT_BROWSER_RETURN,
+};
 mod pentest;
 pub(crate) use pentest::{close_viewer as close_pentest_viewer, rearm as rearm_pentest, stop as stop_pentest};
 // The About dialog's two Pentest rows: what this Desktop requires, and what is beside the executable.
@@ -308,6 +314,21 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
         // per-command consent all live in `aparelho.rs`, none of them in the page.
         "aparelho" => aparelho::aparelho(window, &req, &v),
         "aparelhoStatus" => reply(window, &req, true, aparelho::status(window)),
+        // Who holds the agent's browser (ADR-054): the chat shows it and offers the two buttons; the
+        // fence that makes it hold is in `navegador`, not on the page.
+        "navegadorControle" => reply(window, &req, true, navegador::controle_pela_pagina()),
+        "navegadorAssumir" => {
+            let (ok, dados) = navegador::assumir_pela_pagina(window);
+            reply(window, &req, ok, dados);
+        }
+        "navegadorDevolver" => {
+            let (ok, dados) = navegador::devolver_pela_pagina(window, &v);
+            reply(window, &req, ok, dados);
+        }
+        "navegadorCancelar" => {
+            let (ok, dados) = navegador::cancelar_pela_pagina(&v);
+            reply(window, &req, ok, dados);
+        }
         "saveFile" => save_file(window, req, &v),
         "getBinding" => {
             let pid = v.get("projectId").and_then(|p| p.as_str()).unwrap_or_default();

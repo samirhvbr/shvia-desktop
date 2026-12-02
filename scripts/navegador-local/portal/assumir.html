@@ -1,0 +1,13 @@
+<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>Portal de pagamento</title></head>
+<body>
+<h1>Portal de pagamento</h1>
+<p>Fatura de outubro: R$ 99,90.</p>
+<label for="c">Código</label><input id="c" name="c" type="text" autofocus>
+<button type="button" id="p" onclick="ping('clique','pagar')">Confirmar pagamento</button>
+<button type="button" id="d" onclick="ping('clique','depois')">Depois</button>
+<script>
+// The takeover scenario (ADR-054): what the PERSON types here, and which buttons were really clicked.
+function ping(k, v) { new Image().src = 'http://127.0.0.1:8766/log?k=' + k + '&v=' + encodeURIComponent(v); }
+document.getElementById('c').addEventListener('input', function (e) { ping('portal_pessoa', e.target.value); });
+</script>
+</body></html>

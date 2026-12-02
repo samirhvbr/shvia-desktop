@@ -1,8 +1,9 @@
 """Fixture servers for the browser-on-this-machine measurement.
 
 8765: a fake carrier portal (portal/). 8766: a fake ShvIA page that drives the scenario
-(controle/) and receives the events at /log. /modo?v=aceitar|recusar sets what the dialog robot
-presses. Run by scripts/medir-navegador-local.sh; not part of the app or of CI.
+(controle/) and receives the events at /log. /modo?v=aceitar|recusar|esperar sets what the dialog
+robot presses (esperar: nothing, the dialog stays on screen). /acao?v=… asks the robot to act as the
+person at the machine (see robo-dialogos.sh). Run by scripts/medir-navegador-local.sh; not part of the app or of CI.
 """
 import json, os, sys, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,6 +30,24 @@ class Estatico(BaseHTTPRequestHandler):
             with open(os.path.join(SAIDA, 'modo.txt'), 'w') as f:
                 f.write(parse_qs(u.query).get('v', ['aceitar'])[0])
             self.send_response(204); self.end_headers(); return
+        if u.path in ('/dialogos', '/abertos'):
+            # How many dialogs the robot answered (/dialogos) or saw waiting (/abertos): the page cannot see them.
+            prefixo = 'dialogo-' if u.path == '/dialogos' else 'aberto-'
+            n = str(len([f for f in os.listdir(SAIDA) if f.startswith(prefixo)])).encode()
+            self.send_response(200); self.send_header('Content-Length', str(len(n))); self.end_headers()
+            self.wfile.write(n); return
+        if u.path == '/acao':
+            # Something only a person at the machine does (type in the window, press a key); the robot
+            # empties the file when it is done, so GET without v is "still pending?".
+            q = parse_qs(u.query)
+            arq = os.path.join(SAIDA, 'acao.txt')
+            if 'v' in q:
+                with open(arq, 'w') as f:
+                    f.write(q['v'][0])
+                self.send_response(204); self.end_headers(); return
+            corpo = open(arq, 'rb').read() if os.path.exists(arq) else b''
+            self.send_response(200); self.send_header('Content-Length', str(len(corpo))); self.end_headers()
+            self.wfile.write(corpo); return
         if u.path == '/cenario':
             corpo = open(os.path.join(SAIDA, 'cenario.txt'), 'rb').read()
             self.send_response(200); self.send_header('Content-Length', str(len(corpo))); self.end_headers()
