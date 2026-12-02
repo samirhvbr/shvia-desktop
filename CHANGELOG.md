@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.45.9 - Put the installer-path helper after instalar_runner, where the bundle test's source slice does not count it
+
+The previous commit placed `caminho_para_o_interprete` between `script_do_instalador` and `instalar_runner`.
+`a_fonte_do_runner_e_procurada_em_mais_de_um_lugar` reads that stretch of source and refuses it past 3,000 bytes, so it
+failed at 3,437. The helper now sits after `instalar_runner`; nothing else moved. `cargo test --locked`: 533 passed.
+
 ## 1.45.9 - On Windows the app starts a runner installer by a plain path, so the first start and «Instalar runner» install the engines
 
 Found by the second run of `windows-installer.yml` (run 46918061901), the first that started the installed app: on a

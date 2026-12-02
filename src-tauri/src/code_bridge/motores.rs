@@ -422,36 +422,6 @@ pub(super) fn script_do_instalador(app: &tauri::AppHandle, base: &str) -> Result
     ))
 }
 
-/// The installer's path as Windows PowerShell 5.1 can use it: without the `\\?\` prefix (1.45.9).
-///
-/// On Windows `resource_dir()` answers a verbatim path (`\\?\C:\Users\…\ShvIA`), and the script then
-/// sees it as `$PSScriptRoot`. Measured on a `windows-latest` runner with the installed app (run 46918061901,
-/// `windows-installer.yml`): the first-start install of both runners failed at `Join-Path $Dir $f` with
-/// `Cannot process argument because the value of argument "drive" is null`, so neither the first start nor
-/// the *Instalar runner* button could ever install the Claude or Codex engine on Windows; the same script
-/// started with a plain path installed both. `C:\` paths lose the prefix, `\\?\UNC\server\share` becomes
-/// `\\server\share`; a path that is not verbatim, is not valid Unicode, or would pass the 260-character
-/// limit without the prefix (which is what the prefix lifts) is returned as it is.
-pub(crate) fn caminho_para_o_interprete(p: &std::path::Path) -> PathBuf {
-    let Some(texto) = p.to_str() else { return p.to_path_buf() };
-    let simples = if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
-        format!(r"\\{resto}")
-    } else if let Some(resto) = texto.strip_prefix(r"\\?\") {
-        let b = resto.as_bytes();
-        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
-            resto.to_string()
-        } else {
-            return p.to_path_buf();
-        }
-    } else {
-        return p.to_path_buf();
-    };
-    if simples.len() >= 260 {
-        return p.to_path_buf();
-    }
-    PathBuf::from(simples)
-}
-
 /// Roda o instalador que veio no app (`INSTALADOR`) e devolve a saída dele.
 ///
 /// Any runner the app ships (1.7.1: the Codex one too). The caller holds the runner's install
@@ -494,6 +464,36 @@ pub(super) fn instalar_runner(app: &tauri::AppHandle, base: &str) -> Result<Stri
         // explicação que envelhece separado da primeira.
         Err(("instalacao_falhou", texto))
     }
+}
+
+/// The installer's path as Windows PowerShell 5.1 can use it: without the `\\?\` prefix (1.45.9).
+///
+/// On Windows `resource_dir()` answers a verbatim path (`\\?\C:\Users\…\ShvIA`), and the script then
+/// sees it as `$PSScriptRoot`. Measured on a `windows-latest` runner with the installed app (run 46918061901,
+/// `windows-installer.yml`): the first-start install of both runners failed at `Join-Path $Dir $f` with
+/// `Cannot process argument because the value of argument "drive" is null`, so neither the first start nor
+/// the *Instalar runner* button could ever install the Claude or Codex engine on Windows; the same script
+/// started with a plain path installed both. `C:\` paths lose the prefix, `\\?\UNC\server\share` becomes
+/// `\\server\share`; a path that is not verbatim, is not valid Unicode, or would pass the 260-character
+/// limit without the prefix (which is what the prefix lifts) is returned as it is.
+pub(crate) fn caminho_para_o_interprete(p: &std::path::Path) -> PathBuf {
+    let Some(texto) = p.to_str() else { return p.to_path_buf() };
+    let simples = if let Some(resto) = texto.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{resto}")
+    } else if let Some(resto) = texto.strip_prefix(r"\\?\") {
+        let b = resto.as_bytes();
+        if b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\' {
+            resto.to_string()
+        } else {
+            return p.to_path_buf();
+        }
+    } else {
+        return p.to_path_buf();
+    };
+    if simples.len() >= 260 {
+        return p.to_path_buf();
+    }
+    PathBuf::from(simples)
 }
 
 /// How an engine is started: the program, and what goes before the engine's own arguments.
