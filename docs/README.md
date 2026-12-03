@@ -58,6 +58,7 @@ shipped remote Codex option in ShvIA Web. Refer to each component's current capa
 | Document | Scope |
 |---|---|
 | [roteiro-validacao-windows.md](roteiro-validacao-windows.md) | Windows installed-app validation protocol, expected results and report table; read its dated findings separately from later implementations |
+| [roteiro-assumir-navegador.md](roteiro-assumir-navegador.md) | Taking over the agent's browser end to end (ADR-054): the Linux one-command run through the real server, app and bridge, its findings, and the Mac runbook against the same server over `ssh -L` |
 | [roteiro-microfone-e-colar.md](roteiro-microfone-e-colar.md) | Linux microphone/image-paste checks that need the person and real OS input; WebKit capability discovery alone does not prove capture/paste |
 | [roteiro-fundacao.md](roteiro-fundacao.md) | Historical F0/F1 foundation commands; use the current build guide for today's setup |
 | [code/MODO-CODE-20260709.md](code/MODO-CODE-20260709.md) | Original Code-mode specification, retained for protocol/design history |

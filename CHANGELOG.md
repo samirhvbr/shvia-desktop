@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.46.1 - Measure the takeover through the whole chain, and give the Mac a runbook against the same server
+
+1.46.0's takeover (ADR-054) was measured against a fake ShvIA page that called the bridge directly. Nobody had run it
+through the chain a person uses: a message in the app's own window, the real server, a model calling the `navegador`
+tool, the page asking the app, the app asking the person.
+
+**New, all under `scripts/`, nothing in the app changes:**
+- `medir-assumir-ponta-a-ponta.sh`, one command, which starts and drives the following:
+  - a SHVIA-WEB checkout on a throwaway database, with `php -S` behind `frente_chunked.py`, an HTTP/1.1 front with
+    chunked bodies like production's nginx;
+  - `modelo_falso.py`, a house model that calls the tool the message names and answers with its result, verbatim,
+    logging everything it receives;
+  - `portal/contador.html`, a field and a click counter that report to the test server;
+  - the debug build on Xvnc, driven with xdotool. AT-SPI only finds where a button is.
+  - The tray is driven over D-Bus by `bandeja.py`, as a desktop's tray host does.
+- `cenarios.py` runs the owner's five scenarios through the chat:
+  - a waiting click whose yes does nothing after a takeover;
+  - the person's marker reaching nothing;
+  - another conversation that can neither command nor hand back;
+  - Stop during a wait, and a closed and reopened window;
+  - every control with the agent's window in front.
+- `scripts/medir-assumir-mac.sh` and `docs/roteiro-assumir-navegador.md`: the same run on a Mac.
+  - The Mac reaches the Linux box's server, model and page through `ssh -L`. The installed app points at them for the
+    run and gets its own settings back afterwards.
+  - Results are read over ssh by `consulta.py`.
+- `robo-dialogos.sh` raises a dialog before clicking it, since a window raised later could take its click.
+
+**Measured on Linux/X11, 02/12/2026:** 28 checks of 28. The person's marker was in none of the model's requests, the
+database dump or the server's `storage/`. The run found:
+- **A stall on the WEB side**, fixed in SHVIA-WEB #810 with a `device_waiting` event every second. During a device
+  wait the chat stream went silent, and in about one browser turn of three WebKitGTK held the `device_request` it had
+  received, so the dialog appeared only after 180 s.
+- **On Linux a consent dialog's modal grab blocks the whole app**: the chat's «Assumir», the menus and the shortcuts.
+  The tray still works.
+
+**Not run:** macOS (the runbook is for the Mac session; this machine cannot run it), Windows, Wayland, and a real house
+model (the GPU server's Ollama does not answer from this machine).
+
 ## 1.46.0 - The person can take over the agent's browser and hand it back, and a yes the agent was waiting for loses its effect
 
 The comparison with OpenClaw and Hermes (item «Assumir o navegador do agente», approved on 30/11/2026), on top of the

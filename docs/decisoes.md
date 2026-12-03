@@ -3481,3 +3481,17 @@ in to.
 given after the takeover and the run failed. Not measured: macOS (the global menu; WKWebView may let the page take
 ⌘⇧A/D first), Windows (WebView2 and the accelerators), a Wayland session, the tray (Xvnc has no tray host), and the
 WEB notice against this app with a real model.
+
+**End to end (1.46.1, 02/12/2026).** `scripts/medir-assumir-ponta-a-ponta.sh` runs the chain this ADR is about: the real
+SHVIA-WEB server, a deterministic house model, the real app driven through its own windows, and a test page that
+reports every click and keystroke to a test server. The tray is driven over D-Bus, as a desktop's tray host does. It
+passed 28 checks of 28, with the person's marker in none of the model's requests, the database or the server's storage.
+It found three things:
+- A stall on the WEB side, fixed in SHVIA-WEB #810. The chat stream went silent during the device wait, and
+  WebKitGTK held the `device_request` it had already received until more bytes arrived.
+- On Linux a consent dialog's modal grab stops every click in the app's windows, the chat's «Assumir» included. With a
+  dialog waiting, the tray is the way to take over (or answering the dialog, whose yes then does nothing).
+- Without a window manager, a raised window can hide that dialog (decision 8 above).
+
+The Mac run reuses the same server, model and page through `ssh -L`: `scripts/medir-assumir-mac.sh` and
+`docs/roteiro-assumir-navegador.md`.
