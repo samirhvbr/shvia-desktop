@@ -304,8 +304,27 @@ export function caminhoProtegidoNoComando(cmd) {
 function padraoDeLinhaDestrutivo(c) {
   return /\|&?\s*(?:[\w.-]*\/)*(?:sh|bash|zsh|dash|ksh|ash|fish)\b/.test(c)
     || c.includes("drop table") || c.includes("truncate table") || c.includes("drop database")
-    || c.includes(":(){");
+    || c.includes(":(){") || FORK_BOMB.test(c) || REDIRECAO_PARA_DISCO.test(c);
 }
+
+/**
+ * A fork bomb under any spacing or name (1.46.2): `:() { :|:& };:` and `bomb(){ bomb|bomb& };bomb` were `allow`
+ * at the `auto` level, because only the spelling `:(){` was known. A function that pipes itself into itself in the
+ * background, then is called.
+ */
+const FORK_BOMB = /(^|[^\w])([a-z_:][\w:]*)\s*\(\s*\)\s*\{\s*\2\s*\|\s*\2\s*&\s*\}\s*;?\s*\2(?![\w:])/;
+
+/**
+ * A raw disk, not a partition table tool's argument or a file: `/dev/sda`, `/dev/nvme0n1`, `/dev/mmcblk0p1`,
+ * macOS `/dev/disk2` and `/dev/rdisk2`. Writing onto one destroys what the disk held.
+ */
+const DISCO_CRU = /^\/dev\/(?:(?:sd|hd|vd|xvd)[a-z]+\d*|nvme\d+(?:n\d+)?(?:p\d+)?|mmcblk\d+(?:p\d+)?|r?disk\d+(?:s\d+)?)$/;
+
+/**
+ * A redirect onto a raw disk, read from the LINE (1.46.2): `cat /dev/zero > /dev/sda` names no destructive command,
+ * so it was `allow` at the `auto` level. Read as text, like the pipe to a shell above, so a quoted mention asks too.
+ */
+const REDIRECAO_PARA_DISCO = />{1,2}\|?\s*["']?\/dev\/(?:(?:sd|hd|vd|xvd)[a-z]+\d*|nvme\d+(?:n\d+)?(?:p\d+)?|mmcblk\d+(?:p\d+)?|r?disk\d+(?:s\d+)?)(?![\w\/])/;
 
 /**
  * Commands that take their stdin as data for another program and not as its script, so a shell
@@ -1166,8 +1185,13 @@ function segmentoDestrutivo(seg) {
 
 function destrutivo({ cmd, args }) {
   if (cmd === "rm") return temFlag(args, "r", ["recursive", "dir"]);
-  if (cmd.startsWith("mkfs")) return true;
+  if (cmd.startsWith("mkfs") || cmd.startsWith("newfs") || cmd === "mke2fs" || cmd === "wipefs") return true;
   if (cmd === "dd") return true;
+  // A write onto a raw disk by a command that copies (1.46.2): `cp disk.img /dev/sdb` and `tee /dev/sda` were `allow`
+  // at the `auto` level. `cp`, `mv` and `install` write to their LAST argument; the others to any disk they name.
+  if (cmd === "cp" || cmd === "mv" || cmd === "install") return args.length > 0 && DISCO_CRU.test(args[args.length - 1]);
+  if (cmd === "tee" || cmd === "shred" || cmd === "blkdiscard") return args.some((a) => DISCO_CRU.test(a));
+  if (cmd === "diskutil") return args.some((a) => /^(erase|zero|random|secureerase|reformat|partitiondisk)/i.test(a));
   if (cmd === "chmod") return temFlag(args, "r", ["recursive"]) && args.some((a) => a.includes("777"));
   if (cmd === "git") {
     const g = gitSubcomando(args);
