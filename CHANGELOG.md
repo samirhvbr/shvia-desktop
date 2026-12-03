@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.46.2 - A fork bomb in any spelling and a write onto a raw disk ask as always cards, so Approval Full's floor sees them
+
+SHVIA-WEB's Approval Full tells this runner `auto` and, since its PR of 03/12/2026, asks the person on its own card about a
+short list of catastrophic actions (wiping `/` or the home folder, formatting or overwriting a disk, a fork bomb, deleting
+the app). The page can only ask about what reaches it. Measured with this policy's `decidirSeguro` on master 1.46.1 (inert
+strings, nothing run), five such lines were `allow` at the `auto` level, so no card was emitted:
+`:() { :|:& };:`, `bomb(){ bomb|bomb& };bomb`, `cat /dev/zero > /dev/sda`, `cp disk.img /dev/sdb` and
+`tee /dev/nvme0n1 < img`. They ran under Auto too, which ADR-032 says asks about every destructive command.
+
+**What changes (`claude-runner/politica.mjs`):**
+- a fork bomb is read from the line under any spacing and any function name (only `:(){` was known);
+- a redirect onto a raw disk (`>`/`>>` to `/dev/sd…`, `nvme…`, `mmcblk…`, `hd…`, `vd…`, `xvd…`, macOS `disk…`/`rdisk…`) is
+  destructive, read from the line like the pipe to a shell;
+- `cp`, `mv` and `install` with a raw disk as the last argument, and `tee`, `shred` and `blkdiscard` naming one, are
+  destructive; so are `mke2fs`, `newfs*`, `wipefs` and `diskutil erase…`/`zeroDisk`/`randomDisk`/`secureErase`/
+  `reformat`/`partitionDisk`.
+
+**Not changed:** every other verdict. Look-alikes stay automatic at `auto` (`echo ok > /dev/null`, `cp a.img b.img`,
+`tee out.log`, `ls -l /dev/sda`, a function that does not call itself twice).
+
+**Proof:** `claude-runner/politica.test.mjs`, «a catastrophic line asks as `always` at the auto level…»: 17 lines ask, 7
+look-alikes stay automatic. It fails against master 1.46.1's `politica.mjs` on the first line; the policy suites pass
+46 of 46. Doc: `docs/funcionalidades.md`.
+
 ## 1.46.1 - Measure the takeover through the whole chain, and give the Mac a runbook against the same server
 
 1.46.0's takeover (ADR-054) was measured against a fake ShvIA page that called the bridge directly. Nobody had run it

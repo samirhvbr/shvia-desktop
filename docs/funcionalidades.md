@@ -511,6 +511,10 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
 - 🔒 **The runner stops being the back door** (`1.4.0`, F-13, **ADR-032**): the
   `claude-runner` policy became a testable module (`politica.mjs`), `WebFetch`/`WebSearch` left
   the read-only set, and `preToolUse` delegates to one decision function.
+- 🔒 **A catastrophic line always asks** (`1.46.2`): a fork bomb under any spacing or name, and a write onto a raw disk
+  (`> /dev/sda`, `cp img /dev/sdb`, `mv`, `tee`, `shred`, `blkdiscard`, `wipefs`, `mke2fs`, `newfs*`, `diskutil erase…`)
+  go out as `always` cards. At `auto` five such lines ran with no card at all, and SHVIA-WEB's Approval Full, which tells
+  the runner `auto`, asks the person about exactly that short list: the page never saw them.
 - **Sidecar PATH** (`1.1.24`, `1.4.0`): a GUI app does not inherit the shell PATH
   (**ADR-030**); the sidecar's PATH is the union of a base, the current one and the extras, so
   `node`, `cargo` and `php` are found.
