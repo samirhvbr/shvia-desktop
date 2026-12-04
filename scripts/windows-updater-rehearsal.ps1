@@ -253,11 +253,20 @@ using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 
 public static class RehearsalWin {
     private delegate bool EnumProc(IntPtr hwnd, IntPtr data);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumProc cb, IntPtr data);
-    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32.dll")] private static extern void mouse_event(uint flags, int dx, int dy, uint data, UIntPtr extra);
+    [StructLayout(LayoutKind.Sequential)] public struct Point { public int X, Y; }
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(Point p);
+    [DllImport("user32.dll")] private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetMenuItemRect(IntPtr hwnd, IntPtr menu, uint item, out Rect r);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder s, int n);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder s, int n);
@@ -272,6 +281,46 @@ public static class RehearsalWin {
 
     public static string Title(IntPtr hwnd) { var s = new StringBuilder(512); GetWindowText(hwnd, s, s.Capacity); return s.ToString(); }
     public static string ClassOf(IntPtr hwnd) { var s = new StringBuilder(256); GetClassName(hwnd, s, s.Capacity); return s.ToString(); }
+
+    // A left click where a person would click: the cursor moves there, the button goes down and up.
+    public static void Click(int x, int y) {
+        SetCursorPos(x, y);
+        Thread.Sleep(120);
+        mouse_event(0x0002 /* LEFTDOWN */, 0, 0, 0, UIntPtr.Zero);
+        Thread.Sleep(80);
+        mouse_event(0x0004 /* LEFTUP */, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    // The top-level window under a screen point: what a click there reaches.
+    public static IntPtr RootAt(int x, int y) {
+        var p = new Point(); p.X = x; p.Y = y;
+        IntPtr h = WindowFromPoint(p);
+        return h == IntPtr.Zero ? h : GetAncestor(h, 2 /* GA_ROOT */);
+    }
+
+    // Where the item whose text starts with prefix sits: its menu-bar entry and its place in that submenu.
+    public static bool FindMenuItem(IntPtr hwnd, string prefix, out int barIndex, out IntPtr sub, out int itemIndex) {
+        barIndex = -1; sub = IntPtr.Zero; itemIndex = -1;
+        IntPtr bar = GetMenu(hwnd);
+        if (bar == IntPtr.Zero) return false;
+        int n = GetMenuItemCount(bar);
+        for (int i = 0; i < n; i++) {
+            IntPtr s = GetSubMenu(bar, i);
+            if (s == IntPtr.Zero) continue;
+            int m = GetMenuItemCount(s);
+            for (int j = 0; j < m; j++) {
+                var t = new StringBuilder(512);
+                GetMenuString(s, (uint)j, t, t.Capacity, 0x400 /* MF_BYPOSITION */);
+                if (t.ToString().Replace("&", "").StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) {
+                    barIndex = i; sub = s; itemIndex = j; return true;
+                }
+            }
+        }
+        return false;
+    }
+    public static bool BarItemRect(IntPtr hwnd, int barIndex, out Rect r) { return GetMenuItemRect(hwnd, GetMenu(hwnd), (uint)barIndex, out r); }
+    // hwnd NULL: for an open popup menu the system finds the menu window itself.
+    public static bool PopupItemRect(IntPtr sub, int itemIndex, out Rect r) { return GetMenuItemRect(IntPtr.Zero, sub, (uint)itemIndex, out r); }
 
     // Visible top-level windows of a process.
     public static IntPtr[] Windows(uint processId) {
@@ -389,79 +438,79 @@ function Get-UiaDump($Handle, [string]$Name) {
 
 function Get-DialogText($Rows) { (@($Rows | Where-Object { $_.name -and $_.type -notmatch 'Button|TitleBar|MenuBar|Pane' } | ForEach-Object { $_.name }) | Select-Object -Unique) -join ' / ' }
 
-# Press a task dialog button: UI Automation's Invoke on the button with that label, else the dialog's
-# own TDM_CLICK_BUTTON message. Both reach the dialog as the click of that button.
-function Invoke-DialogButton($Handle, [string]$LabelLike, [int]$ButtonId) {
-  $deadline = (Get-Date).AddSeconds(8)
-  $seen = @()
-  do {
-    try {
-      $el = $AE::FromHandle([IntPtr]$Handle)
-      foreach ($b in $el.FindAll($TS::Descendants, (New-Cond $AE::ControlTypeProperty $CT::Button))) {
-        $label = ($b.Current.Name -replace '&', '').Trim()
-        if ($seen -notcontains $label) { $seen += $label }
-        if ($label -like $LabelLike) {
-          $p = $null
-          if ($b.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) {
-            $p.Invoke()
-            return "UI Automation Invoke on the button '$label'"
+# Press a task dialog button the way a person does: a mouse click on it. The button is found through UI
+# Automation by its id (comctl32 exposes task dialog buttons as Pane elements named "CommandButton_<id>",
+# not as Buttons, which is why a search by control type finds none). The click is checked to land on
+# the dialog, and to close it; only if it does not is the dialog's own TDM_CLICK_BUTTON sent, and the
+# step says so.
+function Invoke-DialogButton($Handle, [string]$Label, [int]$ButtonId) {
+  $notes = @()
+  $btn = Wait-Until {
+    try { $AE::FromHandle([IntPtr]$Handle).FindFirst($TS::Descendants, (New-Cond $AE::AutomationIdProperty "CommandButton_$ButtonId")) } catch { $null }
+  } 5 250
+  if (-not $btn) { $notes += "no CommandButton_$ButtonId in UI Automation" } else {
+    $name = $btn.Current.Name
+    $b = $btn.Current.BoundingRectangle
+    $x = [int]($b.Left + $b.Width / 2); $y = [int]($b.Top + $b.Height / 2)
+    [void][RehearsalWin]::SetForegroundWindow([IntPtr]$Handle)
+    Start-Sleep -Milliseconds 300
+    $root = [RehearsalWin]::RootAt($x, $y)
+    if ($name -notlike $Label) { $notes += "CommandButton_$ButtonId is named '$name', not '$Label'" }
+    elseif ($root -ne [IntPtr]$Handle) { $notes += "the point ($x,$y) of '$name' belongs to '$([RehearsalWin]::Title($root))'" }
+    else {
+      [RehearsalWin]::Click($x, $y)
+      $gone = Wait-Until { (-not [RehearsalWin]::IsWindow([IntPtr]$Handle)) -or (-not [RehearsalWin]::IsWindowVisible([IntPtr]$Handle)) } 5 100
+      if ($gone) { return "mouse click on the button '$name' at ($x,$y)" }
+      $notes += "a click at ($x,$y) on '$name' left the dialog open"
+    }
+  }
+  [void][RehearsalWin]::PostMessage([IntPtr]$Handle, $TDM_CLICK_BUTTON, [IntPtr]$ButtonId, [IntPtr]::Zero)
+  return "TDM_CLICK_BUTTON($ButtonId) to the task dialog ($($notes -join '; '))"
+}
+function Get-ShortClick([string]$How) { if ($How -like 'mouse click*') { 'mouse click' } else { 'TDM_CLICK_BUTTON' } }
+
+# "Ajuda > Verificar atualizacoes..." of the app's window, clicked with the mouse: on "Ajuda" in the menu
+# bar, then on the item in the menu that opens. The positions come from the window's own menu
+# (GetMenuItemRect); UI Automation does not show this window's menu bar. Each click is checked to land on
+# the right window. Only if the clicks cannot be made is the item's WM_COMMAND sent, and the step says so.
+function Invoke-CheckFromMenu([int]$ProcessId, $Handle) {
+  $notes = @()
+  $bar = 0; $sub = [IntPtr]::Zero; $item = 0
+  if (-not [RehearsalWin]::FindMenuItem([IntPtr]$Handle, 'Verificar atualiza', [ref]$bar, [ref]$sub, [ref]$item)) {
+    throw "the window's menu has no 'Verificar atualizacoes' item"
+  }
+  [void][RehearsalWin]::SetForegroundWindow([IntPtr]$Handle)
+  Start-Sleep -Milliseconds 300
+  $r = New-Object RehearsalWin+Rect
+  if (-not [RehearsalWin]::BarItemRect([IntPtr]$Handle, $bar, [ref]$r)) { $notes += 'no rectangle for the Ajuda entry' } else {
+    $x = [int](($r.Left + $r.Right) / 2); $y = [int](($r.Top + $r.Bottom) / 2)
+    $root = [RehearsalWin]::RootAt($x, $y)
+    if ($root -ne [IntPtr]$Handle) { $notes += "the point ($x,$y) of 'Ajuda' belongs to '$([RehearsalWin]::Title($root))'" } else {
+      [RehearsalWin]::Click($x, $y)
+      $popup = Wait-Until {
+        foreach ($h in [RehearsalWin]::Windows([uint32]$ProcessId)) { if ([RehearsalWin]::ClassOf($h) -eq '#32768') { return $h } }
+        return $null
+      } 3 150
+      if (-not $popup) { $notes += "a click at ($x,$y) on 'Ajuda' opened no menu" } else {
+        Save-Shot 'menu-ajuda-open' $null
+        $r2 = New-Object RehearsalWin+Rect
+        if (-not [RehearsalWin]::PopupItemRect($sub, $item, [ref]$r2)) { $notes += 'no rectangle for the item in the open menu' } else {
+          $x2 = [int](($r2.Left + $r2.Right) / 2); $y2 = [int](($r2.Top + $r2.Bottom) / 2)
+          $root2 = [RehearsalWin]::RootAt($x2, $y2)
+          if ($root2 -ne $popup) { $notes += "the point ($x2,$y2) of the item belongs to '$([RehearsalWin]::Title($root2))'" } else {
+            [RehearsalWin]::Click($x2, $y2)
+            return "mouse clicks on 'Ajuda' ($x,$y) and on 'Verificar atualizacoes...' ($x2,$y2)"
           }
         }
       }
-    } catch { }
-    Start-Sleep -Milliseconds 500
-  } while ((Get-Date) -lt $deadline)
-  [void][RehearsalWin]::PostMessage([IntPtr]$Handle, $TDM_CLICK_BUTTON, [IntPtr]$ButtonId, [IntPtr]::Zero)
-  return "TDM_CLICK_BUTTON($ButtonId) to the task dialog; UI Automation buttons seen: [$($seen -join '; ')]"
-}
-
-# "Ajuda > Verificar atualizacoes..." of the app's window.
-function Invoke-CheckFromMenu([int]$ProcessId, $Handle) {
-  $notes = @()
-  try {
-    $win = $AE::FromHandle([IntPtr]$Handle)
-    $bar = $win.FindFirst($TS::Children, (New-Cond $AE::ControlTypeProperty $CT::MenuBar))
-    if (-not $bar) { $notes += 'UI Automation shows no menu bar' } else {
-      $help = $null
-      foreach ($i in $bar.FindAll($TS::Children, (New-Cond $AE::ControlTypeProperty $CT::MenuItem))) {
-        if ($i.Current.Name -like 'Ajuda*') { $help = $i; break }
-      }
-      if (-not $help) { $notes += 'no Ajuda item in the menu bar' } else {
-        $exp = $null
-        if (-not $help.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$exp)) { $notes += 'Ajuda cannot be expanded through UI Automation' } else {
-          $exp.Expand()
-          $both = [System.Windows.Automation.Condition[]]@((New-Cond $AE::ProcessIdProperty $ProcessId), (New-Cond $AE::ControlTypeProperty $CT::Menu))
-          $menuCond = New-Object System.Windows.Automation.AndCondition -ArgumentList (, $both)
-          $item = Wait-Until {
-            foreach ($m in $AE::RootElement.FindAll($TS::Children, $menuCond)) {
-              foreach ($it in $m.FindAll($TS::Descendants, (New-Cond $AE::ControlTypeProperty $CT::MenuItem))) {
-                if ($it.Current.Name -like 'Verificar atualiza*') { return $it }
-              }
-            }
-            return $null
-          } 5 300
-          if ($item) {
-            $p = $null
-            if ($item.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) {
-              $p.Invoke()
-              return "UI Automation: expanded 'Ajuda' and invoked '$($item.Current.Name)'"
-            }
-            $notes += 'the item has no Invoke pattern'
-          } else { $notes += 'the expanded Ajuda menu showed UI Automation no Verificar item' }
-          try { $exp.Collapse() } catch { }
-        }
-      }
     }
-  } catch { $notes += "UI Automation error: $($_.Exception.Message)" }
+  }
   [void][RehearsalWin]::PostMessage([IntPtr]$Handle, $WM_CANCELMODE, [IntPtr]::Zero, [IntPtr]::Zero)
   Start-Sleep -Milliseconds 300
   $id = [RehearsalWin]::FindMenuCommand([IntPtr]$Handle, 'Verificar atualiza')
-  if ($id -eq 0) { throw "the window's menu has no 'Verificar atualizacoes' item ($($notes -join '; '))" }
   [void][RehearsalWin]::PostMessage([IntPtr]$Handle, $WM_COMMAND, [IntPtr][int]$id, [IntPtr]::Zero)
-  return "WM_COMMAND $id, the command of the window menu's 'Verificar atualizacoes' item ($($notes -join '; '))"
+  return "WM_COMMAND $id, the menu item's own command ($($notes -join '; '))"
 }
-
-function Get-ShortClick([string]$How) { if ($How -like 'UI Automation*') { 'UI Automation Invoke' } else { 'TDM_CLICK_BUTTON' } }
 
 function Get-InstalledShvia {
   $roots = @(
@@ -565,11 +614,21 @@ function Start-ManualCheck([string]$Tag) {
   Add-Event "window 'ShvIA' (0x$('{0:X}' -f [int64]$win)) after $([int](Get-Uptime $p)) s"
   $at = (Get-Date).ToUniversalTime()
   $how = Invoke-CheckFromMenu $p.Id $win
+  if ($how -like 'mouse clicks*') {
+    # The clicks count only if they asked for the check: a dialog of the check must follow.
+    if (-not (Wait-Until { Find-Window $p.Id '^Atualiza' } 15)) {
+      $id = [RehearsalWin]::FindMenuCommand([IntPtr]$win, 'Verificar atualiza')
+      [void][RehearsalWin]::PostMessage([IntPtr]$win, $WM_COMMAND, [IntPtr][int]$id, [IntPtr]::Zero)
+      $how = "WM_COMMAND $id, the menu item's own command (the $how showed no dialog in 15 s)"
+    }
+  }
   Add-Event "Verificar atualizacoes: $how"
-  $short = if ($how -like 'UI Automation*') { 'menu through UI Automation' } else { "menu item's WM_COMMAND" }
+  $short = if ($how -like 'mouse clicks*') { 'mouse clicks on the menu' } else { "the menu item's WM_COMMAND" }
   return [pscustomobject]@{ Process = $p; Window = $win; At = $at; How = $how; Short = $short; Uptime = (Get-Uptime $p) }
 }
 
+# Windows PowerShell unrolls a function's one-element array into the element itself, whose .Count is
+# empty in 5.1: callers wrap these in @() (run 47397122832 failed three checks on exactly that).
 # The app runs its automatic check 20 s after starting (updater.rs, ATRASO_INICIAL). A dialog of the
 # manual check holds the check's guard, so keeping it open past that mark lets the automatic one return
 # without asking the server: every request in the log is the manual check's.
@@ -656,7 +715,7 @@ function Invoke-RunPhase {
           Add-Event "closed the dialog: $how"
         }
         Start-Sleep -Seconds 2
-        $checks = Get-Checks 'no-windows'; $downloads = Get-Downloads 'no-windows'
+        $checks = @(Get-Checks 'no-windows'); $downloads = @(Get-Downloads 'no-windows')
         $c = $checks | Select-Object -First 1
         $okCheck = ($checks.Count -eq 1) -and $c.target -eq 'windows-x86_64' -and $c.current -eq $script:A -and $c.status -eq 204 -and $c.at -ge $run.At.AddSeconds(-1)
         Add-Result "$sc - server" $(if ($okCheck) { 'ok' } else { 'fail' }) ("$($checks.Count) update check(s): " + (($checks | ForEach-Object { Format-Check $_ }) -join ' | '))
@@ -708,7 +767,7 @@ function Invoke-RunPhase {
           Add-Result "$sc - no installer started" $(if (-not $setupSeen) { 'ok' } else { 'fail' }) $(if ($setupSeen) { ($setupSeen | Select-Object -Unique) -join ' | ' } else { 'no installer process while the update ran' })
         }
         Start-Sleep -Seconds 2
-        $checks = Get-Checks 'second-key'; $downloads = Get-Downloads 'second-key'
+        $checks = @(Get-Checks 'second-key'); $downloads = @(Get-Downloads 'second-key')
         $c = $checks | Select-Object -First 1
         $okCheck = ($checks.Count -eq 1) -and $c.current -eq $script:A -and $c.status -eq 200 -and $c.offered -eq $script:B -and $c.at -ge $run.At.AddSeconds(-1)
         Add-Result "$sc - server" $(if ($okCheck) { 'ok' } else { 'fail' }) ("$($checks.Count) update check(s): " + (($checks | ForEach-Object { Format-Check $_ }) -join ' | '))
@@ -802,7 +861,7 @@ function Invoke-RunPhase {
             Add-Result "$sc - B reports itself" $(if ($own -and $own.status -eq 204) { 'ok' } else { 'fail' }) $(if ($own) { "the relaunched app's automatic check: $(Format-Check $own)" } else { 'no update check from B within 90 s' })
             $bwin = Wait-Until { Find-Window $relaunched.ProcessId '^ShvIA$' } 30
             if ($bwin) { Save-Shot 'offer-relaunched-b' $bwin }
-            $downloads = Get-Downloads 'offer'
+            $downloads = @(Get-Downloads 'offer')
             $d = $downloads | Select-Object -First 1
             Add-Result "$sc - download" $(if ($downloads.Count -eq 1 -and $d.complete) { 'ok' } else { 'fail' }) "$($downloads.Count) download(s): $(($downloads | ForEach-Object { "$($_.file) $($_.sent)/$($_.size) bytes" }) -join ' | ')"
             $row.Server = "200 offering B to ``windows-x86_64/$($script:A)?bundle=nsis``; 1 download of $($d.file); then 204 to B's own check"
