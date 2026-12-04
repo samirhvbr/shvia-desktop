@@ -115,7 +115,7 @@ function Invoke-BuildPhase {
   Add-Result 'versions' 'info' "repository $repoVersion; A = $a, B = $b"
 
   $cli = Join-Path $Root 'node_modules\@tauri-apps\cli\tauri.js'
-  if (-not (Test-Path -LiteralPath $cli)) { throw "no $cli: run npm ci first" }
+  if (-not (Test-Path -LiteralPath $cli)) { throw "no ${cli}: run npm ci first" }
 
   # The production updater settings, read before anything touches the checkout.
   $confPath = Join-Path $Root 'src-tauri\tauri.conf.json'
@@ -424,7 +424,8 @@ function Invoke-CheckFromMenu([int]$ProcessId, $Handle) {
         $exp = $null
         if (-not $help.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$exp)) { $notes += 'Ajuda cannot be expanded through UI Automation' } else {
           $exp.Expand()
-          $menuCond = New-Object System.Windows.Automation.AndCondition((New-Cond $AE::ProcessIdProperty $ProcessId), (New-Cond $AE::ControlTypeProperty $CT::Menu))
+          $both = [System.Windows.Automation.Condition[]]@((New-Cond $AE::ProcessIdProperty $ProcessId), (New-Cond $AE::ControlTypeProperty $CT::Menu))
+          $menuCond = New-Object System.Windows.Automation.AndCondition -ArgumentList (, $both)
           $item = Wait-Until {
             foreach ($m in $AE::RootElement.FindAll($TS::Children, $menuCond)) {
               foreach ($it in $m.FindAll($TS::Descendants, (New-Cond $AE::ControlTypeProperty $CT::MenuItem))) {
@@ -622,6 +623,8 @@ function Invoke-RunPhase {
     }
     $script:Exe = $s.Exe; $script:ShaA = $s.Sha256
     Add-Result "install A $($script:A)" 'ok' "silent NSIS install: $(Format-State $s), in $(Split-Path -Parent $s.Exe)"
+    # An instance the installer may have started would receive our start as a second instance and keep it.
+    Stop-App
     $config = Join-Path $env:APPDATA 'cloud.blue3.shvia\server.json'
     Write-Text $config ('{"url":"https://localhost:' + $Port + '"}')
     Add-Result 'configured server' 'ok' "$config = https://localhost:$Port (the app builds its update URL from it, updater.rs endpoint())"
