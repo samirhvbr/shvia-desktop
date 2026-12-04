@@ -223,12 +223,14 @@ function Invoke-BuildPhase {
     Add-Result 'manifests' 'ok' 'offer.json (B as built), second-key.json (the same files, second-key signatures), no-windows.json (B without platforms.windows)'
   }
 
-  $meta = [ordered]@{
+  # A pscustomobject and a plain array: Windows PowerShell 5.1's ConvertTo-Json throws "Argument types do
+  # not match" on an [ordered] dictionary holding a List's contents (run 47395648408).
+  $meta = [pscustomobject]@{
     versionA = $a; versionB = $b; repositoryVersion = $repoVersion
     rehearsalPublicKey = $pub1; rehearsalKeyId = (Get-KeyId $pub1)
     secondPublicKey = $pub2; secondKeyId = (Get-KeyId $pub2)
     productionKeyId = (Get-KeyId $prodPub)
-    results = @($Results)
+    results = $Results.ToArray()
   }
   Write-Text (Join-Path $Builds 'build.json') ($meta | ConvertTo-Json -Depth 6)
 
