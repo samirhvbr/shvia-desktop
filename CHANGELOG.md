@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.46.3 - Rehearse the Windows updater through the app, from the menu, against a test HTTPS server
+
+Nobody had measured how a Windows install changes version through the app. `windows-installer.yml` runs the installer
+by hand over the last published one; the app's own path (*Ajuda → Verificar atualizações…*, the server's answer, the
+native question, the signature check, the installer the updater starts, the app coming back) had never run on Windows
+against a server we control.
+
+**New, all test infrastructure, nothing in the app changes:**
+- `.github/workflows/windows-updater-rehearsal.yml`, on a disposable `windows-latest` runner:
+  - the build job makes two minisign key pairs for the run, builds A and B with `build-local.ps1 -NoAnna -NoSign
+    -SkipGitPull -SkipNpmCi` (the bundler signs, `release-manifest.mjs` writes `release.json`), signs B again with the
+    second key, and deletes both private keys before uploading;
+  - the rehearse job installs A, points its `server.json` at `https://localhost:8443` (a CA made for the run, trusted in
+    `LocalMachine\Root`), and runs three scenarios from A, each asked for from the menu;
+- `scripts/updater-rehearsal-server.mjs`, the server: a line-by-line port of SHVIA-WEB's `DesktopUpdateController::show()`
+  (204 rules, `?bundle=` choice, unsigned artifacts skipped), serving the artifact and logging every request with the
+  reason for its answer;
+- `scripts/windows-updater-rehearsal.ps1`, both phases.
+
+A and B carry the rehearsal public key through `TAURI_CONFIG` only: `tauri.conf.json` keeps the production key and the
+`ai.shvia.org` endpoint, and the build phase checks they are unchanged. No production key, installer, tag or Release.
+
 ## 1.46.2 - A fork bomb in any spelling and a write onto a raw disk ask as always cards, so Approval Full's floor sees them
 
 SHVIA-WEB's Approval Full tells this runner `auto` and, since its PR of 03/12/2026, asks the person on its own card about a
