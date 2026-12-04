@@ -317,6 +317,10 @@ $WM_CANCELMODE = 0x001F
 $TDM_CLICK_BUTTON = 0x0466
 $ID_INSTALL = 1000   # rfd 0.17.2, MessageButtons::OkCancelCustom: the first custom button
 $ID_OK = 1           # IDOK, the only button of the app's Info/Warning/Error dialogs
+# The updater writes the downloaded installer to %TEMP% as "<app>-<version>-installer.exe"
+# (tauri-plugin-updater 2.14.1, write_to_temp) and starts it from there; *setup.exe covers a manual run.
+$InstallerFilter = "Name LIKE '%-installer.exe' OR Name LIKE '%setup.exe'"
+
 
 function New-Cond($Property, $Value) { New-Object System.Windows.Automation.PropertyCondition($Property, $Value) }
 
@@ -684,7 +688,7 @@ function Invoke-RunPhase {
           Add-Event "accepted: $how"
           $st = @{ Setup = New-Object System.Collections.Generic.List[string] }
           $err = Wait-Until {
-            foreach ($q in @(Get-CimInstance Win32_Process -Filter "Name LIKE '%setup.exe'" -ErrorAction SilentlyContinue)) { $st.Setup.Add("$($q.CommandLine)") }
+            foreach ($q in @(Get-CimInstance Win32_Process -Filter $InstallerFilter -ErrorAction SilentlyContinue)) { $st.Setup.Add("$($q.CommandLine)") }
             if ($run.Process.HasExited) { return 'exited' }
             Find-Window $run.Process.Id '^Atualiza..o$'
           } 300 250
@@ -699,7 +703,7 @@ function Invoke-RunPhase {
             $how2 = Invoke-DialogButton $err 'OK' $ID_OK
             Add-Event "closed the dialog: $how2"
           }
-          Add-Result "$sc - no installer started" $(if (-not $setupSeen) { 'ok' } else { 'fail' }) $(if ($setupSeen) { ($setupSeen | Select-Object -Unique) -join ' | ' } else { 'no *setup.exe process while the update ran' })
+          Add-Result "$sc - no installer started" $(if (-not $setupSeen) { 'ok' } else { 'fail' }) $(if ($setupSeen) { ($setupSeen | Select-Object -Unique) -join ' | ' } else { 'no installer process while the update ran' })
         }
         Start-Sleep -Seconds 2
         $checks = Get-Checks 'second-key'; $downloads = Get-Downloads 'second-key'
@@ -759,7 +763,7 @@ function Invoke-RunPhase {
           Add-Event "accepted: $how"
           $st = @{ Setup = New-Object System.Collections.Generic.List[string]; ExitedAt = $null; ErrText = $null }
           $relaunched = Wait-Until {
-            foreach ($q in @(Get-CimInstance Win32_Process -Filter "Name LIKE '%setup.exe'" -ErrorAction SilentlyContinue)) {
+            foreach ($q in @(Get-CimInstance Win32_Process -Filter $InstallerFilter -ErrorAction SilentlyContinue)) {
               $line = "$($q.CommandLine)"
               if (-not $st.Setup.Contains($line)) { $st.Setup.Add($line); Add-Event "installer process: $line" }
             }
@@ -800,7 +804,7 @@ function Invoke-RunPhase {
             $d = $downloads | Select-Object -First 1
             Add-Result "$sc - download" $(if ($downloads.Count -eq 1 -and $d.complete) { 'ok' } else { 'fail' }) "$($downloads.Count) download(s): $(($downloads | ForEach-Object { "$($_.file) $($_.sent)/$($_.size) bytes" }) -join ' | ')"
             $row.Server = "200 offering B to ``windows-x86_64/$($script:A)?bundle=nsis``; 1 download of $($d.file); then 204 to B's own check"
-            $installerArgs = if ($setupSeen) { ($setupSeen[0] -replace '^.*?setup\.exe"?\s*', '') } else { '?' }
+            $installerArgs = if ($setupSeen) { ($setupSeen[0] -replace '^.*?(installer|setup)\.exe"?\s*', '') } else { '?' }
             $row.Effect = "offer shown with A still installed and running; accepted ($(Get-ShortClick $how)); the updater verified the signature, ran the installer ``$installerArgs`` and exited; the installer reopened the app"
             $row.Final = "B $($img.ProductVersion) (running image), and B told the server ``$($script:B)``"
           }
