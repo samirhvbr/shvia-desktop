@@ -67,6 +67,26 @@ These installers are **unsigned test builds, without updater artifacts: never at
 Release.** A Release's Windows files still come from `build-local.ps1` on the owner's machine,
 with the updater key.
 
+## The updater rehearsal CI (since 1.46.3)
+
+`.github/workflows/windows-updater-rehearsal.yml` runs the update the way the app does it, which
+the installer CI above does not: an installed test version A asks *Ajuda → Verificar atualizações…*
+on a test HTTPS server that answers like production's `DesktopUpdateController`, and the app's
+updater does the rest. Each scenario starts from A:
+
+| Scenario | The server | What must happen |
+|---|---|---|
+| 1. Update available | `200` offering B, signed with the run's key | the question shows A and B while A is still installed; *Instalar e reiniciar*; the updater checks the signature, starts the installer and exits; the app comes back running B (the running executable's version, and B's own check reaching the server as B) |
+| 2. Invalid signature | `200` offering the same B, signed by a second key | the app says the update could not be completed; no installer starts; A stays installed and opens again |
+| 3. No Windows package | `204` (`release.json` without `windows`) | the manual check says this is the latest version; nothing is downloaded |
+
+The keys exist only for the run (the production key never reaches CI), the test installers can
+never update from `ai.shvia.org`, and the result table is on the run's summary page, with the
+server's request logs, screenshots and UI Automation dumps in the `windows-updater-rehearsal-evidence`
+artifact. **A green run says the update path works on Windows; it does not publish anything.**
+A person still gets an update only when a Windows build signed with the real key is published with
+its `release.json`.
+
 ## W. Install, update, sign in, authorize a folder, first read task (about 20 minutes)
 
 The record the owner asked for on 02/12/2026. Fill the header first, then mark each step ✅ or ❌.
