@@ -436,7 +436,8 @@ function Get-UiaDump($Handle, [string]$Name) {
   return $rows
 }
 
-function Get-DialogText($Rows) { (@($Rows | Where-Object { $_.name -and $_.type -notmatch 'Button|TitleBar|MenuBar|Pane' } | ForEach-Object { $_.name }) | Select-Object -Unique) -join ' / ' }
+# The dialog's text: its Text elements (the title is the window's, the buttons are Panes), on one line.
+function Get-DialogText($Rows) { ((@($Rows | Where-Object { $_.name -and $_.type -eq 'ControlType.Text' } | ForEach-Object { $_.name })) -join ' / ') -replace '\s*\r?\n\s*', ' ' }
 
 # Press a task dialog button the way a person does: a mouse click on it. The button is found through UI
 # Automation by its id (comctl32 exposes task dialog buttons as Pane elements named "CommandButton_<id>",
