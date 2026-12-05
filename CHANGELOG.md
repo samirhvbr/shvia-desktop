@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.46.4 - browser.read keeps room for the page's main content when a long menu would fill its 150 elements
+
+A portal with 180 links in its side menu and a «Baixar fatura» button in its content read only the first 150 menu
+links: `browser.read` numbered the eligible controls in document order and stopped at 150. The button never reached
+the agent, and neither did anything else in the content.
+
+**What changes (`src-tauri/src/code_bridge/navegador.js`, `ler`):**
+- **Everything fits:** the controls are still all of them, in the same order, with the same numbers.
+- **The list is cut and the page names its main content (`<main>` or `role="main"`):** up to 100 places go to the
+  controls inside that region, the first ones in document order. The first controls outside it fill the rest, at
+  least 50 when both sides have more, so part of the navigation stays. A side with fewer than its share gives the
+  remainder to the other. In the portal above: 140 menu links and the button.
+- **No main region, or every control inside it:** the first 150, as before.
+- **Order and duplicates:** the chosen list keeps document order. Every element is either inside the main region or
+  outside it, so none appears twice. The selection depends only on the page's order, so it is deterministic.
+- **Numbering:** elements are numbered after the final list is chosen, and the number is the key `descrever` and
+  `agir` use. The ref returned for «Baixar fatura» is the button the consent dialog describes. A new reading still
+  invalidates the old numbers, and a target that changed after the question is still refused.
+- **`totalElementos`** still counts every eligible control before the cut.
+
+**Unchanged:** the tool's answer format, `sanear_leitura` and its caps (150 elements, 20 000 characters of text, label
+and link lengths), the text read, the labels, the consent dialogs and the Assumir/Devolver flow. No Rust code changed.
+`docs/decisoes.md` (navegador-local) records the rule.
+
+**Functional validation pending.** This round is implementation only: no test was written or run, and no real site
+was opened. `node --check` passes on the script, and so does `npm run prova:bump`.
+
 ## 1.46.3 - Rehearse the Windows updater through the app, from the menu, against a test HTTPS server
 
 Nobody had measured how a Windows install changes version through the app. `windows-installer.yml` runs the installer

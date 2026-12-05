@@ -18,6 +18,9 @@ function (op, a) {
     var KEY = Symbol.for('shvia.agente');
     var MAX_TEXTO = 20000;
     var MAX_ELEMENTOS = 150;
+    // When a reading is cut, the most of the list the page's main region (<main>, role=main) may hold. The rest
+    // of the page keeps the other 50 or more, so the navigation is still there in part; see `escolher`.
+    var RESERVA_PRINCIPAL = 100;
     var MAX_ROTULO = 120;
     var MAX_DESTINO = 200;
     // Fields whose name says they hold a secret. Over-blocking is cheap (the person types it
@@ -102,6 +105,30 @@ function (op, a) {
       };
     }
 
+    // Which eligible controls make the list, in document order. Pure arithmetic over the order the page gives,
+    // so the same page always yields the same list.
+    //  - Everything fits: all of them, as before.
+    //  - Cut, and the page names no main region (no <main>, no role=main), or every control is inside it: the
+    //    first MAX_ELEMENTOS, as before.
+    //  - Cut, and some controls are inside the main region: up to RESERVA_PRINCIPAL of those (the first ones), and
+    //    the first ones outside it for the rest, so a menu of 180 links before the content cannot take the whole
+    //    list and the button in the content is still read. A side that has fewer than its share gives what is left
+    //    to the other. Each element is in one of the two groups, never both, so nothing repeats.
+    function escolher(todos) {
+      if (todos.length <= MAX_ELEMENTOS) return todos;
+      var dentro = [];
+      var fora = [];
+      todos.forEach(function (el, i) {
+        (el.closest && el.closest('main,[role=main]') ? dentro : fora).push(i);
+      });
+      if (dentro.length === 0 || fora.length === 0) return todos.slice(0, MAX_ELEMENTOS);
+      var nDentro = Math.min(dentro.length, RESERVA_PRINCIPAL);
+      var nFora = Math.min(fora.length, MAX_ELEMENTOS - nDentro);
+      nDentro = Math.min(dentro.length, MAX_ELEMENTOS - nFora);
+      var posicoes = dentro.slice(0, nDentro).concat(fora.slice(0, nFora)).sort(function (x, y) { return x - y; });
+      return posicoes.map(function (i) { return todos[i]; });
+    }
+
     function achar(gen, ref) {
       var st = window[KEY];
       if (!st || st.gen !== gen) return null;
@@ -115,13 +142,16 @@ function (op, a) {
 
     if (op === 'ler') {
       var seletor = 'a[href],button,input,select,textarea,summary,[role=button],[role=link],[role=checkbox],[role=menuitem],[role=tab],[onclick]';
-      var els = [];
-      var itens = [];
-      var total = 0;
+      var elegiveis = [];
       document.querySelectorAll(seletor).forEach(function (el) {
         if (el.disabled || (el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'hidden') || !visivel(el)) return;
-        total++;
-        if (itens.length >= MAX_ELEMENTOS) return;
+        elegiveis.push(el);
+      });
+      // Numbered only after the final list is chosen: the number the agent gets for a button is the key `descrever`
+      // and `agir` look up in `els`, so the consent shows that same button.
+      var els = [];
+      var itens = [];
+      escolher(elegiveis).forEach(function (el) {
         var n = itens.length + 1;
         els[n] = el;
         var d = descricao(el);
@@ -141,7 +171,8 @@ function (op, a) {
         texto: corte ? texto.slice(0, MAX_TEXTO) : texto,
         textoCortado: corte,
         elementos: itens,
-        totalElementos: total
+        // How many were eligible before the cut, as before.
+        totalElementos: elegiveis.length
       };
     }
 
