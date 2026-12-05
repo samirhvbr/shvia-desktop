@@ -8,7 +8,10 @@ that took. A choice made in time could reach the page after the agent had stoppe
 
 - `preparar_selecao` (`code_bridge/dialogos.rs`) checks the request's deadline (`inicio + teto`, from `aparelho.rs`):
   - before each file's read starts;
-  - once more after the last file, right before the success reply.
+  - once more after the last file.
+- The callback serializes the reply and checks the deadline one last time, right before handing it to the page.
+  `code_bridge::reply` was split into `resposta_js` and `enviar_resposta` for that; every other caller still uses
+  `reply`.
 - Past it, the rest of the selection is not read, the files already prepared are dropped, and the reply is a single
   `expirou` with only `erro` and `codigo`: no name, size, content or `skipped` line.
 - The sentence is true for the moment the deadline was found past: nothing read, reading interrupted and the part read

@@ -41,7 +41,13 @@ desktop (`aparelho.rs`, "o pedido expirou durante a captura — a imagem foi des
 
 1. **before each file's read starts**. Past the deadline, that file is not opened and the rest of the selection stops
    there;
-2. **after the last file**. The callback then replies at once, with nothing between the check and the reply.
+2. **after the last file**.
+
+The callback then serializes the reply. Up to 30 files of up to 10 MB become about 400 MB of base64. It checks the
+deadline **once more after the serialization** (3), then hands the reply to the page. Nothing but that hand-over is
+left between the last check and the page. The serialization step was added after review of #278:
+`code_bridge::reply` was split into `resposta_js` (build) and `enviar_resposta` (send), and every other caller
+still uses `reply` unchanged.
 
 Past the deadline the result is `SelecaoPreparada::Expirou(momento)`. Everything already prepared (bytes, names,
 `skipped` lines) is dropped with the function's locals. The callback sends **one** reply, `falha_de_prazo(momento)`:
@@ -73,7 +79,8 @@ picker.
 | File | What changed | How it was checked in this round |
 |---|---|---|
 | `src-tauri/src/code_bridge/dialogos.rs` | `pick_files_titulo` keeps the dialog and the cancel, collects the paths (`take(MAX_PICK_FILES)` first, as before) and matches on `preparar_selecao`. New: `SelecaoPreparada`, `MomentoDaLeitura`, `preparar_selecao` (the two checks, the reading, the encoding), `falha_de_prazo` (the one `expirou` body). The folder is remembered after the success reply. | Diff read line by line against the request. `cargo check --locked` passes. A deliberate type error appended to this file made the check fail at that line, which proves the file is compiled; it was removed and the check passed again. `cargo clippy --locked -- -D warnings -A clippy::nonminimal_bool` passes. The `-A` is for an old finding in `resume_owner.rs`, also on master. The first clippy run refused the variant names (`enum_variant_names`), and they were renamed. Built in the worktree's own `target` with empty stand-ins for `binaries/{anna,pentest,traffic-capture}`. |
-| `src-tauri/src/code_bridge/aparelho.rs` | Not changed. It already passes `Some(inicio + teto)`, and the capture's late discard is the model followed. | Read. |
+| `src-tauri/src/code_bridge.rs` | `reply` split into `resposta_js` (builds the reply's JS) and `enviar_resposta` (sends it on the main thread). `reply` = both, the same as before for every other caller. | Read. `cargo check --locked` and `cargo check --locked --tests` (compiles the test code without running it) pass, and clippy with `-D warnings` passes. |
+| `src-tauri/src/code_bridge/aparelho.rs` | Not changed. It already passes `Some(inicio + teto)`, and the capture's late discard is the model followed. Its source guard `interruptor_vem_antes_de_qualquer_comando_e_o_dialogo_antes_da_captura` looks for the literal `if limite.is_some_and(\|l\| std::time::Instant::now() > l) {` in `dialogos.rs`. The first push removed it, and the review found that the guard failed. The post-serialization check (3) uses that same condition, so the guard holds again without being edited. It now points at check (3), not at the per-file checks. The batch's behavior tests (scenarios 1 to 3) are what hold those, and should replace this text check. | Read. Grep: the literal appears once in `dialogos.rs`. Not run. |
 | `docs/decisoes.md` | ADR-039, new paragraph "A pick made in time can still run out while it is prepared (1.46.9)". | Read against the code. |
 | `docs/funcionalidades.md` | The device commands paragraph says that since 1.46.9 a selection that runs out while it is prepared answers only `expirou`. | Read. |
 | `CHANGELOG.md`, `version.md` and the five other version carriers | 1.46.9, above master's 1.46.7 (#273 and #274 landed while this was written, and were merged into the branch with no force) and the open #275 (1.46.8). | `node scripts/sync-version.mjs` wrote and re-verified the six carriers, again after the merge. The pre-commit hook checks the index. |
@@ -109,7 +116,8 @@ nothing is remembered.
    - `ler` is called exactly once: `b.txt` and `c.txt` are never read.
    - The sentence says the reading was interrupted, the part read was discarded and nothing was sent.
 3. **Expiry after the last file is prepared, before the reply.** Two paths. The read of the **last** file moves the
-   clock past the deadline.
+   clock past the deadline. The post-serialization check (3) lives in the callback, which needs a window. In the
+   app, use a large made-up file and a small `restante` so that the serialization crosses the deadline.
    - Expect `Expirou(Depois)`.
    - `ler` is called twice.
    - The sentence says everything was read and discarded and nothing was sent.

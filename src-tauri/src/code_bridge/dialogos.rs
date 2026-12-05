@@ -189,10 +189,11 @@ pub(super) fn pick_files(window: &WebviewWindow, req: String) {
 /// who is asking and why: the picker IS that command's consent, so it has to read as a request.
 ///
 /// `limite` is the request's deadline (`aparelho` passes `inicio + teto`): past it the agent has
-/// stopped waiting, and the selection must not reach the page. It is checked by `preparar_selecao`
-/// before each file is read and right before the success reply, so a choice made in time that runs
-/// out while the files are being prepared still answers `expirou`, once, with nothing of the
-/// selection in it. `None` for the page's own attachments (`pick_files`), which have no deadline.
+/// stopped waiting, and the selection must not reach the page. `preparar_selecao` checks it before each
+/// file is read and after the last one, and the callback once more after serializing the reply, right
+/// before handing it over. So a choice made in time that runs out while the files are being prepared
+/// still answers `expirou`, once, with nothing of the selection in it. `None` for the page's own
+/// attachments (`pick_files`), which have no deadline.
 pub(super) fn pick_files_titulo(
     window: &WebviewWindow,
     req: String,
@@ -223,9 +224,19 @@ pub(super) fn pick_files_titulo(
             .collect();
         let ler = |p: &std::path::Path| ler_escolhido(p, MAX_PICK_BYTES);
         match preparar_selecao(caminhos, limite, std::time::Instant::now, ler) {
-            SelecaoPreparada::Pronta { corpo, pasta } => {
-                // Nothing between the last deadline check and this reply.
-                reply(&win, &req, true, corpo);
+            SelecaoPreparada::Pronta { corpo, pasta, lidos } => {
+                // The reply is serialized FIRST: up to 30 files of up to 10 MB become ~400 MB of base64
+                // text, which takes time of its own. The deadline is checked once more after that, so
+                // nothing but handing the reply over is left between the last check and the page.
+                let js = resposta_js(&req, true, &corpo);
+                drop(corpo);
+                if limite.is_some_and(|l| std::time::Instant::now() > l) {
+                    drop(js);
+                    let momento = if lidos == 0 { MomentoDaLeitura::Antes } else { MomentoDaLeitura::Depois };
+                    reply(&win, &req, false, falha_de_prazo(momento));
+                    return;
+                }
+                enviar_resposta(&win, js);
                 // Where the person was when they confirmed: the folder of the first named file. Remembered
                 // only for a selection that was sent; an expired one leaves nothing behind, not even this.
                 if let Some(pai) = pasta {
@@ -239,8 +250,9 @@ pub(super) fn pick_files_titulo(
 
 /// What a confirmed pick became: the reply to send, or a request that ran out on the way.
 enum SelecaoPreparada {
-    /// The success body (`files` + `skipped`) and the folder to remember.
-    Pronta { corpo: serde_json::Value, pasta: Option<PathBuf> },
+    /// The success body (`files` + `skipped`), the folder to remember, and how many files were read
+    /// (it picks the `expirou` sentence if the deadline passes while the reply is serialized).
+    Pronta { corpo: serde_json::Value, pasta: Option<PathBuf>, lidos: usize },
     /// The deadline passed. Nothing of the selection travels with it: no name, no size, no byte.
     Expirou(MomentoDaLeitura),
 }
@@ -262,9 +274,10 @@ enum MomentoDaLeitura {
 ///
 /// - **before each file's read starts**, so one past the deadline is never opened and the rest of the
 ///   selection stops there;
-/// - **once more after the last file**, right before the caller replies: reading and encoding up to 30
-///   files of up to 10 MB takes time, and a selection finished late is dropped here and never leaves
-///   the desktop. That is the same rule as a screen capture that finishes late (`aparelho.rs`).
+/// - **once more after the last file**: reading and encoding up to 30 files of up to 10 MB takes time,
+///   and a selection finished late is dropped here and never leaves the desktop. That is the same rule
+///   as a screen capture that finishes late (`aparelho.rs`). The caller checks one last time after
+///   serializing the reply, right before handing it to the page.
 ///
 /// Past the deadline, everything already prepared is dropped and the answer is one `Expirou`.
 /// `limite: None` (the chat's own attachments) never expires, and the result is what it always was.
@@ -323,6 +336,7 @@ fn preparar_selecao(
     SelecaoPreparada::Pronta {
         corpo: serde_json::json!({ "files": arquivos, "skipped": skipped }),
         pasta,
+        lidos,
     }
 }
 
