@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.46.9 - A Codex check the npm registry did not answer is recorded as such, not as up to date
+
+The queue's N5 still has to see the Codex notice on the MacBook. Following what `ultimaNoNpm()` returns, through
+`atualizarCodex()` (`codex-runner/atualizar.mjs`) to the app's record (`src-tauri/src/code_bridge/codex_em_dia.rs`), showed
+that an npm registry that gave no version made the runner answer `em_dia`, the same line as a confirmed current version,
+and the record kept only the date. "Could not check" and "Codex is current" could not be told apart without running the
+pass again.
+
+- **The runner (1.8.1)** answers `{"resultado":"consulta_indisponivel","atual":…,"metodo":…}` when the registry gives no
+  valid version (`versaoValida`, `^\d+\.\d+\.\d+$`). Nothing is installed and nothing is told. `em_dia` on the npm path
+  now always carries `ultima`. The Homebrew path is unchanged: Homebrew decides and the registry is not asked.
+- **The app** reads an `em_dia` without `ultima` for an npm or unmanaged install, which is how a runner before 1.8.1 said
+  the same thing, as `consulta_indisponivel`. The result gives no notification, and the notices already given are kept.
+- **`codex-atualizacao.json`** keeps the last pass in `ultima_tentativa`: `resultado`, `em` (the attempt, in Unix seconds),
+  `metodo`, and `instalada`, `consultada` and `obtida` only when known. Only structured fields: a result the app does not
+  know is stored as `resposta_invalida`, an unreadable answer as `sem_resposta`, a version only if it reads as one, and the
+  reason a package manager printed stays in the notification. A record written before 1.46.9 has only `verificado_em`:
+  it still sets the 20-hour cadence and reads as no known result, never as up to date.
+- `motores::versao_limpa` is shared with the record. Docs: ADR-051 amendment, `docs/funcionalidades.md`,
+  `codex-runner/README.md`. The request, the change and an example record are in
+  `.continue/20261205-n5-codex-update-result.md`.
+
+Functional validation pending: nothing was tested or run against npm, Codex, the app or a notification. `cargo clippy
+--all-targets` is clean. `codex-runner/atualizar.test.mjs:88` still expects `em_dia` from a registry that gave nothing,
+and is adjusted in this pull request during the batch. The pull request lists the four scenarios to check.
+
 ## 1.46.5 - The state note says what master holds, what each platform received, and when the installer carries Anna
 
 The queue's N3 asked for the continuity note to be current. On 1º/12 it was brought to 1.45.6 and on 02/12 to 1.46.0,

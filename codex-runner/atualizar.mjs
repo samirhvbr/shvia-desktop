@@ -19,6 +19,14 @@
 
 import path from "node:path";
 
+/**
+ * Whether the npm registry's answer is a version (`0.171.0`). An empty answer, an error line or anything else tells
+ * nothing about the latest Codex, and must not read as "up to date" (1.46.9).
+ */
+export function versaoValida(v) {
+  return typeof v === "string" && /^\d+\.\d+\.\d+$/.test(v);
+}
+
 /** `0.171.0` > `0.163.0`; non-numeric parts count as 0. */
 export function maisNova(a, b) {
   const x = String(a).split(".").map((n) => parseInt(n, 10) || 0);
@@ -72,7 +80,9 @@ export function comandoDeAtualizacao({ metodo, ferramenta, ultima }) {
  *   m.rodar(cmd, args)    → { ok, saida } after running an update command
  *   m.existe(caminho)     → whether a file exists
  * Returns the one line the desktop reads: { resultado, atual, ultima?, novo?, metodo, erro? }.
- * `resultado`: em_dia | atualizado | sem_metodo | falhou | sem_codex.
+ * `resultado`: em_dia | atualizado | sem_metodo | falhou | sem_codex | consulta_indisponivel.
+ * `consulta_indisponivel` (1.46.9): the npm registry gave no valid version, so nothing is known about the latest
+ * Codex. Nothing is installed, and the desktop records it as a check that could not be made, never as up to date.
  */
 export function atualizarCodex(m, platform = process.platform) {
   const atual = m.versao();
@@ -91,7 +101,10 @@ export function atualizarCodex(m, platform = process.platform) {
   }
 
   const ultima = m.ultimaNoNpm();
-  if (!ultima || !maisNova(ultima, atual)) return { resultado: "em_dia", atual, ultima: ultima || undefined, metodo };
+  // Until 1.46.9 a registry that did not answer read as "em_dia", the same line as a confirmed current version, and
+  // the record kept only the date. Now it has its own result, and `ultima` is always present on `em_dia` here.
+  if (!versaoValida(ultima)) return { resultado: "consulta_indisponivel", atual, metodo };
+  if (!maisNova(ultima, atual)) return { resultado: "em_dia", atual, ultima, metodo };
   if (metodo !== "npm") return { resultado: "sem_metodo", atual, ultima, metodo };
 
   const [cmd, args] = comandoDeAtualizacao({ metodo, ferramenta, ultima });
