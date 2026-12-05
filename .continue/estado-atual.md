@@ -12,7 +12,15 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > **Ler primeiro.** Notas de continuidade: o que está **em aberto**. O que já
 > está implementado mora em [`../docs/funcionalidades.md`](../docs/funcionalidades.md),
 > e o porquê das decisões em [`../docs/decisoes.md`](../docs/decisoes.md).
-> Last updated: **02/12/2026** (version 1.46.0). 1.46.0 = the person takes the agent's browser over and hands it back
+> Last updated: **05/12/2026** (version 1.46.5). Versions here are integrated into master (`version.md`) unless a
+> line names a platform's package: what each platform has received, and what Anna a package carries, is in *Onde
+> estamos*, 05/12/2026. 1.46.5 = this note, with no code change. 1.46.4 = `browser.read` keeps room for a long page's
+> main content when a menu would fill its 150 elements; functional validation pending. 1.46.3 = the Windows updater rehearsed through the app on a disposable runner with test keys, and an
+> update refused by its signature explained in Portuguese; open: a real Windows machine and a signed installer. 1.46.2 = a
+> fork bomb in any spelling and a write onto a raw disk ask as always cards, so SHVIA-WEB's Approval Full floor sees them.
+> 1.46.1 = the takeover measured through the whole chain on Linux/X11 (28 of 28), with a Mac runbook
+> ([roteiro-assumir-navegador.md](../docs/roteiro-assumir-navegador.md)); not run on macOS, Windows or Wayland.
+> Previously, 1.46.0 = the person takes the agent's browser over and hands it back
 > (ADR-054): the app refuses every browser command while they hold it, a yes the agent was waiting for loses its effect,
 > the window belongs to one conversation, and SHVIA-WEB shows who holds it. Open: macOS, Windows and the tray, and the
 > WEB notice against this app with a real model. Previously, 1.45.6 = the pin moves to engine 1.2.58 (Release `shvia-v1.2.58`): resuming a
@@ -92,6 +100,29 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > pendente.
 
 ## Onde estamos
+
+**05/12/2026 — master at 1.46.4, and what each platform has.**
+
+- **Master:** `version.md` is the answer. It said 1.46.4 on `origin/master` (merge `e85845a`) when this was written,
+  and this note moves it to 1.46.5 without code. Neither has a package: the Releases of 1.45.9, 1.46.3 and 1.46.4
+  carry no files.
+- **Published packages** (GitHub Release asset lists, read on 05/12): 1.46.0, 1.46.1 and 1.46.2 each carry the Mac
+  files (`ShvIA_<version>_universal.dmg`, `ShvIA.app.tar.gz`) and the Linux files (`.deb`, `.rpm`, AppImage,
+  `.pkg.tar.zst`). No Release after 1.44.1 has a Windows installer. The
+  [Desktop queue panel](https://claude.ai/artifact/GsGYV37Y4YB5sEU8GoNYLB) measured on 05/12 that the updater serves
+  1.46.2 to macOS and Linux and answers 204 to Windows.
+- **Anna inside a package, only where there is evidence of that package:** the Mac 1.45.0 app has no `anna` in
+  `Contents/MacOS` ([CHANGELOG](../CHANGELOG.md), 1.45.4), and neither has the Mac 1.45.3 (inspected on 01/12). The
+  Mac and Linux 1.45.7 packages carry Anna 0.16.8, inspected in the published packages on 01/12. Both inspections are
+  recorded on the panel. Nobody looked inside the 1.46.0–1.46.2
+  packages. That they carry Anna rests on the publish guards described under *Herança*, not on an inspection.
+- **Still to check in a real package:**
+  - the next Mac publish, or 1.46.2: `Contents/MacOS/anna` in `ShvIA.app.tar.gz` and in the `.dmg`, `lipo -archs`
+    giving both slices, and `anna --version` equal to the latest shvia-code Release at publish time;
+  - the Linux `.deb` and AppImage: `usr/bin/anna` and its version;
+  - the installed app's Diagnostics saying «(do instalador)» for the engine;
+  - Windows: a signed installer built on a Windows machine, still to be made
+    ([roteiro-validacao-windows.md](../docs/roteiro-validacao-windows.md)).
 
 **23/09/2026 — 1.6.8 to 1.6.34: the robustness sweep (block E), then the owner's answers
 (block F).** 1.6.8 made the Windows build compile again; 1.6.9–1.6.11 gave Linux a working Quit,
@@ -214,9 +245,26 @@ modelo*, e é assim que fica.
 **Herança, para não ser lida como estado atual:** o app se auto-atualiza (ADR-022), tem
 bandeja nos 3 SOs (ADR-024),
 diagnóstico próprio (ADR-025), diálogo de arquivo nativo (ADR-027) e empacota
-para Linux (deb/rpm/AppImage/**pacman**), macOS (dmg) e Windows (msi/nsis). O
-`anna` viaja dentro do instalador desde a 0.18.0 — o Modo Code não tem mais
-pré-requisito externo.
+para Linux (deb/rpm/AppImage/**pacman**), macOS (dmg) e Windows (msi/nsis).
+
+**Anna in the installer: only when the build that made it staged one** (corrected on 05/12/2026; until then this
+said Anna has travelled inside the installer since 0.18.0, which the Mac 1.45.0 and 1.45.3 packages contradicted; see
+*Onde estamos*, 05/12/2026). Versions in parentheses below are the Desktop versions that brought each rule to master.
+- **Default publish** (`./build-local.sh --publish`, macOS and Linux): it requires an Anna (`--anna <path>`, then
+  `$SHVIA_ANNA_BIN`, then PATH) at the latest shvia-code Release (Desktop 1.44.1). A missing one stops the publish
+  before anything compiles (Desktop 1.45.4), and a Mac publish also checks that the app going up has
+  `Contents/MacOS/anna` with both slices.
+- **`--publish --no-anna`:** the deliberate way to publish without the bundled engine.
+- **Local build, binary absent:** a build that is not published warns, leaves `anna` out of `externalBin` and still
+  produces an installer without it. On Windows, `build-local.ps1` has no publish, and the CI builds with `-NoAnna`.
+- **Bundled versus found:** the bundled Anna is the file beside the app's executable, and the app runs it first. Without
+  it, the app finds an Anna installed on the machine: PATH, then `~/.local/bin`; on Windows, `where`, then
+  `%LOCALAPPDATA%\Programs\anna`. Diagnostics and `engineStatus.bundled` tell the two apart: «(do instalador)»
+  versus «(do sistema)». An Anna found on the machine is not evidence about the package.
+
+Details: [docs/build.md](../docs/build.md#what-is-packaged-and-what-must-exist-at-runtime), plus its
+[reuse](../docs/build.md#reuso-não-recompila-o-que-já-está-pronto) and
+[publish](../docs/build.md#publicar---publish-macos-e-linux) sections.
 
 As fases F1 e F2 estão entregues. O detalhe do que funciona está em
 [`../docs/funcionalidades.md`](../docs/funcionalidades.md); como buildar, em
@@ -320,9 +368,10 @@ possible until 1.6.8** — and nothing noticed, because CI runs only on Linux an
 build was attempted. Fixed in 1.6.8 and measured with
 `cargo clippy --target x86_64-pc-windows-gnu --all-targets -- -D warnings` (MSVC cannot be
 checked from Linux: `llvm-rc`/`lib.exe`). **O loop nunca foi validado numa máquina Windows
-real.** O
-sub-item "colocar o `anna.exe` no PATH" **caiu**: desde a 0.18.0 o `anna` vai
-dentro do instalador.
+real.** The sub-item "put `anna.exe` on PATH" did not simply go away: a Windows installer carries `anna.exe` only
+when `build-local.ps1` staged one (`-Anna <path>`, `$SHVIA_ANNA_BIN` or PATH), and `-NoAnna` leaves it out. Without
+it, the app looks for `anna.exe` with `where` and in `%LOCALAPPDATA%\Programs\anna` (see *Herança*). This file
+does not record whether 1.44.1, the only Windows installer published, carries it.
 
 Falta também o **Authenticode EV** (o macOS já tem Developer ID + notarização +
 staple no `build-local.sh`).
