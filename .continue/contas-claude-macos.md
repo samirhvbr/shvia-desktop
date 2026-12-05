@@ -1,5 +1,137 @@
 # Proposal — account profiles that are true on more than one machine
 
+## Decision brief: read this first (05/12/2026)
+
+> This brief was written for the owner's decision on queue item M1; the recorded choice is "Quero ler antes".
+> It was checked by reading the code on Desktop `origin/master` `e85845a` (1.46.4) and SHVIA-WEB
+> `origin/master` `4956f833`. Nothing was run, no account was opened, and no Keychain or local
+> registry was touched. The proposal below is kept as it was written on 08–09/09/2026.
+
+**In one line:** two of the three questions are answered in shipped code (1.4.28, 1.5.17, 1.6.1,
+1.13.1, 1.39.2), and the third shipped in a different form than proposed. The one thing still open
+is whether to delete `semente()`.
+
+### The three questions, as the code answers them today
+
+1. **How each profile picks its variable.** Each registry entry stores `var`, a closed enum
+   of two names: `CLAUDE_CONFIG_DIR` (the whole configuration home) or
+   `CLAUDE_SECURESTORAGE_CONFIG_DIR` (the login only).
+   - A file written before the field existed has no `var`, which reads as `CLAUDE_CONFIG_DIR`.
+   - An unknown value drops the entry (since 1.39.2).
+   - The child process gets exactly that one variable.
+   - "Connect my CLI" writes a credential-only profile's `settings.json` to the shared `~/.claude`.
+
+   Proof: `src-tauri/src/contas_claude.rs` → `Var`, `do_json()`, `resolver()`, `aplicar()`;
+   `src-tauri/src/cli_config.rs`, the destination filter on `Var::ConfigDir`. This is option C below.
+2. **How the person registers an alias from the app.** In Settings → *Contas do Claude Code*,
+   a button asks the person's shell which functions and aliases (aliases since 1.13.1, ADR-041)
+   set one of the two variables. The screen shows each one as alias, variable, directory, and
+   whether the directory exists. The person types a label and presses *Cadastrar*.
+   - The page sends only the alias and the label.
+   - The native side asks the shell again and stores the pair it resolves.
+
+   Proof: `contas_claude.rs` → `descobrir()`, `candidatos_de()`, `registrar_por_alias()`;
+   `src-tauri/src/code_bridge.rs`, the verbs `claudeAccountsDetect` and `claudeAccountAdd`.
+   The native directory picker proposed below was **not** built, and there is no in-app way to
+   enter a pair by hand. Editing `contas-claude.json` is the only other path.
+3. **How the Desktop tells a missing login from an unknown state.** `claudeAuthStatus` runs
+   `claude auth status --json` under the profile, and the Desktop then decides whether it can
+   vouch for where the answer came from (`proveniencia`).
+   - **Missing:** `loggedIn: false` with `confirmada`. This happens with no profile, or with a
+     `CLAUDE_CONFIG_DIR` profile whose answer reports the same `configDirectory`.
+   - **Unknown:** `nao_confirmavel` or any error code (`cli_ausente`, `cli_falhou`,
+     `resposta_ilegivel`, `resposta_sem_forma`). A credential-only profile is *always*
+     `nao_confirmavel`, because that variable moves only the key.
+   - The screen shows unknown as «Não consegui confirmar…» or «Não consegui perguntar…», and
+     never as «Não conectado».
+
+   Proof: `src-tauri/src/code_bridge/login.rs` → `claude_auth_status()`, `proveniencia()`;
+   the contract is in `src-tauri/src/code_bridge/shim.rs`. This **replaced** the Keychain
+   existence probe proposed below, because measurement showed a slot can exist with
+   `loggedIn: false`. **Limit today:** the SHVIA-WEB login box asks only about the default
+   account (`claudeAuthStatus` with no `accountId`, `public/js/app.js`). So the per-profile
+   answer exists on the Desktop side but is not shown yet, and for a credential-only profile it
+   would always be «Não consegui confirmar…».
+
+### What `semente()` does today, and what removing it would change
+
+`semente()` runs only inside `carregar()` (`contas_claude.rs`), in three cases:
+- there is no registry file;
+- the file does not parse;
+- the file cannot be read.
+
+It never writes over a file that parses. So no update, and no removal, changes a valid
+registry.
+
+| Situation | What the person sees today | If `semente()` were removed |
+|---|---|---|
+| First install, no `~/.claude-blue3` / `~/.claude-pessoal` (the owner's Mac) | Only «Padrão do sistema». An empty registry is written. Accounts come from the detect button. | **No change.** |
+| First install, one or both legacy directories exist (the ADR-033 Linux layout) | «Empresa · Blue3» and/or «Pessoal», as `CLAUDE_CONFIG_DIR`, with no action, written to the file. | Only «Padrão do sistema». The person presses *detect*: this works when a shell alias or function sets the variable (the owner's `claude-me` / `claude-b3` do). A machine with the directories but no alias has **no in-app path**, only a hand edit. |
+| Valid registry with a selected account | The saved profiles and the selection, as written. The seed is never consulted. A profile whose directory is gone stays listed as unavailable and refuses turns (`conta_indisponivel`). | **No change.** |
+| Registry cannot be loaded: **invalid JSON** | The file is moved aside as `contas-claude.json.unreadable-<seconds>` and a fresh seed is written. The saved profiles leave the picker but their bytes are kept, and the selection returns to «Padrão do sistema». If the move fails, the seed is shown for that read and nothing is written. | The same, but the fresh file holds only «Padrão do sistema». On a legacy-directory machine the two automatic profiles are gone too. |
+| Registry cannot be loaded: **no read permission** | The file is left untouched. Every read shows the seed, which is not written. Every write is refused (`escrever()`): selecting or registering does not persist. `claudeAccountAdd` replies success, but the list it returns lacks the new account. | The same, showing only «Padrão do sistema». |
+
+**Saved profiles stay available, with or without the seed:**
+- across updates;
+- when a directory moves: the profile is listed as unavailable until the directory is back or
+  the person logs in there again, with no re-registration;
+- when read permission is restored: nothing was overwritten, so every profile comes back.
+
+**Someone has to register again:**
+- after invalid JSON, unless they fix the `.unreadable-*` copy and rename it back. *Detect*
+  recovers only the profiles a shell alias or function defines, so hand-written ones need a
+  hand edit again;
+- when an entry is dropped on read: unknown `var`, a directory outside the home, or an invalid `id`;
+- without the seed, also after a fresh install or such a reset on a legacy-directory machine.
+
+**What removal gains:**
+- one rule instead of two: every profile is something the person registered;
+- the owner's two hardcoded names leave a product module;
+- after an invalid-JSON reset, the picker shows nothing that looks registered but was guessed.
+
+**What removal loses:**
+- zero-action profiles on a fresh install of the Linux layout;
+- the only in-app route for a machine with the directories but no alias;
+- a non-empty fallback when the registry is unreadable.
+
+**What removal also needs:** the WEB copy `claude_accounts_empty` (SHVIA-WEB `lang/js/*.php`)
+still tells the person the app looks only for those two folders and never reads `.zshrc`. That is
+already stale, and after removal it would be plainly wrong, so it would change in the same delivery.
+
+### The decision that is still yours
+
+**Delete `semente()`, or keep it?**
+- **Delete:** a fresh install starts with «Padrão do sistema» only, and accounts come from
+  *detect* or a hand edit.
+- **Keep:** the seed stays as it is, and this proposal is closed as answered by 1.4.28–1.39.2.
+
+The historical text below names ADR-034 for this proposal. That number now belongs to the Run,
+so none is attached here.
+
+### Recommendation: keep `semente()`, and fix the stale texts instead
+
+- **The seed did not cause the Mac problem.** On the Mac the seed offers exactly what removal
+  would: only the default. The Mac problem was solved by `var` plus *detect*, and the seed never
+  overrides a saved registry.
+- **The proposal's own condition for deleting it is not met.** It said to delete the seed "once
+  the gesture exists", meaning a native picker that registers any layout. What shipped is shell
+  detection, which misses a machine with directories and no alias. Deleting the seed now leaves
+  that machine with only a hand edit.
+- **The losses are concrete and the gain is tidiness.** Removal costs real convenience on a fresh
+  Linux install and the fallback when the file is unreadable, and buys one rule instead of two.
+
+The small follow-up, separate from this decision, is correcting the stale texts:
+- the module header of `contas_claude.rs` (lines 11–27 still say `aplicar()` can express only
+  one variable);
+- the WEB `claude_accounts_empty` copy.
+
+If you prefer deletion, ship it together with that WEB copy change, and decide first whether a
+machine with no alias should get a manual-pair path or a documented hand edit.
+
+---
+
+## Historical proposal (08–09/09/2026, unchanged)
+
 > **Status: proposed, not decided.** WIP under `.continue/` per `CLAUDE.md`. If it is
 > accepted it becomes ADR-034 and this file migrates to `docs/`; if it is rejected, the
 > rejection is worth writing down too, because the measurement that motivated it stands
