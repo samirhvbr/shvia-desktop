@@ -188,15 +188,17 @@ pub(super) fn pick_files(window: &WebviewWindow, req: String) {
 /// The same picker with a title of its own. The agent's `files.pick` (ADR-039) uses it to say
 /// who is asking and why: the picker IS that command's consent, so it has to read as a request.
 ///
-/// `limite` is the moment past which the picked files are NOT read (reply `expirou`): the agent
-/// stopped waiting, and the bytes would travel for nothing. `None` for the page's own attachments.
+/// `limite` is the request's deadline (`aparelho` passes `inicio + teto`): past it the agent has
+/// stopped waiting, and the selection must not reach the page. It is checked by `preparar_selecao`
+/// before each file is read and right before the success reply, so a choice made in time that runs
+/// out while the files are being prepared still answers `expirou`, once, with nothing of the
+/// selection in it. `None` for the page's own attachments (`pick_files`), which have no deadline.
 pub(super) fn pick_files_titulo(
     window: &WebviewWindow,
     req: String,
     titulo: Option<String>,
     limite: Option<std::time::Instant>,
 ) {
-    use base64::Engine;
     use tauri_plugin_dialog::DialogExt;
 
     let win = window.clone();
@@ -208,56 +210,137 @@ pub(super) fn pick_files_titulo(
         dialogo = dialogo.set_directory(dir);
     }
     dialogo.pick_files(move |paths| {
+        // The person's cancel stays what it was, with or without a deadline.
         let Some(paths) = paths else {
             reply(&win, &req, true, serde_json::json!({ "files": [], "canceled": true }));
             return;
         };
-        if limite.is_some_and(|l| std::time::Instant::now() > l) {
-            reply(&win, &req, false, serde_json::json!({
-                "erro": "o pedido expirou antes de a pessoa escolher — nenhum arquivo foi lido",
-                "codigo": "expirou",
-            }));
-            return;
-        }
-
-        let mut arquivos = Vec::new();
-        let mut skipped: Vec<String> = Vec::new();
-        let mut pasta_lembrada = false;
-
-        for fp in paths.into_iter().take(MAX_PICK_FILES) {
-            let Ok(path) = fp.into_path() else { continue };
-            let nome = path
-                .file_name()
-                .map(|n| n.to_string_lossy().to_string())
-                .unwrap_or_default();
-            if nome.is_empty() {
-                continue;
-            }
-            // A pasta vem do PRIMEIRO arquivo que deu certo — é onde o usuário
-            // estava quando confirmou.
-            if !pasta_lembrada {
-                if let Some(pai) = path.parent() {
-                    grava_ultima_pasta(&win, "arquivos", pai);
-                    pasta_lembrada = true;
+        // The 30-file cap counts what the picker returned, as before.
+        let caminhos: Vec<PathBuf> = paths
+            .into_iter()
+            .take(MAX_PICK_FILES)
+            .filter_map(|fp| fp.into_path().ok())
+            .collect();
+        let ler = |p: &std::path::Path| ler_escolhido(p, MAX_PICK_BYTES);
+        match preparar_selecao(caminhos, limite, std::time::Instant::now, ler) {
+            SelecaoPreparada::Pronta { corpo, pasta } => {
+                // Nothing between the last deadline check and this reply.
+                reply(&win, &req, true, corpo);
+                // Where the person was when they confirmed: the folder of the first named file. Remembered
+                // only for a selection that was sent; an expired one leaves nothing behind, not even this.
+                if let Some(pai) = pasta {
+                    grava_ultima_pasta(&win, "arquivos", &pai);
                 }
             }
-            match ler_escolhido(&path, MAX_PICK_BYTES) {
-                Ok(bytes) => arquivos.push(serde_json::json!({
-                    "name": nome,
-                    "size": bytes.len(),
-                    "dataBase64": base64::engine::general_purpose::STANDARD.encode(&bytes),
-                })),
-                Err(motivo) => skipped.push(format!("{nome}: {motivo}")),
-            }
+            SelecaoPreparada::Expirou(momento) => reply(&win, &req, false, falha_de_prazo(momento)),
         }
-
-        reply(
-            &win,
-            &req,
-            true,
-            serde_json::json!({ "files": arquivos, "skipped": skipped }),
-        );
     });
+}
+
+/// What a confirmed pick became: the reply to send, or a request that ran out on the way.
+enum SelecaoPreparada {
+    /// The success body (`files` + `skipped`) and the folder to remember.
+    Pronta { corpo: serde_json::Value, pasta: Option<PathBuf> },
+    /// The deadline passed. Nothing of the selection travels with it: no name, no size, no byte.
+    Expirou(MomentoDaLeitura),
+}
+
+/// When the deadline was found past. It only picks the sentence of the `expirou` answer, so that the
+/// sentence stays true whatever had already been read on this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MomentoDaLeitura {
+    /// Before the first file was read: the choice itself came too late, or nothing was named.
+    Antes,
+    /// Between two files: the rest was not read, and what was read is dropped.
+    Durante,
+    /// After the last file was prepared, before the reply: all of it is dropped.
+    Depois,
+}
+
+/// Reads the picked files in order, the way the success reply carries them. The deadline (`limite`)
+/// is checked at two points:
+///
+/// - **before each file's read starts**, so one past the deadline is never opened and the rest of the
+///   selection stops there;
+/// - **once more after the last file**, right before the caller replies: reading and encoding up to 30
+///   files of up to 10 MB takes time, and a selection finished late is dropped here and never leaves
+///   the desktop. That is the same rule as a screen capture that finishes late (`aparelho.rs`).
+///
+/// Past the deadline, everything already prepared is dropped and the answer is one `Expirou`.
+/// `limite: None` (the chat's own attachments) never expires, and the result is what it always was.
+/// The size cap and the 30 files stay with `ler`/`MAX_PICK_FILES`. The clock (`agora`) and the reader
+/// (`ler`) are parameters so this can be driven with made-up files and a controlled clock.
+fn preparar_selecao(
+    caminhos: Vec<PathBuf>,
+    limite: Option<std::time::Instant>,
+    agora: impl Fn() -> std::time::Instant,
+    ler: impl Fn(&std::path::Path) -> Result<Vec<u8>, String>,
+) -> SelecaoPreparada {
+    use base64::Engine;
+
+    let vencido = || limite.is_some_and(|l| agora() > l);
+    let mut arquivos = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut pasta: Option<PathBuf> = None;
+    let mut lidos = 0usize;
+
+    for path in caminhos.into_iter().take(MAX_PICK_FILES) {
+        let nome = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if nome.is_empty() {
+            continue;
+        }
+        if vencido() {
+            return SelecaoPreparada::Expirou(if lidos == 0 {
+                MomentoDaLeitura::Antes
+            } else {
+                MomentoDaLeitura::Durante
+            });
+        }
+        if pasta.is_none() {
+            pasta = path.parent().map(std::path::Path::to_path_buf);
+        }
+        lidos += 1;
+        match ler(&path) {
+            Ok(bytes) => arquivos.push(serde_json::json!({
+                "name": nome,
+                "size": bytes.len(),
+                "dataBase64": base64::engine::general_purpose::STANDARD.encode(&bytes),
+            })),
+            Err(motivo) => skipped.push(format!("{nome}: {motivo}")),
+        }
+    }
+
+    if vencido() {
+        return SelecaoPreparada::Expirou(if lidos == 0 {
+            MomentoDaLeitura::Antes
+        } else {
+            MomentoDaLeitura::Depois
+        });
+    }
+    SelecaoPreparada::Pronta {
+        corpo: serde_json::json!({ "files": arquivos, "skipped": skipped }),
+        pasta,
+    }
+}
+
+/// The one `expirou` answer of a pick, with a sentence that is true for the moment the deadline was
+/// found past. Only `erro` and `codigo`: nothing of the selection.
+fn falha_de_prazo(momento: MomentoDaLeitura) -> serde_json::Value {
+    let erro = match momento {
+        MomentoDaLeitura::Antes => {
+            "o pedido expirou antes de os arquivos serem lidos — nenhum arquivo foi lido e nada foi enviado"
+        }
+        MomentoDaLeitura::Durante => {
+            "o pedido expirou durante a leitura dos arquivos — a leitura foi interrompida, o que já tinha sido lido foi descartado e nada foi enviado"
+        }
+        MomentoDaLeitura::Depois => {
+            "o pedido expirou depois de os arquivos serem lidos — tudo foi descartado e nada foi enviado"
+        }
+    };
+    serde_json::json!({ "erro": erro, "codigo": "expirou" })
 }
 
 #[cfg(test)]
