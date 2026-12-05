@@ -76,7 +76,7 @@ picker.
 | `src-tauri/src/code_bridge/aparelho.rs` | Not changed. It already passes `Some(inicio + teto)`, and the capture's late discard is the model followed. | Read. |
 | `docs/decisoes.md` | ADR-039, new paragraph "A pick made in time can still run out while it is prepared (1.46.9)". | Read against the code. |
 | `docs/funcionalidades.md` | The device commands paragraph says that since 1.46.9 a selection that runs out while it is prepared answers only `expirou`. | Read. |
-| `CHANGELOG.md`, `version.md` and the five other version carriers | 1.46.9, stacked above the open PRs #273 (1.46.6), #274 (1.46.7) and #275 (1.46.8). | `node scripts/sync-version.mjs` wrote and re-verified the six carriers. The pre-commit hook checks the index. |
+| `CHANGELOG.md`, `version.md` and the five other version carriers | 1.46.9, above master's 1.46.7 (#273 and #274 landed while this was written, and were merged into the branch with no force) and the open #275 (1.46.8). | `node scripts/sync-version.mjs` wrote and re-verified the six carriers, again after the merge. The pre-commit hook checks the index. |
 | `.continue/20261205-j5-prazo-selecao-arquivos.md`, `.continue/README.md` | This record, and its line in the queue index. | — |
 
 Not checked here: the Windows (`x86_64-pc-windows-gnu`) and macOS builds, which CI covers; the change has no
