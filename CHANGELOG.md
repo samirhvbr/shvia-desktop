@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.46.6 - The Claude account proposal opens with a decision brief: what already works, and what deleting the seed would change
+
+Queue item M1 asks the owner whether to delete `contas_claude::semente()`, and the recorded choice was
+"Quero ler antes". `.continue/contas-claude-macos.md` was written on 08–09/09/2026, before most of the
+feature shipped, so reading it alone gave a wrong picture of what exists.
+
+**What changes (`.continue/contas-claude-macos.md` only):** a short brief at the top, checked by reading
+the code, not by running it. It covers:
+- **The three original questions, as the code answers them today, each with the file and function that
+  prove it:**
+  - the variable per profile: `Var`, `do_json()`, `resolver()` and `aplicar()` in `contas_claude.rs`,
+    plus the destination filter in `cli_config.rs`;
+  - registration by alias from Settings: `descobrir()`, `candidatos_de()`, `registrar_por_alias()`, and
+    the `claudeAccountsDetect`/`claudeAccountAdd` verbs;
+  - a missing login told apart from an unknown state: `claude_auth_status()` and `proveniencia()` in
+    `code_bridge/login.rs`.
+- **A table of what the person sees today, and with the seed removed,** for five cases:
+  - first install, with and without the legacy directories;
+  - a valid registry with a selected account;
+  - a registry that cannot be loaded, split between invalid JSON (moved aside, seed written) and no read
+    permission (left alone, seed answered, every write refused).
+- **When saved profiles stay available, and when someone has to register again.**
+- **The decision still open, and a recommendation:** keep `semente()`, and correct the stale texts
+  instead. The texts are the module header that says `aplicar()` knows one variable, and the SHVIA-WEB
+  `claude_accounts_empty` copy that describes only the two folders.
+
+**Unchanged:**
+- `semente()` and every line of code;
+- `.continue/estado-atual.md`;
+- the historical proposal, kept below the brief;
+- the document stays in `.continue/`, with no ADR number. The number the old text names, ADR-034, now
+  belongs to the Run.
+
 ## 1.46.5 - The state note says what master holds, what each platform received, and when the installer carries Anna
 
 The queue's N3 asked for the continuity note to be current. On 1º/12 it was brought to 1.45.6 and on 02/12 to 1.46.0,
