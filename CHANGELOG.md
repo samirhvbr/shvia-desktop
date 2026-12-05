@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.46.6 - Record which installers the 1.11.0, 1.12.0 and 1.12.1 Releases still carry on GitHub
+
+Queue item J4 of the Desktop panel said the Releases 1.11.0 to 1.12.1 had no installer. A read-only inventory, made
+on 2026-12-05, says otherwise:
+
+- **1.11.0** has the full set the distribution planned at the time: the Linux `.AppImage`, `.deb`, `.rpm` and Arch
+  package, and the Apple Silicon `.dmg` and `ShvIA.app.tar.gz`. Each has its `.sha256`, and `release.json` lists both
+  platforms.
+- **1.12.0** is a Release with no assets.
+- **1.12.1** has the Apple Silicon set and its `release.json` (`macos` only). Linux is absent from a Release that has
+  other packages.
+
+Windows and Mac Intel were not expected then: there was no Windows publish until 1.44.1, and no universal Mac app
+until 1.44.2. The record, with links, the repeatable read-only commands and the decisions it leaves to the owner, is
+`.continue/20261205-j4-release-assets.md`, listed in `.continue/README.md`.
+
+**Documentation only.** Nothing was downloaded, built, signed, tagged, attached or published. Checksums against the
+binaries, installs and the updater flow are left for the test batch. 1.46.5 is taken by the open draft #272.
+
 ## 1.46.4 - browser.read keeps room for the page's main content when a long menu would fill its 150 elements
 
 A portal with 180 links in its side menu and a «Baixar fatura» button in its content read only the first 150 menu
