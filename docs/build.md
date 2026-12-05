@@ -85,6 +85,45 @@ checking its published SHA-256, then inspect the packaged copy's version and has
 is a minimum, not a download or an exact release pin. Linux 1.40.3 carried Anna 0.16.2 because
 it satisfied the old minimum; 1.40.4 raises that minimum rather than relying on a build-log warning.
 
+### Before a build: which anna would a new package take? (1.46.8)
+
+`node scripts/stage-anna.mjs --source-check` (also `npm run anna:check`) answers, in the terminal you run it from,
+with the same lookup the staging uses. It prints:
+
+- how the anna was chosen: an explicit path (`--from`, which `./build-local.sh --anna` passes), `SHVIA_ANNA_BIN`, or
+  the first `anna` on PATH;
+- its path and the version it reports;
+- the floor result;
+- the comparison with the latest shvia-code Release.
+
+It also lists every other anna the terminal can see without choosing it: the rest of PATH in order, then
+`~/.local/bin`, `~/.cargo/bin`, `/usr/local/bin` and `/opt/homebrew/bin`. It needs no earlier bundle and no `rustc`,
+and it ends before anything is copied or removed.
+
+```sh
+# What a build from this terminal would take from PATH:
+node scripts/stage-anna.mjs --source-check
+
+# The binary named explicitly, as ./build-local.sh --anna ~/.local/bin/anna would pass it:
+node scripts/stage-anna.mjs --source-check --from ~/.local/bin/anna
+```
+
+- **Exit codes.** `0` means a `--publish` would package that anna. `3` means a build or a publish would refuse it, or
+  none was found; the `result:` line says which.
+- **An explicit path is checked as an error.** A `--from` or `SHVIA_ANNA_BIN` path that does not exist, or a binary
+  that does not report its version, is printed as an `ERROR` with exit `1`, as the staging treats it.
+- **The latest Release can fail to answer.** If it cannot be read, or `SHVIA_ANNA_ANTIGO_OK=1` waives the comparison,
+  the `latest:` line says so instead of passing.
+
+Two cautions:
+
+- **PATH depends on the shell.** On samirb3 (05/12/2026), `/usr/bin/anna` was 0.11.15 and `~/.local/bin/anna` 0.16.8.
+  A terminal with `~/.local/bin` first takes 0.16.8. A shell with only the system PATH (read with `env -i sh -c`)
+  takes 0.11.15, which is below the floor, and a non-interactive `ssh host cmd` can be that shell. Run the check in
+  the terminal that will run the build.
+- **This is the source of a NEW package.** What an installer already carries is read from that package, not from
+  this terminal: `Contents/MacOS/anna` in the `.app`, or the `anna-*` file in an extracted AppImage or `.deb`.
+
 ## Pentest engine
 
 The controlled assessment profile runs a local engine. It used to be something the operator

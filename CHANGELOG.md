@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.46.9 - A Codex check the npm registry did not answer is recorded as such, not as up to date
+## 1.46.10 - A Codex check the npm registry did not answer is recorded as such, not as up to date
 
 The queue's N5 still has to see the Codex notice on the MacBook. Following what `ultimaNoNpm()` returns, through
 `atualizarCodex()` (`codex-runner/atualizar.mjs`) to the app's record (`src-tauri/src/code_bridge/codex_em_dia.rs`), showed
@@ -25,6 +25,118 @@ pass again.
 Functional validation pending: nothing was tested or run against npm, Codex, the app or a notification. `cargo clippy
 --all-targets` is clean. `codex-runner/atualizar.test.mjs:88` still expects `em_dia` from a registry that gave nothing,
 and is adjusted in this pull request during the batch. The pull request lists the four scenarios to check.
+
+## 1.46.9 - The macOS Diagnostics panel says where a shvia:// link would go: this installation, another one, or none
+
+Queue item J5 (checks that only run with the app open) includes the `shvia://` links of ADR-038. With two copies of ShvIA
+on a Mac, both carry the same identifier and both declare the scheme, so a link can land in the copy the person is not
+using, and nothing on screen says so.
+
+- **A new line, «Destino dos links shvia://», macOS only** (`src-tauri/src/diagnostico/links.rs`).
+  - It asks Launch Services which app it would pick, through `NSWorkspace`'s read API
+    (`URLForApplicationToOpenURL:`), without opening the URL or changing the default application.
+  - It compares that bundle's canonical path with this process's bundle. The identifier only says whether the other
+    bundle is ShvIA.
+  - It shows the target's `CFBundleShortVersionString` when there is one.
+- **The cases:**
+  - «esta instalação»;
+  - «outra instalação do ShvIA»;
+  - «outra instalação: outro aplicativo»;
+  - «nenhum aplicativo registrado»;
+  - «não foi possível determinar», which also covers a copy running from App Translocation;
+  - a development build, which runs from no `.app`, so its identity cannot be confirmed. Its line names what macOS
+    would open instead.
+- **The copyable report carries the same line, with no personal path.** Locations are named by kind: `/Applications`,
+  `~/Applications`, a mounted volume, a user folder, a temporary macOS location, another folder.
+- **The decision is plain Rust, compiled on every platform,** so it can be tested anywhere. Only the reading is macOS
+  code. The Linux and Windows panels, the scheme registration, the single-instance hand-off and the global shortcut are
+  unchanged. No new crate: `objc2` 0.6 and `objc2-foundation` 0.3 were already macOS dependencies.
+
+Functional validation pending. The pure part was compiled alone with `-D warnings`, and the macOS reader is first compiled
+by CI's macOS job. No test was written or run, and no link was opened. The record, with the four cases to check and the
+link rehearsal from ADR-038, is `.continue/20261205-j5-macos-link-handler.md`.
+
+## 1.46.8 - Say before a build which anna a new package would take from this terminal, and whether it would pass
+
+Queue item N13. Which anna the staging packages depends on the shell that runs the build. On samirb3, 05/12/2026,
+`/usr/bin/anna` was 0.11.15 and `~/.local/bin/anna` 0.16.8. A terminal with `~/.local/bin` first takes 0.16.8; a shell
+with only the system PATH, which a non-interactive `ssh host cmd` can be, takes 0.11.15, below the floor. The staging
+only said which one it took after the build had started.
+
+**New: `node scripts/stage-anna.mjs --source-check`** (also `npm run anna:check`), read only.
+- **Lookup:** the staging's own, `--from` (`./build-local.sh --anna`), then `SHVIA_ANNA_BIN`, then the first anna on
+  PATH.
+- **What it prints:**
+  - how the anna was chosen, its path and its version;
+  - the floor result (0.16.5);
+  - the comparison with the latest shvia-code Release; a failed read or the `SHVIA_ANNA_ANTIGO_OK=1` waiver is said as
+    such;
+  - every other anna the terminal can see without choosing it, marked as on or not on this PATH;
+  - a verdict for a local build and for a `--publish`.
+- **Errors:** a named path that does not exist, or a binary that does not report its version, is an `ERROR` with
+  exit `1`.
+- **Exit codes:** `0` means a publish would take it; `3` means a build or a publish would refuse it, or none was found.
+- **Scope:** it needs no bundle and no `rustc`, and it exits before anything is copied or removed. It describes the
+  source of a new package; what an installer carries is read from that package.
+
+**Unchanged:** staging, `--reuse-check`, reuse and publishing. The only move is that the lookup now runs before the
+target triple. Docs: `docs/build.md` (*Before a build: which anna would a new package take?*). Record:
+`.continue/20261205-n13-anna-source-check.md`.
+
+**Functional validation pending.** No test, simulator or build was run, and no machine was changed. `node --check` passes
+on the script. Numbered after 1.46.5 to 1.46.7 (#272, #273, #274), which landed first.
+
+## 1.46.7 - Record which installers the 1.11.0, 1.12.0 and 1.12.1 Releases still carry on GitHub
+
+Queue item J4 of the Desktop panel said the Releases 1.11.0 to 1.12.1 had no installer. A read-only inventory, made
+on 2026-12-05, says otherwise:
+
+- **1.11.0** has the full set the distribution planned at the time: the Linux `.AppImage`, `.deb`, `.rpm` and Arch
+  package, and the Apple Silicon `.dmg` and `ShvIA.app.tar.gz`. Each has its `.sha256`, and `release.json` lists both
+  platforms.
+- **1.12.0** is a Release with no assets.
+- **1.12.1** has the Apple Silicon set and its `release.json` (`macos` only). Linux is absent from a Release that has
+  other packages.
+
+Windows and Mac Intel were not expected then: there was no Windows publish until 1.44.1, and no universal Mac app
+until 1.44.2. The record, with links, the repeatable read-only commands and the decisions it leaves to the owner, is
+`.continue/20261205-j4-release-assets.md`, listed in `.continue/README.md`.
+
+**Documentation only.** Nothing was downloaded, built, signed, tagged, attached or published. Checksums against the
+binaries, installs and the updater flow are left for the test batch. 1.46.5 is taken by the open draft #272.
+
+## 1.46.6 - The Claude account proposal opens with a decision brief: what already works, and what deleting the seed would change
+
+Queue item M1 asks the owner whether to delete `contas_claude::semente()`, and the recorded choice was
+"Quero ler antes". `.continue/contas-claude-macos.md` was written on 08–09/09/2026, before most of the
+feature shipped, so reading it alone gave a wrong picture of what exists.
+
+**What changes (`.continue/contas-claude-macos.md` only):** a short brief at the top, checked by reading
+the code, not by running it. It covers:
+- **The three original questions, as the code answers them today, each with the file and function that
+  prove it:**
+  - the variable per profile: `Var`, `do_json()`, `resolver()` and `aplicar()` in `contas_claude.rs`,
+    plus the destination filter in `cli_config.rs`;
+  - registration by alias from Settings: `descobrir()`, `candidatos_de()`, `registrar_por_alias()`, and
+    the `claudeAccountsDetect`/`claudeAccountAdd` verbs;
+  - a missing login told apart from an unknown state: `claude_auth_status()` and `proveniencia()` in
+    `code_bridge/login.rs`.
+- **A table of what the person sees today, and with the seed removed,** for five cases:
+  - first install, with and without the legacy directories;
+  - a valid registry with a selected account;
+  - a registry that cannot be loaded, split between invalid JSON (moved aside, seed written) and no read
+    permission (left alone, seed answered, every write refused).
+- **When saved profiles stay available, and when someone has to register again.**
+- **The decision still open, and a recommendation:** keep `semente()`, and correct the stale texts
+  instead. The texts are the module header that says `aplicar()` knows one variable, and the SHVIA-WEB
+  `claude_accounts_empty` copy that describes only the two folders.
+
+**Unchanged:**
+- `semente()` and every line of code;
+- `.continue/estado-atual.md`;
+- the historical proposal, kept below the brief;
+- the document stays in `.continue/`, with no ADR number. The number the old text names, ADR-034, now
+  belongs to the Run.
 
 ## 1.46.5 - The state note says what master holds, what each platform received, and when the installer carries Anna
 
