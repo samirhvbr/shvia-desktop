@@ -1,7 +1,7 @@
 {
   "name": "shvia-desktop",
   "private": true,
-  "version": "1.46.4",
+  "version": "1.46.8",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "version:sync": "node scripts/sync-version.mjs",
+    "anna:check": "node scripts/stage-anna.mjs --source-check",
     "prova:pacman": "node scripts/prova-pacman-mtree.mjs",
     "prova:bump": "node scripts/sync-version.mjs --verificar",
     "prova:bootstrap": "node --test scripts/prova-bootstrap.test.mjs",

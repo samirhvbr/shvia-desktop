@@ -33,9 +33,10 @@
 // é que não tem leitor. **Aviso perde para gesto** — por isso agora existe um
 // PISO DE VERSÃO que derruba o build (ver `ANNA_MINIMO`, mais abaixo), e a
 // impressão da versão virou conferência, não proteção.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // 0.16.5 stops gateway/memory redirects from forwarding credentials and conversation payloads.
@@ -134,14 +135,118 @@ function versaoDo(bin) {
   }
 }
 
+// The anna this run would package: the one lookup shared by --source-check, --reuse-check and the staging. It runs
+// before the triple, which only the staging and --reuse-check need.
+const achado = acharAnna();
+const origem = achado?.caminho ?? null;
+
+// ── --source-check: which anna would a NEW package be built from, in this terminal? (1.46.8, queue item N13) ──────────
+// The staging below reads the anna that build-local.sh would package, and refuses one under the floor or, on a publish,
+// one behind the latest shvia-code Release. Only once the build has started does it say which one that was. On samirb3,
+// 05/12/2026: /usr/bin/anna was 0.11.15 and ~/.local/bin/anna 0.16.8, and which one is "the anna on PATH" depends on
+// the shell. A terminal with ~/.local/bin first gets 0.16.8; a non-interactive SSH session without it gets 0.11.15,
+// below the floor.
+// This mode answers before any build: the same lookup as the staging (`--from`, which is build-local.sh's `--anna`, then
+// $SHVIA_ANNA_BIN, then the first anna on PATH), the version found, and both rules. It needs no bundle and no rustc,
+// and it ends here: nothing is copied or removed. It describes the SOURCE of a new package. What an installer already
+// carries is read from that package (`Contents/MacOS/anna`, the AppImage), not from this terminal.
+// Exit 0: a --publish would take it. Exit 3: a build or a publish would refuse it, or none was found (the reason is on
+// stdout). Exit 1: an anna named with --from or $SHVIA_ANNA_BIN is missing or does not answer --version, which the
+// staging also treats as an error.
+if (args.includes("--source-check")) {
+  const linha = (rotulo, valor) => console.log(`  ${rotulo.padEnd(10)} ${valor}`);
+  console.log("[stage-anna] source check: the anna a NEW package would be built from, in this terminal (nothing is copied or removed)");
+  const comoFoiEscolhido = !achado ? null
+    : achado.pedido === "--anna" ? "explicit path (--from here; ./build-local.sh --anna)"
+    : achado.pedido === "$SHVIA_ANNA_BIN" ? "$SHVIA_ANNA_BIN"
+    : "PATH (the first anna found)";
+
+  // Every other anna this terminal can see, so a newer copy the lookup did not take is visible: the rest of PATH, in
+  // order, and the places shvia-code's install.sh and cargo use. Same file through two PATH entries or a symlink:
+  // listed once.
+  const real = (p) => { try { return realpathSync(p); } catch { return p; } };
+  const vistos = new Set(achado ? [real(achado.caminho)] : []);
+  const outros = [];
+  const juntar = (p, onde) => {
+    if (!p || !existsSync(p)) return;
+    const r = real(p);
+    if (vistos.has(r)) return;
+    vistos.add(r);
+    outros.push({ caminho: p, onde, versao: versaoDo(p) ?? "did not answer --version" });
+  };
+  try {
+    const todos = execFileSync(process.platform === "win32" ? "where" : "which", process.platform === "win32" ? ["anna"] : ["-a", "anna"],
+      { encoding: "utf8" }).split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+    for (const p of todos) juntar(p, "later on PATH");
+  } catch { /* no anna on PATH, or no `which -a` */ }
+  const casa = homedir();
+  const noPath = new Set((process.env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => real(resolve(d))));
+  for (const p of [join(casa, ".local/bin/anna"), join(casa, ".cargo/bin/anna"), "/usr/local/bin/anna", "/opt/homebrew/bin/anna"]) {
+    juntar(p, noPath.has(real(dirname(p))) ? "on PATH" : "NOT on this PATH");
+  }
+  const listarOutros = () => {
+    if (outros.length === 0) return;
+    console.log("  other anna this terminal can see (NOT chosen):");
+    for (const o of outros) console.log(`    ${o.caminho}  ${o.versao}  (${o.onde})`);
+  };
+
+  if (!achado) {
+    linha("chosen:", "none (no --from, no $SHVIA_ANNA_BIN, no anna on PATH)");
+    listarOutros();
+    console.log("  result:    a local build would ship without the engine; a --publish would refuse");
+    process.exit(3);
+  }
+  linha("chosen by:", comoFoiEscolhido);
+  linha("path:", origem);
+  if (!existsSync(origem)) {
+    // A named anna that is not there is an error for the staging too (1.38.13), not an absence.
+    console.error(`[stage-anna] ERROR: ${achado.pedido} names ${origem}, which does not exist.`);
+    listarOutros();
+    process.exit(1);
+  }
+  const vAqui = versaoDo(origem);
+  const pAqui = partesDaVersao(vAqui);
+  linha("version:", vAqui ?? "did not answer --version");
+  if (!pAqui) {
+    if (achado.pedido) console.error(`[stage-anna] ERROR: ${origem} did not report a release version ("${vAqui ?? ""}").`);
+    listarOutros();
+    console.log("  result:    a build would refuse it (the staging does not package a binary whose version it cannot read)");
+    process.exit(achado.pedido ? 1 : 3);
+  }
+
+  const abaixoDoPiso = compara(pAqui, ANNA_MINIMO) < 0;
+  linha("floor:", `${ANNA_MINIMO.join(".")} → ${abaixoDoPiso ? "BELOW the floor: any build would refuse it" : "at or above the floor"}`);
+
+  // The latest Release, read like a --publish reads it. A failed read and the waiver are said as such: neither is a pass.
+  let ultima = null;
+  let motivoSemUltima = null;
+  if (process.env.SHVIA_ANNA_ANTIGO_OK === "1") {
+    motivoSemUltima = "comparison WAIVED: SHVIA_ANNA_ANTIGO_OK=1 is set, so a --publish would not compare either";
+  } else {
+    try {
+      ultima = await ultimaReleaseDoAnna();
+    } catch (e) {
+      motivoSemUltima = `could NOT read the latest shvia-code Release (${e.message}); a --publish would refuse for the same reason`;
+    }
+  }
+  const atrasDaUltimaRelease = ultima ? compara(pAqui, ultima) < 0 : null;
+  linha("latest:", ultima
+    ? `${ultima.join(".")} (shvia-code Release Latest) → ${atrasDaUltimaRelease ? "OLDER than the latest: a --publish would refuse it" : "the latest or newer"}`
+    : motivoSemUltima);
+  listarOutros();
+
+  const buildOk = !abaixoDoPiso;
+  const publishOk = buildOk && (ultima ? !atrasDaUltimaRelease : process.env.SHVIA_ANNA_ANTIGO_OK === "1");
+  console.log(`  result:    a local build would ${buildOk ? "package it" : "refuse it"}; a --publish would ${publishOk ? "package it" : "refuse it"}`);
+  console.log("  note:      this is the source of a NEW package. What an installer already carries is read from that package.");
+  process.exit(publishOk ? 0 : 3);
+}
+
 const triple = targetTriple();
 if (!triple) {
   console.error("[stage-anna] não consegui descobrir o target triple (rustc ausente?).");
   process.exit(1);
 }
-
-const achado = acharAnna();
-const origem = achado?.caminho ?? null;
 
 // ── --reuse-check: would a rebuild package a different anna? (1.35.4) ─────────
 // build-local.sh reuses the bundle on disk when the version and the sources match, and staging

@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.46.8 - Say before a build which anna a new package would take from this terminal, and whether it would pass
+
+Queue item N13. Which anna the staging packages depends on the shell that runs the build. On samirb3, 05/12/2026,
+`/usr/bin/anna` was 0.11.15 and `~/.local/bin/anna` 0.16.8. A terminal with `~/.local/bin` first takes 0.16.8; a shell
+with only the system PATH, which a non-interactive `ssh host cmd` can be, takes 0.11.15, below the floor. The staging
+only said which one it took after the build had started.
+
+**New: `node scripts/stage-anna.mjs --source-check`** (also `npm run anna:check`), read only.
+- **Lookup:** the staging's own, `--from` (`./build-local.sh --anna`), then `SHVIA_ANNA_BIN`, then the first anna on
+  PATH.
+- **What it prints:**
+  - how the anna was chosen, its path and its version;
+  - the floor result (0.16.5);
+  - the comparison with the latest shvia-code Release; a failed read or the `SHVIA_ANNA_ANTIGO_OK=1` waiver is said as
+    such;
+  - every other anna the terminal can see without choosing it, marked as on or not on this PATH;
+  - a verdict for a local build and for a `--publish`.
+- **Errors:** a named path that does not exist, or a binary that does not report its version, is an `ERROR` with
+  exit `1`.
+- **Exit codes:** `0` means a publish would take it; `3` means a build or a publish would refuse it, or none was found.
+- **Scope:** it needs no bundle and no `rustc`, and it exits before anything is copied or removed. It describes the
+  source of a new package; what an installer carries is read from that package.
+
+**Unchanged:** staging, `--reuse-check`, reuse and publishing. The only move is that the lookup now runs before the
+target triple. Docs: `docs/build.md` (*Before a build: which anna would a new package take?*). Record:
+`.continue/20261205-n13-anna-source-check.md`.
+
+**Functional validation pending.** No test, simulator or build was run, and no machine was changed. `node --check` passes
+on the script. 1.46.5 to 1.46.7 are held by #272, #273 and #274.
+
 ## 1.46.4 - browser.read keeps room for the page's main content when a long menu would fill its 150 elements
 
 A portal with 180 links in its side menu and a «Baixar fatura» button in its content read only the first 150 menu
