@@ -17,7 +17,18 @@
 //! - **up to date**, or no `codex` → nothing;
 //! - **failed** → a notification with the reason, once per newest version, so an offline machine is not told every day;
 //! - **installed some other way** (a standalone install, a checkout) → nothing is run; once per newest version, the
-//!   person is told a newer one exists.
+//!   person is told a newer one exists;
+//! - **the npm registry gave no valid version** (`consulta_indisponivel`, 1.46.9) → nothing is installed and nothing is
+//!   told. Until 1.46.9 this read as up to date.
+//!
+//! ## The record
+//!
+//! `codex-atualizacao.json`, in the app's config folder, keeps the time of the last pass (`verificado_em`, which sets the
+//! cadence), the notices already given (`avisos`), and since 1.46.9 the last pass itself (`ultima_tentativa`): its
+//! result, when it ran, the manager, and the installed, queried and obtained versions when they are known. Only
+//! structured fields: the reason a package manager printed is told in the notification, never stored. A record written
+//! before 1.46.9 has only the date. It still sets the cadence, but it proves nothing about the version: it reads as no
+//! known result, never as up to date.
 //!
 //! `SHVIA_CODEX_AUTO=0` (also `false`, `no`, `nao`, `off`) switches it off. A runner older than
 //! `CODEX_ATUALIZA_DESDE` does not know the flag and would start in host mode with it, so it is never asked.
@@ -38,6 +49,13 @@ pub(crate) const PRAZO_ATUALIZACAO: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) const REGISTRO: &str = "codex-atualizacao.json";
 
+/// The results a pass can record. `sem_resposta`: the runner ran but printed no line this app reads.
+/// `resposta_invalida`: it printed a result this app does not know.
+const RESULTADOS: [&str; 6] = ["em_dia", "atualizado", "sem_metodo", "falhou", "sem_codex", "consulta_indisponivel"];
+
+/// The managers `atualizar.mjs` names.
+const METODOS: [&str; 4] = ["brew-cask", "brew", "npm", "desconhecido"];
+
 /// What the runner answered.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub(crate) struct Linha {
@@ -54,13 +72,67 @@ pub(crate) struct Linha {
     pub(crate) erro: Option<String>,
 }
 
-/// When the last pass ran, and the notices already given (`caso:versão`).
+/// When the last pass ran, the notices already given (`caso:versão`), and what the last pass found (1.46.9).
 #[derive(Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub(crate) struct Registro {
+    /// When the last pass ran, whatever it found. It sets the cadence, and on its own proves nothing about the version.
     #[serde(default)]
     pub(crate) verificado_em: u64,
     #[serde(default)]
     pub(crate) avisos: Vec<String>,
+    /// None in a record written before 1.46.9: no known result, which is not "up to date".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ultima_tentativa: Option<Tentativa>,
+}
+
+/// The last pass, in structured fields only: no package manager output, no free text.
+#[derive(Debug, Default, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct Tentativa {
+    /// One of `RESULTADOS`, `sem_resposta` or `resposta_invalida`.
+    pub(crate) resultado: String,
+    /// When it ran, in seconds since the Unix epoch.
+    pub(crate) em: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) metodo: Option<String>,
+    /// The `codex` version before the pass.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) instalada: Option<String>,
+    /// The latest version the npm registry answered. Absent on the Homebrew path, where Homebrew decides.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) consultada: Option<String>,
+    /// The version `codex` answered after an update.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) obtida: Option<String>,
+}
+
+impl Tentativa {
+    /// What a pass that ran at `em` records of the runner's answer (`None`: it answered no line this app reads).
+    pub(crate) fn de(linha: Option<&Linha>, em: u64) -> Tentativa {
+        let Some(l) = linha else {
+            return Tentativa { resultado: "sem_resposta".into(), em, ..Tentativa::default() };
+        };
+        let versao = |v: &Option<String>| v.as_deref().and_then(super::motores::versao_limpa);
+        let conhecido = RESULTADOS.contains(&l.resultado.as_str());
+        let resultado = if conhecido { l.resultado.as_str() } else { "resposta_invalida" };
+        Tentativa {
+            resultado: resultado.to_string(),
+            em,
+            metodo: l.metodo.as_deref().filter(|m| METODOS.contains(m)).map(str::to_string),
+            instalada: versao(&l.atual),
+            consultada: versao(&l.ultima),
+            obtida: if resultado == "atualizado" { versao(&l.novo) } else { None },
+        }
+    }
+}
+
+/// A `codex-runner` before 1.8.1 answered `em_dia` when the npm registry gave no version. For an npm or unmanaged
+/// install that line is recognisable: a registry that answered always comes back as `ultima`. It is read as what it was,
+/// so an older runner the app did not replace cannot record an unanswered query as up to date.
+fn sem_consulta_de_runner_antigo(mut l: Linha) -> Linha {
+    if l.resultado == "em_dia" && l.ultima.is_none() && matches!(l.metodo.as_deref(), Some("npm" | "desconhecido")) {
+        l.resultado = "consulta_indisponivel".into();
+    }
+    l
 }
 
 /// Everything the pass touches, injected, so the tests drive it without a machine.
@@ -75,7 +147,8 @@ pub(crate) struct Maquina<'a> {
     pub(crate) avisar: &'a dyn Fn(&str),
 }
 
-/// The notification for a result, and the case it is remembered under when it must not repeat.
+/// The notification for a result, and the case it is remembered under when it must not repeat. Up to date, no `codex`
+/// and `consulta_indisponivel` say nothing: a query that could not be made is neither a success nor news to the person.
 pub(crate) fn texto(l: &Linha) -> Option<(String, Option<String>)> {
     let atual = l.atual.as_deref().unwrap_or("?");
     match l.resultado.as_str() {
@@ -126,7 +199,11 @@ pub(crate) fn passar_pelo_codex(m: &Maquina) -> Option<Linha> {
     }
 
     let linha = match (m.atualizar)() {
-        Ok(saida) => saida.lines().rev().find_map(|l| serde_json::from_str::<Linha>(l.trim()).ok()),
+        Ok(saida) => saida
+            .lines()
+            .rev()
+            .find_map(|l| serde_json::from_str::<Linha>(l.trim()).ok())
+            .map(sem_consulta_de_runner_antigo),
         Err(porque) => Some(Linha {
             resultado: "falhou".into(),
             atual: None,
@@ -138,6 +215,7 @@ pub(crate) fn passar_pelo_codex(m: &Maquina) -> Option<Linha> {
     };
     // A pass that ran counts, whatever it found: a machine that cannot update is asked again tomorrow, not at every start.
     registro.verificado_em = m.agora;
+    registro.ultima_tentativa = Some(Tentativa::de(linha.as_ref(), m.agora));
     if let Some(l) = &linha {
         if let Some((corpo, caso)) = texto(l) {
             match caso {

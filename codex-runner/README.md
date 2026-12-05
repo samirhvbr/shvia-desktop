@@ -15,6 +15,10 @@ codex-runner --codex-version   # the `codex` this runner would start, e.g. 0.164
 codex-runner --atualizar-codex # updates that `codex` through Homebrew or npm; one JSON line (1.8.0, ADR-051)
 ```
 
+Since 1.8.1, an npm registry that gives no valid version answers `{"resultado":"consulta_indisponivel"}` (with the
+installed version and the manager): nothing is installed, and the desktop never reads it as up to date. Until then that
+case answered `em_dia`, like a confirmed current version.
+
 No npm dependency: it drives the `codex` CLI the user already has.
 
 ## The agent's plan (1.10.2)

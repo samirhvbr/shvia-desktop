@@ -280,8 +280,9 @@ pub(super) fn atualizar_codex_pelo_runner() -> Result<String, String> {
     Ok(String::from_utf8_lossy(&saida.stdout).into_owned())
 }
 
-/// A version as a runner prints it, or `None` for anything else (empty, NDJSON, a sentence).
-fn versao_limpa(bruto: &str) -> Option<String> {
+/// A version as a runner prints it, or `None` for anything else (empty, NDJSON, a sentence). Also what the Codex
+/// update record keeps of a version (`codex_em_dia.rs`, 1.46.9).
+pub(super) fn versao_limpa(bruto: &str) -> Option<String> {
     let s = bruto.trim();
     let ok = s.starts_with(|c: char| c.is_ascii_digit())
         && s.len() <= 32
