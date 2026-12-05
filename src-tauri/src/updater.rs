@@ -370,6 +370,23 @@ fn explicar_falha(e: &tauri_plugin_updater::Error) -> String {
              partir dela o app informa o próprio formato e o problema não volta."
                 .to_string()
         }
+        // The package failed the signature check, so nothing was installed: signed by another key,
+        // a signature that does not decode, or one signed for another version (1.46.3). Found by the
+        // Windows updater rehearsal: the dialog showed the plugin's own text, "Motivo: The signature
+        // was created with a different key than the one provided", English and technical at the one
+        // moment the person should know the download was refused on purpose and that retrying will
+        // not change it.
+        E::Minisign(_)
+        | E::Base64(_)
+        | E::SignatureUtf8(_)
+        | E::SignedVersionMismatch { .. }
+        | E::MissingSignedVersion => {
+            "O pacote recebido não passou na verificação de assinatura do ShvIA e foi descartado sem \
+             instalar nada.\n\n\
+             Tentar de novo não muda isso: o servidor precisa oferecer uma atualização assinada pela \
+             chave deste app. Avise quem administra o servidor."
+                .to_string()
+        }
         // Chegou a rodar dpkg/rpm e não completou: quase sempre é a elevação
         // (pkexec/sudo) negada ou ausente.
         E::PackageInstallFailed => {

@@ -1,0 +1,123 @@
+# The Windows updater, rehearsed through the app on a disposable Windows runner (1.46.3). Never published.
+#
+# Why it exists. windows-installer.yml builds the installer and runs it by hand over the last published
+# one. Nobody had measured the other way a Windows install changes version: the app's own updater, from
+# the menu, against the server it is configured for. This workflow installs a test build A, points it at
+# a test HTTPS server that answers like SHVIA-WEB's DesktopUpdateController, and asks for the check from
+# "Ajuda > Verificar atualizacoes...". Three scenarios, each from A:
+#   1. update available: B is offered, accepted in the native dialog, installed by the updater, and the
+#      app comes back running B (the running executable's version, and B's own query to the server);
+#   2. invalid signature: the same B signed by a second key; the app reports the failure and A stays;
+#   3. no Windows package: 204, the app says there is no update, nothing is downloaded.
+# The script, scripts/windows-updater-rehearsal.ps1, says how each step is measured.
+#
+# Keys. Both minisign key pairs are generated in the build job for this run only and deleted before its
+# upload; A and B carry the rehearsal public key through TAURI_CONFIG, so tauri.conf.json keeps the
+# production key and endpoint. No production key reaches this workflow, and nothing here signs with one.
+#
+# What it is NOT: a release. The installers it builds can only be updated by a key that no longer
+# exists, are uploaded for 2 days only so the rehearse job (or a re-run of it) can install them, and must
+# never be attached to a Release. No tag, no Release, no deploy.
+#
+# Re-running only the rehearsal: Actions -> Windows updater rehearsal -> Run workflow, with
+# `builds_from_run` set to the id of a run whose build job succeeded in the last 2 days.
+#
+# Cost: the repository is public, so GitHub-hosted minutes are not billed.
+
+name: Windows updater rehearsal
+
+on:
+  workflow_dispatch:
+    inputs:
+      builds_from_run:
+        description: 'Reuse the A and B builds of this earlier run (its id); empty builds them again'
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - 'scripts/windows-updater-rehearsal.ps1'
+      - 'scripts/updater-rehearsal-server.mjs'
+      - '.github/workflows/windows-updater-rehearsal.yml'
+      - 'src-tauri/src/updater.rs'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: windows-updater-rehearsal-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build test versions A and B, signed with a key made for this run
+    if: github.event_name != 'workflow_dispatch' || inputs.builds_from_run == ''
+    runs-on: windows-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+      - uses: dtolnay/rust-toolchain@4360b52568e2003a75bf9bc1d59f33a8e3fc893c # stable branch as of 05/08/2026
+
+      - name: npm ci
+        shell: pwsh
+        run: npm ci --no-audit --no-fund
+
+      # Windows PowerShell 5.1, the shell build-local.ps1 runs in on the owner's machine.
+      - name: Build A and B with build-local.ps1, then the second-key signatures and the manifests
+        shell: powershell
+        run: ./scripts/windows-updater-rehearsal.ps1 -Phase Build -Work "$env:RUNNER_TEMP\rehearsal"
+
+      - name: Upload the test builds (2 days, for the rehearse job; never for a Release)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updater-rehearsal-builds
+          path: ${{ runner.temp }}/rehearsal/builds
+          retention-days: 2
+          if-no-files-found: error
+
+  rehearse:
+    name: Install A and update it through the app's own updater
+    needs: build
+    if: always() && (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Download this run's builds
+        if: needs.build.result == 'success'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: updater-rehearsal-builds
+          path: ${{ runner.temp }}/rehearsal/builds
+      - name: Download the builds of run ${{ inputs.builds_from_run }}
+        if: needs.build.result == 'skipped'
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: updater-rehearsal-builds
+          path: ${{ runner.temp }}/rehearsal/builds
+          run-id: ${{ inputs.builds_from_run }}
+          github-token: ${{ github.token }}
+
+      - name: Run the three scenarios
+        shell: powershell
+        run: ./scripts/windows-updater-rehearsal.ps1 -Phase Run -Work "$env:RUNNER_TEMP\rehearsal" -Out "$env:RUNNER_TEMP\rehearsal-evidence"
+
+      - name: Upload the evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-updater-rehearsal-evidence
+          path: ${{ runner.temp }}/rehearsal-evidence
+          retention-days: 14
+          if-no-files-found: warn

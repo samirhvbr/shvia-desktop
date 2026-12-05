@@ -900,6 +900,31 @@ production's updater answers `204` to `windows-x86_64` (measured 02/12/2026), an
 Windows build otherwise needs a Windows machine with Rust and the MSVC Build Tools. Signing in, the
 Code folder and the first task stay in [the Windows runbook](roteiro-validacao-windows.md), section W.
 
+### Windows updater rehearsal, through the app (1.46.3)
+
+[windows-updater-rehearsal.yml](../.github/workflows/windows-updater-rehearsal.yml) measures the other way a
+Windows install changes version: the app's own updater, asked from *Ajuda → Verificar atualizações…*, against
+the server the app is configured for. On a disposable `windows-latest` runner:
+
+1. **build job** (`scripts/windows-updater-rehearsal.ps1 -Phase Build`): two minisign key pairs made for the
+   run; test versions A and B (`<X.Y>.9001` and `<X.Y>.9002`) built with `build-local.ps1 -NoAnna -NoSign
+   -SkipGitPull -SkipNpmCi`, so the bundler signs the installers and `release-manifest.mjs` writes
+   `release.json` as for a release; B signed again with the second key; both private keys deleted before the
+   upload. The rehearsal public key reaches the build only through `TAURI_CONFIG`: `tauri.conf.json` keeps
+   the production key and the `ai.shvia.org` endpoint, and the phase checks they did not change;
+2. **rehearse job** (`-Phase Run`): a CA made for the run, trusted in `LocalMachine\Root`; A installed
+   silently; its `server.json` pointed at `https://localhost:8443`, where
+   `scripts/updater-rehearsal-server.mjs` answers like SHVIA-WEB's `DesktopUpdateController::show()` (a port
+   of its 204 rules and `?bundle=` choice) and logs every request with the reason for its answer. Three
+   scenarios from A: no Windows package (`204`), B signed by the second key, and B offered, accepted in the
+   native dialog, installed by the updater and running.
+
+It runs on pull requests that change the rehearsal or `src-tauri/src/updater.rs`, and on manual dispatch
+(where `builds_from_run` reuses an earlier run's A and B and runs only the rehearsal). The test installers
+are kept 2 days for that and must never be attached to a Release: their key no longer exists. Passing here
+says the app's update path works on Windows; it does not make an update available to anyone, which still
+takes a Windows build published with the real key and its `release.json` on the server.
+
 ### Dependabot (1.6.35)
 
 `.github/dependabot.yml` watches every manifest: `cargo` in `src-tauri/`, `npm` at the root and
