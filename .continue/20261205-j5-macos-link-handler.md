@@ -20,7 +20,7 @@ From the owner, 05/12/2026, in short:
 - **Out of this round.** No tests written or run, no link opened, no shortcut pressed, no change to the default
   application. Independent of SHVIA-WEB's diagnostics download.
 
-## What was delivered (1.46.7)
+## What was delivered (1.46.9)
 
 - **`src-tauri/src/diagnostico/links.rs` (new).**
   - **The reader** (macOS only, `ler_no_macos`) runs inside an autorelease pool:
