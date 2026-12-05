@@ -814,6 +814,13 @@ fn local_agent_action(window: &WebviewWindow, req: &str, value: &serde_json::Val
 // ── helpers ─────────────────────────────────────────────────────────────────
 /// Responde uma requisição da página (`_reply`), no main thread.
 pub(crate) fn reply(window: &WebviewWindow, req: &str, ok: bool, data: serde_json::Value) {
+    enviar_resposta(window, resposta_js(req, ok, &data));
+}
+
+/// The JS of a reply to the page, built apart from sending it, so a caller can check something
+/// between the two. The agent's `files.pick` serializes up to 30 files of up to 10 MB here and
+/// checks its deadline only after that (`dialogos.rs`, ADR-039). Every other caller uses `reply`.
+pub(crate) fn resposta_js(req: &str, ok: bool, data: &serde_json::Value) -> String {
     // `data` vai como JSON.parse(<string>) — mesmo caminho seguro do stdout — pra
     // que js_str neutralize aspas e U+2028/2029 (um path/erro com esses chars
     // quebraria o eval se `data` fosse interpolado cru).
@@ -823,11 +830,15 @@ pub(crate) fn reply(window: &WebviewWindow, req: &str, ok: bool, data: serde_jso
         ok,
         js_str(&data.to_string())
     );
-    let js = if let Some((nonce, _)) = req.split_once("-r") {
+    if let Some((nonce, _)) = req.split_once("-r") {
         resume_owner::in_document(nonce, &js)
     } else {
         js
-    };
+    }
+}
+
+/// Sends a reply built by `resposta_js`, on the main thread.
+pub(crate) fn enviar_resposta(window: &WebviewWindow, js: String) {
     let w = window.clone();
     let app = window.app_handle().clone();
     let _ = app.run_on_main_thread(move || {

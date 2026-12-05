@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.46.11 - A files.pick that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page
+
+Asked on 05/12/2026 (queue item J5). The agent's `files.pick` checked its deadline once, when the person confirmed the
+picker. After that the desktop read and encoded up to 30 files of up to 10 MB and replied with all of them, however long
+that took. A choice made in time could reach the page after the agent had stopped waiting.
+
+- `preparar_selecao` (`code_bridge/dialogos.rs`) checks the request's deadline (`inicio + teto`, from `aparelho.rs`):
+  - before each file's read starts;
+  - once more after the last file.
+- The callback serializes the reply and checks the deadline one last time, right before handing it to the page.
+  `code_bridge::reply` was split into `resposta_js` and `enviar_resposta` for that; every other caller still uses
+  `reply`.
+- Past it, the rest of the selection is not read, the files already prepared are dropped, and the reply is a single
+  `expirou` with only `erro` and `codigo`: no name, size, content or `skipped` line.
+- The sentence is true for the moment the deadline was found past: nothing read, reading interrupted and the part read
+  discarded, or everything read and discarded. Each one says that nothing was sent.
+- The picker's last folder is remembered only for a selection that was sent.
+- This follows the late-discard rule the screen capture already had.
+- **Unchanged:**
+  - the person's cancel;
+  - the 10 MB and 30-file limits;
+  - the chat's own attachment picker (`pickFiles`, the same picker with no deadline).
+- Docs: ADR-039 in `docs/decisoes.md`, and the device commands paragraph in `docs/funcionalidades.md`. Activity record:
+  `.continue/20261205-j5-prazo-selecao-arquivos.md`.
+- **Functional validation pending.** Nothing was run in this round: no test, no simulator, no app. The four scenarios
+  and the attachment regression are listed in the activity record for the test batch.
+
 ## 1.46.10 - A Codex check the npm registry did not answer is recorded as such, not as up to date
 
 The queue's N5 still has to see the Codex notice on the MacBook. Following what `ultimaNoNpm()` returns, through

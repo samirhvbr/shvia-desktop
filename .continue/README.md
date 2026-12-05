@@ -17,6 +17,7 @@ construídas, briefings para "continuar" depois.
 | Arquivo | Papel |
 |---------|-------|
 | [`estado-atual.md`](estado-atual.md) | **Ler primeiro.** O que está em aberto. Saneado em 07/08/2026 — antes descrevia a 0.8.0 estando o repo na 1.1.16. |
+| [`20261205-j5-prazo-selecao-arquivos.md`](20261205-j5-prazo-selecao-arquivos.md) | **Open:** queue item J5. A `files.pick` that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page (1.46.9, draft PR). The change, the evidence per file, and the test batch's script (four scenarios with made-up files and a controlled clock, plus the manual attachment regression). The acceptance stays open until that batch runs. |
 | [`arch.md`](arch.md) | Pacote Arch (`.pkg.tar.zst`) nos três repos de desktop. Aqui só o que segue em aberto: SSHVTERM-DESKTOP e GITHUB-DESKTOP ainda na rota antiga (`fpm`). |
 | [`RETOMADA-CONTAS-CLAUDE-20260906.md`](RETOMADA-CONTAS-CLAUDE-20260906.md) | **Open:** the manual validation of the Claude Code account picker (six steps in the app, plus macOS/Windows). The delivery itself is in `master` and in `docs/code/CONTAS-CLAUDE.md`; only the part that needs a person's desktop session is still open. Came from the route repository on 08/09/2026. |
 | [`20261205-j4-release-assets.md`](20261205-j4-release-assets.md) | **Open:** read-only inventory of the 1.11.0, 1.12.0 and 1.12.1 Release assets (queue item J4), with the owner's decisions it leaves. Checksums against binaries, installs and the updater flow are left for the test batch. |

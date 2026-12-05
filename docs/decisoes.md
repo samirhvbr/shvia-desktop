@@ -2579,6 +2579,24 @@ are not read. The capture dialog says the request is valid for about 3 minutes.
 relation to 180 s, written down here because the number lives in the other repository. If SHVIA-WEB
 changes those deadlines, this one moves with them.
 
+**A pick made in time can still run out while it is prepared (1.46.9).** Until 1.46.8, `files.pick`
+checked the ceiling once, when the person confirmed the picker. After that the desktop read and
+encoded up to 30 files of up to 10 MB and replied with all of them, however long that took. A choice
+made a second before the ceiling could reach the page after the agent had stopped waiting.
+`preparar_selecao` (`dialogos.rs`) now checks the same deadline (`inicio + teto`, from `aparelho`):
+
+- before each file's read starts;
+- once more after the last file, right before the success reply.
+
+Past it, the rest of the selection is not read, everything already prepared is dropped, and the one
+answer is `expirou`, with only `erro` and `codigo`: no name, no size, no byte, no `skipped` line. Its
+sentence says what is true at that moment: nothing read, reading interrupted and the part read
+discarded, or everything read and discarded. In every case it says that nothing was sent. The
+picker's last folder is remembered only for a selection that was sent. This is the late-discard rule
+the screen capture already had (a capture that finishes past the ceiling is dropped on the desktop).
+The person's cancel, the 10 MB and 30-file limits, and the chat's own attachment picker (`pickFiles`,
+the same picker with no deadline) are unchanged.
+
 **The page can say how long is really left (`restante`, 1.12.3).** A fixed 170 s from the moment the
 request reaches the bridge leaves a margin of `10 s − latency`, not a guarantee: the server's clock
 starts at its emit, ours when the page hands the request over (pointed out when the two halves were

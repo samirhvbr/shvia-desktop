@@ -751,7 +751,10 @@ confirms every time, quoting the agent's reason as the agent's. Everything is of
 turns on "Comandos de aparelho para o agente" in the tray; nothing on the page can. Code in
 `aparelho.rs`, decision in ADR-039. The Linux capture was measured on GNOME 48; macOS and Windows
 are compiled by CI and not yet run. A request the agent has stopped waiting for (170 s, under the server's
-180 s) is refused when the person finally answers (`expirou`), so nothing is captured or read for nothing. The agent's side (a tool on the server that asks the page and
+180 s) is refused when the person finally answers (`expirou`), so nothing is captured or read for nothing.
+Since 1.46.9 the files a person picked in time are also dropped when the request runs out while they are read
+or before the reply: the agent gets only `expirou`, and no name or content of the selection reaches the page
+(ADR-039, functional validation pending). The agent's side (a tool on the server that asks the page and
 waits) belongs to SHVIA-WEB's device/browser tools. Availability still requires a compatible
 page, the server's feature configuration and the person's native tray switch; a bridge method
 alone does not grant the agent access.
