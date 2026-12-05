@@ -2801,6 +2801,24 @@ host and path, **never its query** (magic links and session ids live there). The
 returned, only whether it is filled. Text from a page or from the agent that is quoted in a dialog loses control
 characters and the invisible ones that reorder text.
 
+**Which 150 controls, when a page has more (1.46.4).** `totalElementos` is always how many controls were eligible
+(visible, enabled, not a hidden input) before the cut. When they all fit, the list is all of them, in document
+order, as before. When they do not:
+
+- a page that names its main content (`<main>`, `role="main"`) keeps up to 100 places for the controls inside that
+  region, the first ones in document order. The first controls outside it fill the rest, at least 50 when both sides
+  have more, so the navigation still shows in part. A side with fewer than its share gives what is left to the
+  other. A portal with 180 links in a side menu and a «Baixar fatura» button in its content reads 140 menu links and
+  the button;
+- a page with no main region, or with every control inside it, keeps the first 150, as before.
+
+The chosen list goes back in document order and is numbered only then (`escolher` in `navegador.js`). The number is
+the key `descrever` and `agir` look up for the same reading, so the button the agent names is the button the consent
+dialog describes. A new reading still invalidates the numbers of the last one, and a target that changed after the
+person was asked is still refused (`mudou`). Every element is either inside the main region or outside it, so nothing
+appears twice. The page decides what its `<main>` holds, as it decides everything it shows: this chooses what to
+show the agent first, and it is not a boundary.
+
 **The window's own perimeter.** Only `http` and `https` are navigated (`file:`, `shvia:` and `javascript:`
 do nothing, also from a link); a pop-up (`window.open`) is refused; a download is refused; the address the agent
 opens carries no `user:password@`.
