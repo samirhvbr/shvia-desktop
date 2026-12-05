@@ -85,6 +85,7 @@ test("an install nobody here manages is reported, never touched", () => {
 test("no codex, no registry: nothing to do and nothing run", () => {
   assert.deepEqual(atualizarCodex(maquina({ caminho: "", versoes: [""] }), "darwin"), { resultado: "sem_codex" });
   const semRede = maquina({ caminho: "/usr/lib/node_modules/@openai/codex/bin/codex.js", versoes: ["0.163.0"], ultima: "" });
-  assert.equal(atualizarCodex(semRede, "linux").resultado, "em_dia");
+  // A registry that answers nothing is not "up to date": it is recorded as an unknown result (1.46.10).
+  assert.equal(atualizarCodex(semRede, "linux").resultado, "consulta_indisponivel");
   assert.deepEqual(semRede.rodados, []);
 });

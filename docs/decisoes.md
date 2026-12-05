@@ -3346,6 +3346,22 @@ than 1.8.0 is never asked: it would start in host mode with the flag.
   Mac. Measured: the npm path end to end in a throwaway prefix (0.170.0 → 0.171.0, 5 s), and the standalone case on Linux
   (`sem_metodo`, nothing run).
 
+### Amendment, 1.46.9 (runner 1.8.1): an unanswered registry has its own result
+
+Until 1.46.9, an npm registry that gave no version made the runner answer `em_dia`, and the record kept only the date, so
+"could not check" and "Codex is current" looked the same, and telling them apart meant running the pass again. Now:
+
+- the runner answers `consulta_indisponivel` when `npm view @openai/codex version` gives no valid version. Nothing is
+  installed and nothing is told. A runner before 1.8.1 that answers `em_dia` without `ultima` for an npm or unmanaged
+  install is read the same way, because a registry that answered always comes back as `ultima`;
+- `codex-atualizacao.json` keeps the last pass in `ultima_tentativa`: `resultado`, `em` (the attempt, in Unix seconds),
+  `metodo`, and `instalada`, `consultada` and `obtida` only when known. Only structured fields: what a package manager
+  printed is never stored;
+- a record written before 1.46.9 has only `verificado_em`. It still sets the 20-hour cadence, and reads as no known
+  result, never as up to date.
+
+The Homebrew path (Homebrew decides, the registry is not asked), the cadence and the once-per-version notices are unchanged.
+
 ## ADR-052 — The Mac build is universal: one app for Apple Silicon and Intel
 
 - **Date:** 27/11/2026 · **Status:** **Accepted**, by the owner's request in the session: *"Vamos publicar também a versão

@@ -16,6 +16,7 @@
 //! | Motor `anna` | o Modo Code não responde e parece travado (D5) |
 //! | Rodando de dentro do DMG | o auto-update falha para sempre; a preferência não persiste |
 //! | Bandeja criada | com o D2 ligado, fechar a janela faria o app **desaparecer** |
+//! | Destino dos links `shvia://` (macOS) | o link abre outra cópia do ShvIA, ou nada (`diagnostico/links.rs`) |
 //!
 //! Os três primeiros são de longe as perguntas mais frequentes de suporte, e todas as
 //! três hoje exigem alguém com terminal.
@@ -39,6 +40,10 @@ use serde::Serialize;
 use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_notification::NotificationExt;
+
+// Compiled everywhere so its decision can be tested on any platform; only macOS reads and shows it.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+mod links;
 
 /// Veredito de um item. Três níveis, e a distinção importa: `aviso` é o que **pode**
 /// atrapalhar (e às vezes é escolha do usuário), `falha` é o que **está** quebrado.
@@ -160,6 +165,21 @@ pub fn coletar(app: &AppHandle) -> Vec<Item> {
         (Veredito::Ok, String::new())
     };
     itens.push(Item::novo("Local de instalação", v_local, exe, dica_local));
+
+    // ── 4b. Where a `shvia://` link would go (macOS only; J5, ADR-038) ─────────────────
+    // Asks Launch Services which app it would pick, without opening the URL, and compares that
+    // bundle's location with this process's. Other platforms keep their panel as it was.
+    #[cfg(target_os = "macos")]
+    {
+        let (atual, destino) = links::ler_no_macos();
+        let home = std::env::var("HOME").ok();
+        itens.push(links::item(
+            atual.as_ref(),
+            &destino,
+            &app.config().identifier,
+            home.as_deref(),
+        ));
+    }
 
     // ── 5. Bandeja (item D2) ───────────────────────────────────────────────────
     // A interação perigosa do D2: em ambiente sem host de bandeja (algumas sessões

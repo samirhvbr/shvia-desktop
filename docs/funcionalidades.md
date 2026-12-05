@@ -707,6 +707,12 @@ through the manager that installed it, read from its real path (`brew upgrade --
 version is announced once. An update is told with both versions, a failure once per newest version with the command to run.
 `SHVIA_CODEX_AUTO=0` turns it off. Code in `src-tauri/src/code_bridge/codex_em_dia.rs`, decision in ADR-051.
 
+**1.46.9 — a check that could not be made is not "up to date".** When the npm registry gives no valid version, the
+runner (1.8.1) answers `consulta_indisponivel`: nothing is installed and nothing is told. `codex-atualizacao.json` keeps
+the last pass in `ultima_tentativa` (result, time, manager, and the installed, queried and obtained versions when known),
+in structured fields only. A record from before 1.46.9 has only the date: it keeps the cadence and reads as no known
+result. The Homebrew path, the 20-hour cadence and the once-per-version notices are unchanged.
+
 **1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
 wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
 `~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,

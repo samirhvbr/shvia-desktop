@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.46.9 - A files.pick that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page
+## 1.46.11 - A files.pick that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page
 
 Asked on 05/12/2026 (queue item J5). The agent's `files.pick` checked its deadline once, when the person confirmed the
 picker. After that the desktop read and encoded up to 30 files of up to 10 MB and replied with all of them, however long
@@ -26,6 +26,92 @@ that took. A choice made in time could reach the page after the agent had stoppe
   `.continue/20261205-j5-prazo-selecao-arquivos.md`.
 - **Functional validation pending.** Nothing was run in this round: no test, no simulator, no app. The four scenarios
   and the attachment regression are listed in the activity record for the test batch.
+
+## 1.46.10 - A Codex check the npm registry did not answer is recorded as such, not as up to date
+
+The queue's N5 still has to see the Codex notice on the MacBook. Following what `ultimaNoNpm()` returns, through
+`atualizarCodex()` (`codex-runner/atualizar.mjs`) to the app's record (`src-tauri/src/code_bridge/codex_em_dia.rs`), showed
+that an npm registry that gave no version made the runner answer `em_dia`, the same line as a confirmed current version,
+and the record kept only the date. "Could not check" and "Codex is current" could not be told apart without running the
+pass again.
+
+- **The runner (1.8.1)** answers `{"resultado":"consulta_indisponivel","atual":…,"metodo":…}` when the registry gives no
+  valid version (`versaoValida`, `^\d+\.\d+\.\d+$`). Nothing is installed and nothing is told. `em_dia` on the npm path
+  now always carries `ultima`. The Homebrew path is unchanged: Homebrew decides and the registry is not asked.
+- **The app** reads an `em_dia` without `ultima` for an npm or unmanaged install, which is how a runner before 1.8.1 said
+  the same thing, as `consulta_indisponivel`. The result gives no notification, and the notices already given are kept.
+- **`codex-atualizacao.json`** keeps the last pass in `ultima_tentativa`: `resultado`, `em` (the attempt, in Unix seconds),
+  `metodo`, and `instalada`, `consultada` and `obtida` only when known. Only structured fields: a result the app does not
+  know is stored as `resposta_invalida`, an unreadable answer as `sem_resposta`, a version only if it reads as one, and the
+  reason a package manager printed stays in the notification. A record written before 1.46.9 has only `verificado_em`:
+  it still sets the 20-hour cadence and reads as no known result, never as up to date.
+- `motores::versao_limpa` is shared with the record. Docs: ADR-051 amendment, `docs/funcionalidades.md`,
+  `codex-runner/README.md`. The request, the change and an example record are in
+  `.continue/20261205-n5-codex-update-result.md`.
+
+Functional validation pending: nothing was tested or run against npm, Codex, the app or a notification. `cargo clippy
+--all-targets` is clean. `codex-runner/atualizar.test.mjs:88` still expects `em_dia` from a registry that gave nothing,
+and is adjusted in this pull request during the batch. The pull request lists the four scenarios to check.
+
+## 1.46.9 - The macOS Diagnostics panel says where a shvia:// link would go: this installation, another one, or none
+
+Queue item J5 (checks that only run with the app open) includes the `shvia://` links of ADR-038. With two copies of ShvIA
+on a Mac, both carry the same identifier and both declare the scheme, so a link can land in the copy the person is not
+using, and nothing on screen says so.
+
+- **A new line, «Destino dos links shvia://», macOS only** (`src-tauri/src/diagnostico/links.rs`).
+  - It asks Launch Services which app it would pick, through `NSWorkspace`'s read API
+    (`URLForApplicationToOpenURL:`), without opening the URL or changing the default application.
+  - It compares that bundle's canonical path with this process's bundle. The identifier only says whether the other
+    bundle is ShvIA.
+  - It shows the target's `CFBundleShortVersionString` when there is one.
+- **The cases:**
+  - «esta instalação»;
+  - «outra instalação do ShvIA»;
+  - «outra instalação: outro aplicativo»;
+  - «nenhum aplicativo registrado»;
+  - «não foi possível determinar», which also covers a copy running from App Translocation;
+  - a development build, which runs from no `.app`, so its identity cannot be confirmed. Its line names what macOS
+    would open instead.
+- **The copyable report carries the same line, with no personal path.** Locations are named by kind: `/Applications`,
+  `~/Applications`, a mounted volume, a user folder, a temporary macOS location, another folder.
+- **The decision is plain Rust, compiled on every platform,** so it can be tested anywhere. Only the reading is macOS
+  code. The Linux and Windows panels, the scheme registration, the single-instance hand-off and the global shortcut are
+  unchanged. No new crate: `objc2` 0.6 and `objc2-foundation` 0.3 were already macOS dependencies.
+
+Functional validation pending. The pure part was compiled alone with `-D warnings`, and the macOS reader is first compiled
+by CI's macOS job. No test was written or run, and no link was opened. The record, with the four cases to check and the
+link rehearsal from ADR-038, is `.continue/20261205-j5-macos-link-handler.md`.
+
+## 1.46.8 - Say before a build which anna a new package would take from this terminal, and whether it would pass
+
+Queue item N13. Which anna the staging packages depends on the shell that runs the build. On samirb3, 05/12/2026,
+`/usr/bin/anna` was 0.11.15 and `~/.local/bin/anna` 0.16.8. A terminal with `~/.local/bin` first takes 0.16.8; a shell
+with only the system PATH, which a non-interactive `ssh host cmd` can be, takes 0.11.15, below the floor. The staging
+only said which one it took after the build had started.
+
+**New: `node scripts/stage-anna.mjs --source-check`** (also `npm run anna:check`), read only.
+- **Lookup:** the staging's own, `--from` (`./build-local.sh --anna`), then `SHVIA_ANNA_BIN`, then the first anna on
+  PATH.
+- **What it prints:**
+  - how the anna was chosen, its path and its version;
+  - the floor result (0.16.5);
+  - the comparison with the latest shvia-code Release; a failed read or the `SHVIA_ANNA_ANTIGO_OK=1` waiver is said as
+    such;
+  - every other anna the terminal can see without choosing it, marked as on or not on this PATH;
+  - a verdict for a local build and for a `--publish`.
+- **Errors:** a named path that does not exist, or a binary that does not report its version, is an `ERROR` with
+  exit `1`.
+- **Exit codes:** `0` means a publish would take it; `3` means a build or a publish would refuse it, or none was found.
+- **Scope:** it needs no bundle and no `rustc`, and it exits before anything is copied or removed. It describes the
+  source of a new package; what an installer carries is read from that package.
+
+**Unchanged:** staging, `--reuse-check`, reuse and publishing. The only move is that the lookup now runs before the
+target triple. Docs: `docs/build.md` (*Before a build: which anna would a new package take?*). Record:
+`.continue/20261205-n13-anna-source-check.md`.
+
+**Functional validation pending.** No test, simulator or build was run, and no machine was changed. `node --check` passes
+on the script. Numbered after 1.46.5 to 1.46.7 (#272, #273, #274), which landed first.
 
 ## 1.46.7 - Record which installers the 1.11.0, 1.12.0 and 1.12.1 Releases still carry on GitHub
 
