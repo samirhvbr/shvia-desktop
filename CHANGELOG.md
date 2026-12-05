@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.46.7 - The macOS Diagnostics panel says where a shvia:// link would go: this installation, another one, or none
+
+Queue item J5 (checks that only run with the app open) includes the `shvia://` links of ADR-038. With two copies of ShvIA
+on a Mac, both carry the same identifier and both declare the scheme, so a link can land in the copy the person is not
+using, and nothing on screen says so.
+
+- **A new line, «Destino dos links shvia://», macOS only** (`src-tauri/src/diagnostico/links.rs`).
+  - It asks Launch Services which app it would pick, through `NSWorkspace`'s read API
+    (`URLForApplicationToOpenURL:`), without opening the URL or changing the default application.
+  - It compares that bundle's canonical path with this process's bundle. The identifier only says whether the other
+    bundle is ShvIA.
+  - It shows the target's `CFBundleShortVersionString` when there is one.
+- **The cases:**
+  - «esta instalação»;
+  - «outra instalação do ShvIA»;
+  - «outra instalação: outro aplicativo»;
+  - «nenhum aplicativo registrado»;
+  - «não foi possível determinar», which also covers a copy running from App Translocation;
+  - a development build, which runs from no `.app`, so its identity cannot be confirmed. Its line names what macOS
+    would open instead.
+- **The copyable report carries the same line, with no personal path.** Locations are named by kind: `/Applications`,
+  `~/Applications`, a mounted volume, a user folder, a temporary macOS location, another folder.
+- **The decision is plain Rust, compiled on every platform,** so it can be tested anywhere. Only the reading is macOS
+  code. The Linux and Windows panels, the scheme registration, the single-instance hand-off and the global shortcut are
+  unchanged. No new crate: `objc2` 0.6 and `objc2-foundation` 0.3 were already macOS dependencies.
+
+Functional validation pending. The pure part was compiled alone with `-D warnings`, and the macOS reader is first compiled
+by CI's macOS job. No test was written or run, and no link was opened. The record, with the four cases to check and the
+link rehearsal from ADR-038, is `.continue/20261205-j5-macos-link-handler.md`.
+
 ## 1.46.4 - browser.read keeps room for the page's main content when a long menu would fill its 150 elements
 
 A portal with 180 links in its side menu and a «Baixar fatura» button in its content read only the first 150 menu
