@@ -508,6 +508,12 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
   opens the dialog at a folder the page names, so the page can offer «Autorizar esta pasta» on a computer where the
   project's folder (it comes from the server) was never picked (shvia-web #788). Naming a folder only positions the
   dialog: the fence still grows only when the person confirms a folder in it.
+  Since `1.46.16` (F07/D22) the list and the bindings are kept truthfully. `pickFolder` answers the folder only once it
+  is in the list on disk, `setBinding` answers `ok` only once the binding is, and a file that cannot be read or written
+  answers `ok: false` with a `codigo` and a sentence instead of a success. A blank, malformed or unreadable list
+  authorizes nothing and no longer brings back the folders the old bindings named; the legacy migration runs only on an
+  installation that never had a list. Writes replace the whole file, so a crash leaves the old list or the new one.
+  ADR-031, "Persistence".
 - 🔒 **The runner stops being the back door** (`1.4.0`, F-13, **ADR-032**): the
   `claude-runner` policy became a testable module (`politica.mjs`), `WebFetch`/`WebSearch` left
   the read-only set, and `preToolUse` delegates to one decision function.

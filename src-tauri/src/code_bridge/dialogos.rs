@@ -151,21 +151,27 @@ pub(super) fn pick_folder(window: &WebviewWindow, req: String, v: &serde_json::V
         dialogo = dialogo.set_directory(dir);
     }
     dialogo.pick_folder(move |path| {
-        let escolhido = path.and_then(|p| p.into_path().ok());
-        // Guarda o PAI: quem escolheu ~/x/TDAH quase sempre volta para escolher
-        // outro projeto em ~/x, não para entrar de novo no TDAH.
-        if let Some(pai) = escolhido.as_ref().and_then(|p| p.parent()) {
+        // The person's cancel: nothing is authorized and no file is touched. `path: null` is what the
+        // page has always read as a cancel; `canceled` (1.46.16) only says it outright.
+        let Some(escolhido) = path.and_then(|p| p.into_path().ok()) else {
+            reply(&win, &req, true, serde_json::json!({ "path": null, "canceled": true }));
+            return;
+        };
+        // Keep the PARENT: whoever picked ~/x/TDAH almost always comes back to pick another project
+        // in ~/x, not to enter TDAH again. Kept even when the authorization below fails, so a retry
+        // opens where the person was. It is a convenience (`ultimas-pastas.json`) and authorizes nothing.
+        if let Some(pai) = escolhido.parent() {
             grava_ultima_pasta(&win, "pasta", pai);
         }
-        // 🔴 É AQUI que a cerca do Modo Code cresce, e só aqui (F-12): escolher no diálogo
-        // nativo é o gesto do usuário. Nenhuma mensagem da página autoriza pasta.
-        if let Some(dir) = escolhido.as_ref() {
-            autorizar_pasta(&win, dir);
+        // 🔴 THIS is where the Code mode fence grows, and only here (F-12): picking in the native
+        // dialog is the person's gesture. No message from the page authorizes a folder. Since
+        // 1.46.16 the page hears about the folder only once it is in the list on disk; a list that
+        // could not be read or written answers `ok: false` with a `codigo` and a sentence
+        // (`cerca/persistencia.rs`), and nothing on disk changed.
+        match autorizar_pasta(&win, &escolhido) {
+            Ok(()) => reply(&win, &req, true, serde_json::json!({ "path": escolhido.to_string_lossy() })),
+            Err(falha) => reply(&win, &req, false, falha.json("error")),
         }
-        let data = serde_json::json!({
-            "path": escolhido.map(|p| p.to_string_lossy().to_string()),
-        });
-        reply(&win, &req, true, data);
     });
 }
 
