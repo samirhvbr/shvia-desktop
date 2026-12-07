@@ -23,9 +23,12 @@ macOS-only one.
   - after a failed upload, reads the Release again and compares, since another process may have attached the name
     in between.
 
-  It exits 0 only when everything is on the Release with the same content, and 3 while anything is pending. It can
-  be run again, and it never builds, sends to the server, creates a tag or Release, deletes an asset, or deletes the
-  folder.
+  It exits 0, and suggests removing the folder, only when a final read-only listing confirms every file of
+  `pending.json` on the Release: name, upload state `uploaded`, recorded size and recorded sha256 (GitHub's `digest`,
+  else a download hashed on disk). This applies to files it attached and files already there, so a file replaced by
+  another of the same size, one that disappeared, or a half-uploaded one is named with the reason. A failed final
+  listing exits 3 even when every file was already there. Otherwise it exits 3 and keeps the folder. It can be run
+  again, and it never builds, sends to the server, creates a tag or Release, deletes an asset, or deletes the folder.
 - **`guarda_anexo_pendente`** now records the folder (`attach-pending.mjs --record`) and prints `node
   <folder>/attach-pending.mjs`, quoted for the shell, instead of the `--clobber` command. If the record cannot be
   written, it says so and tells the operator to attach by hand without `--clobber`.

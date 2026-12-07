@@ -25,8 +25,10 @@
 //     Release is read again and the file compared again, never replaced.
 // It only reads the Release and adds missing assets. It never builds, never sends anything to the
 // server, never creates a tag or a Release, never deletes an asset, and never deletes this folder.
-// Exit 0 only when every file is on the Release with the same content; 3 while anything is pending
-// (the folder stays, and the same command can be run again); 2 when it cannot start.
+// Exit 0 only when a final, read-only listing confirms EVERY file of pending.json on the Release: an
+// asset of that name, upload finished, with the recorded size and sha256 (GitHub's digest, else a
+// download hashed on disk). 3 while anything is pending or unconfirmed, including a failed final
+// listing (the folder stays, and the same command can be run again); 2 when it cannot start.
 //
 // The folder holds a copy of this script, so the command printed by the publish keeps working after
 // the checkout moves:   node <folder>/attach-pending.mjs   [--repo owner/name]
@@ -138,7 +140,10 @@ function listAssets(repo, releaseId) {
  * for release.json, for the note on what the Release's manifest lists.
  */
 function compareAsset(repo, tag, asset, file) {
-  if (asset.state && asset.state !== "uploaded") return { verdict: "unknown", why: `the asset is in state "${asset.state}"` };
+  // An upload is finished only when GitHub says so: a missing state is not taken as "uploaded".
+  if (asset.state !== "uploaded") {
+    return { verdict: "unknown", why: asset.state ? `the asset is in state "${asset.state}" (upload not finished)` : "GitHub does not report the asset's upload state" };
+  }
   if (Number(asset.size) !== file.size) {
     return { verdict: "different", why: `${asset.size} bytes on the Release, ${file.size} here`, bytes: smallManifest(repo, tag, file) };
   }
@@ -276,28 +281,73 @@ function recover(folder, argv) {
     }
   }
 
-  // A last read confirms what this run attached is there with the recorded size.
+  // ── The final confirmation: read only, at one moment (sixth round of P1, 1.46.19) ──
+  // Exit 0 and the advice to remove the folder need every recorded file CONFIRMED on the Release by
+  // this last read: an asset of that name, in state `uploaded`, with the recorded size and sha256
+  // (compareAsset: GitHub's digest when it gives one, else a download streamed to a temporary file
+  // and hashed). That covers `attached` and `already there` alike, so a file replaced by another of
+  // the same size, a file that disappeared, or a half-uploaded one is caught here. Until this round
+  // only `attached` files were looked at, by name and size. Nothing here uploads, overwrites or
+  // deletes. A failed listing confirms nothing, even when every file was already there.
+  const isDone = (r) => r.state === "attached" || r.state === "already there";
   const after = listAssets(repo, rel.data.id);
-  for (const r of results.filter((x) => x.state === "attached")) {
-    const a = after.ok ? after.assets.find((x) => x.name === r.f.name) : null;
-    if (!a || Number(a.size) !== r.f.size) {
-      r.state = "UNVERIFIED";
-      r.note = "uploaded, but the Release does not show it with this size; check it before removing the folder";
+  if (!after.ok) {
+    for (const r of results.filter(isDone)) {
+      r.state = "UNCONFIRMED";
+      r.note = `the final listing of the Release failed (${after.err}), so its presence and content could not be confirmed`;
+    }
+  } else {
+    for (const r of results.filter(isDone)) {
+      const was = r.state;
+      const a = after.assets.find((x) => x.name === r.f.name);
+      if (!a) {
+        r.state = "NOT CONFIRMED";
+        r.note = "it is not on the Release at the final read (it disappeared or was renamed)";
+        continue;
+      }
+      let cmp;
+      try {
+        cmp = compareAsset(repo, tag, a, r.f);
+      } catch (e) {
+        cmp = { verdict: "unknown", why: `the comparison stopped on an error (${e.message})` };
+      }
+      if (cmp.verdict === "same") {
+        r.note = was === "attached"
+          ? "confirmed at the final read (uploaded, same size and sha256)"
+          : "identical, confirmed at the final read (uploaded, same size and sha256)";
+      } else if (cmp.verdict === "different") {
+        r.state = "NOT CONFIRMED";
+        r.note = `at the final read the Release has other content under this name (${cmp.why}); nothing was replaced`;
+      } else {
+        r.state = "NOT CONFIRMED";
+        r.note = `at the final read ${cmp.why}; nothing was replaced`;
+      }
     }
   }
 
   for (const r of results) console.log(`  ${r.state.padEnd(14)} ${r.f.name}${r.note ? ` — ${r.note}` : ""}`);
-  const done = results.filter((r) => r.state === "attached" || r.state === "already there");
-  const pending = results.filter((r) => !done.includes(r));
-  if (pending.length === 0) {
-    console.log(`All ${results.length} file(s) are on the Release ${tag} of ${repo} with the same content.`);
+  const done = results.filter(isDone);
+  const pending = results.filter((r) => !isDone(r));
+  if (after.ok && pending.length === 0 && done.length === rec.files.length) {
+    console.log(`All ${done.length} file(s) recorded in ${RECORD} are confirmed on the Release ${tag} of ${repo}, by the`);
+    console.log("final read: uploaded, with the recorded size and sha256.");
     console.log(`This folder is no longer needed and can be removed by hand: rm -rf ${shellQuote(folder)}`);
     return 0;
   }
+  if (!after.ok) {
+    console.log(`STILL PENDING: the final listing of the Release failed (${after.err}), so nothing can be confirmed,`);
+    console.log("even for files that were already there. The folder stays; run the same command again.");
+    return 3;
+  }
   console.log(`STILL PENDING: ${pending.length} of ${results.length} file(s): ${pending.map((r) => r.f.name).join(", ")}.`);
   console.log("The folder stays as it is. Run the same command again once the cause is dealt with; files already");
-  console.log("on the Release are skipped. A file kept remote is never replaced by this command: if the Release's");
-  console.log("copy is the one to keep, nothing is missing there, and the folder can be removed by hand.");
+  console.log("on the Release are skipped, and confirmed again at the end.");
+  // Removing the folder by hand is mentioned only when everything else is confirmed and what is left is
+  // other content kept on the Release on purpose: never while a check was inconclusive.
+  if (pending.every((r) => r.state === "KEPT REMOTE")) {
+    console.log("Every file left is one the Release holds with other content, kept on purpose and never replaced here:");
+    console.log("if the Release's copies are the ones to keep, nothing is missing there, and the folder can be removed by hand.");
+  }
   return 3;
 }
 

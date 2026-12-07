@@ -806,8 +806,13 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
      - an upload that fails (another process may have attached the name in between) reads the
        Release again and compares, never forcing.
 
-     It exits 0 only when every file is on the Release with the same content, and 3 while
-     anything is pending. It can be run again after a partial failure, since what is already there
+     It exits 0 only when a final, read-only listing confirms every file of `pending.json` on the
+     Release: the name, an upload in state `uploaded`, the recorded size and the recorded sha256
+     (GitHub's `digest`, else a download hashed on disk). This covers files it attached and files
+     that were already there, so one replaced by another of the same size, one that disappeared,
+     or a half-uploaded one keeps it at 3, named with the reason. A failed final listing is 3 too,
+     even when every file was already there. Only then does it print the `rm -rf` of the folder,
+     and never while a check was inconclusive. It can be run again after a partial failure, since what is already there
      is skipped. It never builds, sends anything to the server, creates a tag or a Release,
      deletes an asset, or deletes the folder. It prints the `rm -rf` of the folder once nothing is
      pending.
