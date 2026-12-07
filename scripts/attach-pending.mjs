@@ -13,8 +13,17 @@
 // with the macOS-only one.
 //
 // ── What it does ─────────────────────────────────────────────────────────────
-// Reads the folder's pending.json (version, repository, platform, and each file's name, size and
-// sha256 when it was kept), checks the repository and the tag on GitHub, then file by file:
+// Reads the folder's pending.json. Since 1.46.20 (schema 2) it lists EVERY file the publish sent,
+// kept or not, each with its status (kept, kept-unreferenced, incomplete, missing) and, when a
+// trusted reference exists (the checked release.json, proved by the generation receipt), the size
+// and sha256 of what was sent. A 1.46.19 record (schema 1) lists only the files that were kept and
+// is still read, with that limit said: names it omitted cannot be rebuilt from it. It checks the
+// repository and the tag on GitHub, then file by file:
+//   - no trusted reference: never uploaded or confirmed (a same-named asset proves nothing), left
+//     pending as UNVERIFIABLE with what to check by hand;
+//   - not kept, or the kept copy no longer the recorded one: never sent. If the Release already has
+//     it with the recorded size and sha256 it is confirmed; otherwise it stays pending as NOT KEPT,
+//     with the size and sha256 to put back;
 //   - the kept copy must still be the recorded one (size and sha256), or it is not sent;
 //   - no asset of that name on the Release: upload it WITHOUT --clobber;
 //   - an asset of that name with the same content (size, then the asset's sha256 digest when GitHub
@@ -40,16 +49,18 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
   readSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const SELF = fileURLToPath(import.meta.url);
@@ -69,36 +80,171 @@ export function hashFile(path) {
   return h.digest("hex");
 }
 
-// ── --record: written by build-local.sh when it keeps the files ──────────────
+const sha256Of = (bytes) => createHash("sha256").update(bytes).digest("hex");
+const isSha = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
+
+/**
+ * The trusted references for what went to the server (1.46.20). The checked release.json is trusted
+ * only when its sha256 is the one in this run's generation receipt: those are the bytes the publish
+ * verified and sent. From it come each artifact of this platform (size and sha256 as declared) and
+ * each artifact's `.sha256` file, whose exact bytes are `<sha256>  <name>` and a newline. Nothing
+ * else has a reference (the pacman database files are sent as found); every gap goes to `limits`.
+ */
+function references({ manifestPath, receiptPath, runId, platform }) {
+  const refs = new Map();
+  const limits = [];
+  let bytes = null;
+  let receipt = null;
+  try {
+    bytes = readFileSync(manifestPath);
+  } catch (e) {
+    limits.push(`the checked release.json could not be read (${e.message})`);
+  }
+  try {
+    receipt = JSON.parse(readFileSync(receiptPath, "utf8"));
+  } catch (e) {
+    limits.push(`the generation receipt could not be read (${e.message})`);
+  }
+  if (bytes && receipt) {
+    if (!isSha(receipt.sha256) || sha256Of(bytes) !== receipt.sha256) {
+      limits.push("the checked release.json is not the one the generation receipt names");
+    } else if (runId && receipt.run_id !== runId) {
+      limits.push("the generation receipt is not from this run");
+    } else {
+      refs.set("release.json", { kind: "generation receipt", size: bytes.length, sha256: receipt.sha256 });
+      try {
+        const m = JSON.parse(bytes.toString("utf8"));
+        for (const a of m?.platforms?.[platform]?.artifacts ?? []) {
+          if (typeof a?.file !== "string" || !Number.isFinite(a.size) || !isSha(a.sha256)) continue;
+          refs.set(a.file, { kind: "release.json", size: a.size, sha256: a.sha256 });
+          const side = Buffer.from(`${a.sha256}  ${a.file}\n`);
+          refs.set(`${a.file}.sha256`, { kind: "release.json (the .sha256 file it implies)", size: side.length, sha256: sha256Of(side) });
+        }
+      } catch (e) {
+        limits.push(`the checked release.json could not be parsed (${e.message})`);
+      }
+    }
+  }
+  return { refs, limits };
+}
+
+// ── --record: called by build-local.sh (guarda_anexo_pendente) when an attachment stays pending ──
+// It keeps the files AND records every file the publish sent, kept or not (1.46.20). Until then the
+// shell kept the files and passed only the ones it managed to keep: a file whose copy failed was
+// named once in that day's output and then vanished from pending.json, so a recovery days later
+// could confirm the others and exit 0. Now, for each path the publish sent (PUBLICADOS):
+//   - a checked copy in the stage directory is moved into the folder; anything else is copied;
+//   - with a trusted reference, the kept copy must match it in size and sha256: `kept`. Otherwise it
+//     is removed and recorded `incomplete` (a partial copy is never taken as valid);
+//   - without a reference, the copy is `kept-unreferenced`: its own size and sha256 are recorded to
+//     notice a later change, and the limitation is written next to it;
+//   - a copy that fails is `missing`, with the reason, and any partial file is removed.
+// Exit 0 with pending.json written (even when nothing could be kept); 4 when the folder could not be
+// created (nothing kept, no record); 5 when the record could not be written; 2 on wrong use.
 function record(folder, argv) {
   const opt = (n) => {
     const i = argv.indexOf(n);
     return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null;
   };
-  const sep = argv.indexOf("--");
-  const names = sep >= 0 ? argv.slice(sep + 1) : [];
+  const dash = argv.indexOf("--");
+  const sources = dash >= 0 ? argv.slice(dash + 1) : [];
   const version = opt("--version");
-  if (!version || names.length === 0) {
-    console.error("usage: attach-pending.mjs --record <folder> --version V [--repo owner/name] [--reason R] [--run-id ID] -- <file names…>");
+  if (!version || sources.length === 0) {
+    console.error("usage: attach-pending.mjs --record <folder> --version V [--repo owner/name] [--reason R] [--run-id ID]");
+    console.error("       [--stage <dir>] [--manifest <checked release.json>] [--receipt <generation receipt>] -- <paths sent…>");
     return 2;
   }
-  const files = names.map((name) => {
-    const path = join(folder, name);
-    return { name, size: statSync(path).size, sha256: hashFile(path) };
-  });
   const platform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform] ?? process.platform;
+  const stage = opt("--stage") ? resolve(opt("--stage")) : null;
+  const runId = opt("--run-id") || null;
+  const { refs, limits } = references({
+    manifestPath: opt("--manifest") ? resolve(opt("--manifest")) : "",
+    receiptPath: opt("--receipt") ? resolve(opt("--receipt")) : "",
+    runId,
+    platform,
+  });
+  try {
+    mkdirSync(dirname(folder), { recursive: true });
+    mkdirSync(folder);
+  } catch (e) {
+    console.error(`    ✗ the folder ${folder} could not be created (${e.message}): no file was kept.`);
+    return 4;
+  }
+
+  const expected = [];
+  for (const src of sources) {
+    const source = resolve(src);
+    const name = basename(source);
+    const dest = join(folder, name);
+    const ref = refs.get(name) ?? null;
+    const item = { name, reference: ref ? ref.kind : null, size: ref ? ref.size : null, sha256: ref ? ref.sha256 : null, source };
+    let kept = false;
+    try {
+      if (stage && source.startsWith(stage + sep)) {
+        try {
+          renameSync(source, dest);
+        } catch {
+          copyFileSync(source, dest);
+        }
+      } else {
+        copyFileSync(source, dest);
+      }
+      kept = true;
+    } catch (e) {
+      item.status = "missing";
+      item.note = `it could not be kept (${e.message})`;
+      try {
+        rmSync(dest, { force: true });
+      } catch {}
+    }
+    if (kept) {
+      try {
+        const size = statSync(dest).size;
+        const sha = hashFile(dest);
+        if (ref && size === ref.size && sha === ref.sha256) {
+          item.status = "kept";
+        } else if (ref) {
+          item.status = "incomplete";
+          item.note = `the kept copy (${size} bytes, sha256 ${sha}) is not the one that was sent; it was removed`;
+          rmSync(dest, { force: true });
+        } else {
+          item.status = "kept-unreferenced";
+          item.kept_size = size;
+          item.kept_sha256 = sha;
+          item.note = "no trusted reference of what went to the server: this size and sha256 are those of the copy kept from its source, not proof that it is what was sent";
+        }
+      } catch (e) {
+        item.status = "incomplete";
+        item.note = `the kept copy could not be checked (${e.message})`;
+        try {
+          rmSync(dest, { force: true });
+        } catch {}
+      }
+    }
+    if (!ref && !item.note) item.note = "no trusted reference of what went to the server";
+    expected.push(item);
+    const label = { kept: "kept and checked", "kept-unreferenced": "kept, NO reference", incomplete: "NOT kept (incomplete)", missing: "NOT kept" }[item.status];
+    console.error(`      ${label.padEnd(22)} ${name}${item.status === "kept" ? "" : ` — ${item.note}`}`);
+  }
+
   const data = {
-    schema: 1,
+    schema: 2,
     version,
     repo: opt("--repo") || null,
     platform,
     reason: opt("--reason") || null,
-    run_id: opt("--run-id") || null,
+    run_id: runId,
     kept_at: new Date().toISOString(),
-    files,
+    reference_limits: limits,
+    expected,
   };
-  writeFileSync(join(folder, RECORD), `${JSON.stringify(data, null, 2)}\n`);
-  copyFileSync(SELF, join(folder, "attach-pending.mjs"));
+  try {
+    writeFileSync(join(folder, RECORD), `${JSON.stringify(data, null, 2)}\n`);
+    copyFileSync(SELF, join(folder, "attach-pending.mjs"));
+  } catch (e) {
+    console.error(`    ✗ the recovery record could not be written in ${folder} (${e.message}).`);
+    return 5;
+  }
   return 0;
 }
 
@@ -218,13 +364,24 @@ function recover(folder, argv) {
   const i = argv.indexOf("--repo");
   const repo = (i >= 0 && argv[i + 1]) || rec.repo;
   const tag = rec.version;
-  if (!repo || !tag || !Array.isArray(rec.files) || rec.files.length === 0) {
+  // Schema 2 (1.46.20) lists every file the publish sent, kept or not. Schema 1 (1.46.19) lists only
+  // the files that were kept, each with the size and sha256 of its kept copy: still read, with its
+  // limit said, because a file whose copy failed then is not named and cannot be rebuilt from it.
+  const legacy = rec.schema !== 2;
+  const items = legacy
+    ? (Array.isArray(rec.files) ? rec.files : []).map((f) => ({ ...f, status: "kept", reference: "kept copy (1.46.19 record)" }))
+    : Array.isArray(rec.expected) ? rec.expected : [];
+  if (!repo || !tag || items.length === 0) {
     console.error(`✗ ${recPath} has no repository, version or file list${repo ? "" : " (pass --repo owner/name)"}. Nothing was attached.`);
     return 2;
   }
-  console.log(`Pending GitHub Release attachment: ${repo}, tag ${tag}, ${rec.files.length} file(s) kept in`);
+  const keptCount = items.filter((f) => f.status === "kept" || f.status === "kept-unreferenced").length;
+  console.log(`Pending GitHub Release attachment: ${repo}, tag ${tag}, ${items.length} file(s) expected, ${keptCount} kept in`);
   console.log(`  ${folder}`);
   console.log("Nothing is built, nothing goes to the server, no tag or Release is created, and no asset is replaced.");
+  const LEGACY_LIMIT = "This record was written by 1.46.19 and lists only the files that were kept: a file whose copy failed that day is not named here and cannot be rebuilt from it. Check that day's publish output («NOT kept: …») before removing the folder.";
+  if (legacy) console.log(`⚠️ ${LEGACY_LIMIT}`);
+  for (const l of Array.isArray(rec.reference_limits) ? rec.reference_limits : []) console.log(`⚠️ Reference limit recorded when kept: ${l}.`);
 
   const repoInfo = ghJson(`repos/${repo}`);
   if (!repoInfo.ok) return stop(`the repository ${repo} could not be read (${repoInfo.err})`, folder);
@@ -239,7 +396,7 @@ function recover(folder, argv) {
   if (!listed.ok) return stop(`the Release's assets could not be listed (${listed.err})`, folder);
 
   const results = [];
-  for (const f of rec.files) {
+  for (const f of items) {
     try {
       attachOne(f);
     } catch (e) {
@@ -249,8 +406,42 @@ function recover(folder, argv) {
 
   function attachOne(f) {
     const local = join(folder, f.name);
-    if (!existsSync(local) || statSync(local).size !== f.size || hashFile(local) !== f.sha256) {
-      results.push({ f, state: "LOCAL CHANGED", note: "the kept copy is missing or is no longer the one recorded; it was not sent" });
+    const hasRef = Number.isFinite(f.size) && isSha(f.sha256);
+    // No trusted reference (1.46.20): nothing proves what went to the server, and a file of the same
+    // name on the Release is no proof either. It is never uploaded or confirmed here.
+    if (!hasRef) {
+      const kept = f.status === "kept-unreferenced" && existsSync(local)
+        ? `the copy kept here has ${f.kept_size} bytes and sha256 ${f.kept_sha256}, which is not proof of what was sent`
+        : `it was not kept here${f.note ? ` (${f.note})` : ""}`;
+      results.push({
+        f,
+        state: "UNVERIFIABLE",
+        note: `no trusted reference of what went to the server was recorded; ${kept}. Compare it by hand with the server's copy (storage/desktop/${f.name}) and, if it is the same, attach it with gh release upload without --clobber`,
+      });
+      return;
+    }
+    const localOk = existsSync(local) && statSync(local).size === f.size && hashFile(local) === f.sha256;
+    if (!localOk) {
+      // A file that was not kept, or whose copy changed, is never sent. If the Release already has it with
+      // the recorded size and sha256, that is confirmed against the reference, with no local copy needed.
+      const asset0 = listed.assets.find((a) => a.name === f.name);
+      if (asset0) {
+        const cmp0 = compareAsset(repo, tag, asset0, f);
+        if (cmp0.verdict === "same") {
+          results.push({ f, state: "already there", note: "identical to the recorded reference (no local copy needed)" });
+        } else if (cmp0.verdict === "different") {
+          results.push({ f, state: "KEPT REMOTE", note: `the Release has other content under this name (${cmp0.why}); it was not overwritten` });
+        } else {
+          results.push({ f, state: "UNVERIFIED", note: `${cmp0.why}; the remote was not touched` });
+        }
+        return;
+      }
+      const why = f.status === "missing" || f.status === "incomplete" ? `it was not kept when the attachment became pending (${f.note})` : "the copy kept here is missing or is no longer the one recorded";
+      results.push({
+        f,
+        state: "NOT KEPT",
+        note: `${why}. Put the file back in this folder (${f.size} bytes, sha256 ${f.sha256}${f.source ? `; it came from ${f.source}` : ""}) and run this command again`,
+      });
       return;
     }
     let asset = listed.assets.find((a) => a.name === f.name);
@@ -328,10 +519,16 @@ function recover(folder, argv) {
   for (const r of results) console.log(`  ${r.state.padEnd(14)} ${r.f.name}${r.note ? ` — ${r.note}` : ""}`);
   const done = results.filter(isDone);
   const pending = results.filter((r) => !isDone(r));
-  if (after.ok && pending.length === 0 && done.length === rec.files.length) {
+  if (after.ok && pending.length === 0 && done.length === items.length) {
     console.log(`All ${done.length} file(s) recorded in ${RECORD} are confirmed on the Release ${tag} of ${repo}, by the`);
     console.log("final read: uploaded, with the recorded size and sha256.");
-    console.log(`This folder is no longer needed and can be removed by hand: rm -rf ${shellQuote(folder)}`);
+    if (legacy) {
+      // An old record cannot prove it named every file: the removal is conditioned on that day's output.
+      console.log(`⚠️ ${LEGACY_LIMIT}`);
+      console.log(`Once that is checked, the folder can be removed by hand: rm -rf ${shellQuote(folder)}`);
+    } else {
+      console.log(`This folder is no longer needed and can be removed by hand: rm -rf ${shellQuote(folder)}`);
+    }
     return 0;
   }
   if (!after.ok) {
@@ -341,7 +538,9 @@ function recover(folder, argv) {
   }
   console.log(`STILL PENDING: ${pending.length} of ${results.length} file(s): ${pending.map((r) => r.f.name).join(", ")}.`);
   console.log("The folder stays as it is. Run the same command again once the cause is dealt with; files already");
-  console.log("on the Release are skipped, and confirmed again at the end.");
+  console.log("on the Release are skipped, and confirmed again at the end. A file NOT KEPT is sent once it is put back");
+  console.log("with the size and sha256 shown; an UNVERIFIABLE one has no reference and is left to you, by hand.");
+  if (legacy) console.log(`⚠️ ${LEGACY_LIMIT}`);
   // Removing the folder by hand is mentioned only when everything else is confirmed and what is left is
   // other content kept on the Release on purpose: never while a check was inconclusive.
   if (pending.every((r) => r.state === "KEPT REMOTE")) {

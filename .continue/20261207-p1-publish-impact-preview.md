@@ -3,9 +3,11 @@
 **Status: open.** The first round (1.46.14) landed with #287, the second (1.46.15) with #288 and the third (1.46.17)
 with #290 (merge `330203e`), the fourth
 ([below](#fourth-round-07122026-a-pending-github-release-attachment-can-be-finished-later), 1.46.18) with #291 (merge
-`50acbcc`). The fifth ([below](#fifth-round-07122026-the-recovery-never-overwrites-what-the-release-already-has),
-1.46.19) and the sixth ([below](#sixth-round-07122026-exit-0-only-when-the-final-read-confirms-every-file), the same
-version) are draft pull request **#292**, the successor of #291, from `fix/release-attach-no-clobber`, without `land`. Every round was implementation and review
+`50acbcc`). The fifth ([below](#fifth-round-07122026-the-recovery-never-overwrites-what-the-release-already-has))
+and the sixth ([below](#sixth-round-07122026-exit-0-only-when-the-final-read-confirms-every-file)) landed as 1.46.19
+with #292 (merge `1653928`). The seventh
+([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not), 1.46.20) is draft pull request
+**#293**, the successor of #292, from `fix/pending-attach-record`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
@@ -1226,5 +1228,203 @@ also checks that the final step makes no `release upload`, no `--clobber`, and n
 
 - The batch: scenarios 1 to 44. 33 to 44 belong to #292 (1.46.19).
 - `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run (see the fourth and fifth rounds).
+- **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
+
+## Seventh round (07/12/2026): the record names every file sent, kept or not
+
+### Request (07/12/2026, from the owner, translated from Portuguese)
+
+> Open a draft successor PR in shvia-desktop to fix the preparation of the pending-attachment folder. #292 is merged
+> into master at 16539287, version 1.46.19. Check master and whether a PR for this fix exists; if not, use a new branch
+> and the next free version. Do not recreate #292's branch. Read «Sixth round».
+>
+> The case: three files went to the server and should be attached to the GitHub Release. The attachment stays pending.
+> When the recovery folder is prepared, two files are kept and the copy of the third fails. Days later the operator
+> runs the printed command. They must see which the third file is and why it is still pending, even if the other two
+> are already confirmed on GitHub.
+>
+> Follow PUBLICADOS to `guarda_anexo_pendente` and the `--record` mode of `scripts/attach-pending.mjs`.
+> - Make the record keep the full expected list, telling intact copies from those missing or incomplete. Do not accept
+>   a partial copy as valid.
+> - Record size and SHA-256 when there is a trusted reference. When that reference is missing, make the limitation
+>   explicit. Finding a file of the same name does not prove equality.
+> - The recovery can finish the verifiable items without overwriting anything. While an item is unconfirmed, it must
+>   name it, tell the operator how to proceed, exit 3 and keep the folder without suggesting its removal.
+> - Also cover a folder that was created while no file could be kept.
+> - Keep the old 1.46.19 records readable, and document that they cannot rebuild omitted names.
+> - Keep #292's final confirmation, the more complete release.json rule and the normal publish flow. The Linux
+>   distribution stays outside this round.
+>
+> Implementation and static review; tests for the batch, with no build, suite, simulator or real upload. Add scenarios
+> from 45 in this record, keeping the 44 earlier ones: a partial copy, no copy kept, a new attempt after putting a
+> verifiable file back, and reading an old record. For each, the folder's content, what may change on the Release, the
+> message and the exit code. Keep the pending checks listed, including `bash -n`, `shellcheck` and `prova:anexa`. Save
+> the request and the full response here and update the index. English (US). Commit and push on the draft successor,
+> with no `land`, merge, tag, release, deploy or artifact change.
+
+### Checked before changing anything
+
+- **Master and PRs:** master `1653928` (#292 merged, 1.46.19). Open PRs are only Dependabot's #285 and #286, so nothing
+  covers this fix. The next free version is 1.46.20.
+- **New branch:** `fix/pending-attach-record`, from master, in a new worktree. #292's branch was not recreated, and the
+  previous worktree (clean, already in master) was removed.
+- **The path of `PUBLICADOS`, by reading:**
+  - `publish_release` fills it with the checked copies from `--stage-publish` plus the pacman database files;
+  - the main flow passes it to `anexa_na_release_do_github`, then, unless attached, to `guarda_anexo_pendente`;
+  - that function moved `publish-stage` into the folder, copied the rest with `cp -p`, and built `guardados` and
+    `faltam`;
+  - it passed only the `guardados` names to `attach-pending.mjs --record`, which hashed those kept copies into
+    `pending.json` (`schema: 1`, `files`).
+- **The defect:** a failed copy was printed once («NOT kept: …») and left out of the record. Days later the recovery
+  confirmed the files it knew and exited 0. A `cp` that failed half way left a partial file in the folder. When the
+  stage could not be moved, the function reported no folder, and it never handled a folder with nothing kept.
+
+### What changed (1.46.20)
+
+- **`attach-pending.mjs --record` keeps and records in one step.**
+  - **Its inputs:** the folder; version, repository, reason and run id; `--stage` (publish-stage); `--manifest` (the
+    checked `release.json` in it); `--receipt` (this run's generation receipt); and, after `--`, every path of
+    `PUBLICADOS`.
+  - **`references()`** trusts the manifest only when its sha256 is the receipt's, and the receipt is this run's. From
+    it come:
+    - `release.json` itself (its sha256 and size);
+    - this platform's artifacts (size and sha256 as declared);
+    - each artifact's `.sha256` file: its exact bytes are `<sha256>  <name>` and a newline, so its size and sha256 are
+      known.
+
+    Anything else has no reference, and every reason a reference is missing goes to `reference_limits`.
+  - **The folder** is created exclusively. When that fails: exit 4, nothing kept, no record.
+  - **Each path is kept:** a file inside the stage is renamed into the folder (with a copy as fallback), anything else
+    copied. Then it gets a status:
+    - **`kept`**: it matches its reference (size and sha256);
+    - **`incomplete`**: it does not match, or cannot be checked; the copy is removed;
+    - **`missing`**: the copy failed, with the reason; any partial file is removed;
+    - **`kept-unreferenced`**: no reference. `kept_size` and `kept_sha256` are recorded, with the note that they are
+      no proof of what was sent.
+
+    Each file gets one line in the publish output: «kept and checked», «kept, NO reference», «NOT kept (incomplete)»
+    or «NOT kept».
+  - **`pending.json`, schema 2:** version, repository, platform, reason, run id, date, `reference_limits` and
+    `expected`. Each entry has the name, status, reference kind, size, sha256 (null without a reference), source and
+    note. With the record written, it copies the script there and exits 0, even when nothing was kept. A record that
+    cannot be written exits 5.
+- **`build-local.sh`, `guarda_anexo_pendente`:**
+  - it no longer moves or copies files itself. It prints the pending notice, creates the base folder, and calls
+    `--record` with every `PUBLICADOS` path (`… || rc=$?`, safe under `set -euo pipefail`);
+  - **exit 4:** it lists every file that went to the server and is not on the Release, with its current path, and
+    says the checked copies are emptied by the next publish;
+  - **exit 5 or any other failure:** it says the record is missing and lists the expected names;
+  - **exit 0:** the folder and the command, as before, plus «It names every file it cannot confirm, including any NOT
+    kept above».
+- **`attach-pending.mjs`, the recovery:**
+  - it reads `expected` (schema 2) or `files` (schema 1, mapped to kept files whose reference is the 1.46.19 kept-copy
+    hash);
+  - the header counts expected and kept files and prints every `reference_limits` entry;
+  - **without a reference:** **UNVERIFIABLE**. The file is never uploaded or confirmed. The report gives the kept copy's
+    size and sha256 when it exists, and tells the operator to compare it by hand with the server's copy and attach it
+    without `--clobber`;
+  - **with a reference but no matching local copy:** it is never sent.
+    - The Release already has it with the recorded size and sha256: «already there — identical to the recorded
+      reference (no local copy needed)», then the final confirmation as usual.
+    - Other content: **KEPT REMOTE**.
+    - Cannot compare: **UNVERIFIED**.
+    - Absent: **NOT KEPT**, with why, the size and sha256 to put back, and the source path.
+  - **otherwise** as in #292: an upload without `--clobber`, the comparison, and the final read-only confirmation of
+    every `attached` and `already there` file;
+  - **exit 0** requires every expected entry confirmed. With a schema 1 record, the success message repeats the
+    limitation and conditions the `rm -rf` on checking that day's output;
+  - **any other outcome is exit 3.** The pending lines name each file, then explain NOT KEPT (put it back) and
+    UNVERIFIABLE (by hand). The removal hint still appears only when every file left is KEPT REMOTE.
+- **Docs:** the script's header, `docs/build.md` (step 4) and the 1.46.20 CHANGELOG entry.
+
+### Unchanged
+
+- #292's final read-only confirmation (name, `uploaded`, size, sha256; a failed listing is exit 3).
+- The KEPT REMOTE rule for another platform's more complete `release.json`, and its note.
+- The normal publish, its first attachment attempt (`anexa_na_release_do_github`, measured by `prova:anexa`) and the
+  #290 checks.
+
+### Checked by reading, and what has not run
+
+- `node --check scripts/attach-pending.mjs` passes. `record()`, `references()` and `recover()` were read after the
+  change. `isSha` and `sha256Of` are module-level, defined before any call.
+- `guarda_anexo_pendente` was read in the editor. Every new command is an `if` condition, `… || rc=$?`, or an `echo`;
+  `"$@"` is never empty there.
+- **Not run:**
+  - `bash -n build-local.sh` and `shellcheck` (not installed). The privacy plugin of this session still refuses shell
+    commands that name `build-local.sh`, and in this round it also refused one shell command that edited
+    `attach-pending.mjs`, for no reason it stated. Both files were edited with the editor;
+  - `prova:anexa`;
+  - either script against any `gh`, real or stand-in;
+  - scenarios 28 to 50;
+  - any build, suite, simulator or upload, by the request.
+
+### Scenarios for the test batch (45 to 50)
+
+Use made-up files in a stage directory, a `release.json` and a generation receipt that match (or not, on purpose), and
+the `gh` stand-in of 33 to 44. Every case also checks that no `--clobber`, delete, tag or Release call is made.
+
+45. **A partial copy.**
+    - Setup: three files sent, `release.json`, `X.AppImage` and `X.deb`, all with references. The copy of `X.deb`
+      fails: an unreadable source, or a stand-in copy that writes half and throws.
+    - **Folder:** `release.json` and `X.AppImage`, but no `X.deb` and no partial file, plus `pending.json` (three
+      `expected` entries, `X.deb` `missing` with the error, its size and sha256 from the manifest) and
+      `attach-pending.mjs`.
+    - **Publish message:** two «kept and checked» lines, «NOT kept X.deb — it could not be kept (…)», then the
+      folder and the command.
+    - **Recovery, `X.deb` absent from the Release:**
+      - Release: `release.json` and `X.AppImage` attached, or confirmed if already there; nothing for `X.deb`.
+      - Message: two confirmed lines, then «NOT KEPT X.deb — it was not kept when the attachment became pending (…).
+        Put the file back in this folder (N bytes, sha256 …; it came from …) and run this command again», and «STILL
+        PENDING: 1 of 3 file(s): X.deb». No removal hint.
+      - Exit 3.
+    - **Variant:** `X.deb` already on the Release with the recorded bytes, attached by hand. «already there —
+      identical to the recorded reference (no local copy needed)», confirmed at the final read, exit 0 with the
+      `rm -rf`.
+46. **Nothing kept.**
+    - (a) **The folder is created, and every copy fails.**
+      - Folder: only `pending.json` (three `missing` entries) and `attach-pending.mjs`.
+      - Publish message: three «NOT kept» lines, the folder and the command.
+      - Recovery: three NOT KEPT lines (unless the Release already has them with the recorded bytes), «STILL PENDING:
+        3 of 3», exit 3. Nothing is uploaded.
+    - (b) **The folder cannot be created** (the base read-only):
+      - `--record` exits 4. The publish message says «could not be created, and NO file was kept» and lists the three
+        names with their current paths.
+      - No command, `ANEXO_PENDENTE` «nothing kept», exit 0 of the publish (the server part succeeded).
+    - (c) **The record cannot be written:**
+      - exit 5. The message says the record is missing and lists the three expected names.
+47. **A new attempt after putting a verifiable file back.** From 45, the operator copies the right `X.deb` (the
+    recorded size and sha256) into the folder and runs the same command from another directory, with a space in the
+    path.
+    - Release: `X.deb` uploaded without `--clobber`. The other two are skipped as already there.
+    - Final read: all three confirmed. Message «All 3 file(s) recorded in pending.json are confirmed …» and the
+      `rm -rf`. Exit 0.
+    - Folder: intact (never removed by the script).
+    - **Variant:** a wrong `X.deb` (same name, other bytes) is put back. «NOT KEPT … the copy kept here is missing or
+      is no longer the one recorded», not sent, exit 3.
+48. **Reading an old record.** A 1.46.19 folder whose `pending.json` is `schema: 1` with two `files` entries (a third
+    file was not kept that day and is not named).
+    - Message at the start: «⚠️ This record was written by 1.46.19 and lists only the files that were kept: a file
+      whose copy failed that day is not named here and cannot be rebuilt from it …».
+    - Release: the two files processed as in #292.
+    - When both are confirmed: exit 0, «All 2 file(s) … confirmed», the same warning again, and «Once that is checked,
+      the folder can be removed by hand». The third name appears nowhere: it cannot be known from the record.
+    - When one is not confirmed: exit 3, with the warning repeated in the pending text.
+49. **A file without a trusted reference.**
+    - (a) A Linux publish whose `PUBLICADOS` includes the pacman database files. Each is recorded `kept-unreferenced`
+      with its own size and sha256. In the recovery: «UNVERIFIABLE shvia.db — no trusted reference … compare it by
+      hand with the server's copy (storage/desktop/shvia.db) …». It is never uploaded, even when absent, and never
+      confirmed, even when a same-named asset exists. Exit 3.
+    - (b) The generation receipt unreadable, or not matching `release.json`. `reference_limits` says why, every file
+      is `kept-unreferenced`, and every line in the recovery is UNVERIFIABLE. Exit 3, folder kept.
+50. **An incomplete copy that "succeeded".** A stand-in copy that returns normally but truncates the file.
+    - Record: `incomplete`, «the kept copy (n bytes, sha256 …) is not the one that was sent; it was removed». The
+      truncated file is not in the folder.
+    - Recovery: as `missing` in 45 (NOT KEPT, put it back), exit 3. A truncated copy is never uploaded.
+
+### Pending
+
+- The batch: scenarios 1 to 50. 45 to 50 belong to 1.46.20.
+- `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run.
 - **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
 

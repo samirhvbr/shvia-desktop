@@ -780,9 +780,9 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
    checked copies in `src-tauri/target/publish-stage`, by relative and unquoted paths, and removed
    that folder right after, so the command pointed at nothing.
    - **Attached:** the copies in `publish-stage` are released, as before.
-   - **No `gh`, no Release yet, or a failed upload:** `guarda_anexo_pendente` moves `publish-stage`
-     to `src-tauri/target/release-attach-pending/<version>-<run id>/` and copies the pacman
-     database files there. Nothing else writes in that folder. `--stage-publish` empties only
+   - **No `gh`, no Release yet, or a failed upload:** `guarda_anexo_pendente` keeps the files in
+     `src-tauri/target/release-attach-pending/<version>-<run id>/`: the checked copies of
+     `publish-stage` move there, and the pacman database files are copied. Nothing else writes in that folder. `--stage-publish` empties only
      `publish-stage`, a build removes only `bundle` folders, and each run has a new id. So a
      later publish, even one that fails its attachment too, neither removes nor replaces it.
    - It prints that the server publish is complete and the attachment is pending, and why, and the
@@ -790,6 +790,37 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
      file's name, size and sha256) and copies `scripts/attach-pending.mjs` into it. Then it prints the command
      to finish: `node <folder>/attach-pending.mjs`, quoted for the shell, which works from any
      directory, days later, after the checkout moved.
+   - **Since 1.46.20 the record names every file the publish sent, kept or not.** Until then a
+     file whose copy failed was named once in that day's output and then left out of
+     `pending.json`, so a recovery days later could confirm the others and exit 0 without it. The
+     keeping and the record are now one step, `attach-pending.mjs --record`, which gets the whole
+     `PUBLICADOS` list and records each file in `pending.json` (`schema: 2`, `expected`):
+     - **`kept`**: the copy matches its trusted reference in size and sha256. The references come
+       from the checked `release.json`, trusted only when its sha256 is the one in this run's
+       generation receipt. That gives the artifacts of this platform, their `.sha256` files (whose
+       exact bytes the manifest implies), and `release.json` itself;
+     - **`incomplete`**: a copy that does not match its reference. It is removed and never taken as
+       valid;
+     - **`missing`**: a copy that failed, with the reason; any partial file is removed;
+     - **`kept-unreferenced`**: a file with no trusted reference (the pacman database files, or
+       everything when the receipt or the manifest cannot be read, which goes to
+       `reference_limits`). Its copy's own size and sha256 are recorded and labelled as no proof.
+
+     A folder created with nothing kept still gets its record. When the folder cannot be created,
+     the publish lists every file that went to the server and is not on the Release, and says the
+     checked copies are emptied by the next publish.
+   - **The recovery and files not kept, or without a reference (1.46.20).**
+     - A file with a reference that is not here, or whose copy changed, is never sent. If the
+       Release already has it with the recorded size and sha256, it is confirmed. Otherwise it
+       stays **NOT KEPT**, with the size, sha256 and source to put it back; once put back, the next
+       run sends it.
+     - A file without a reference is **UNVERIFIABLE**: never uploaded or confirmed, since a
+       same-named asset proves nothing, and left to a check by hand against the server's copy.
+     - Either keeps the run at exit 3 with the file named, and the folder is kept with no hint to
+       remove it.
+     - A 1.46.19 record (`schema: 1`) is still read. It lists only the files kept that day, so a name
+       it omitted cannot be rebuilt from it, and the recovery says so at the start and next to any
+       advice to remove the folder.
    - **The recovery never overwrites (1.46.19).** In 1.46.18 the printed command was `gh release
      upload … --clobber`, which, run later, could replace what another platform had attached in
      between. `attach-pending.mjs` checks the repository and the tag on
