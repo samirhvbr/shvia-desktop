@@ -669,14 +669,15 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      names the platforms it drops when it starts over.
    - Between the manifest and the upload, `scripts/publish-impact.mjs` compares the published
      manifest, as `fetch_remote_manifest` kept it (`src-tauri/target/release.published.json`),
-     with the `release.json` about to go up. It uses the server's own rule
-     (`DesktopUpdateController` in shvia-web): the platform's `version` when the entry has one,
+     with the `release.json` about to go up. It uses the server's own rule (shvia-web
+     `app/Http/Controllers/Api/DesktopUpdateController.php`): the platform's `version` when the entry has one,
      else the manifest's; macOS served the `.app.tar.gz`; Linux the `.AppImage`, `.deb` or `.rpm`
      by `?bundle=`; Windows the `-setup.exe` or `.msi`, each falling back to the other; an
      artifact without `signature` does not count.
    - For each platform it prints the version offered today and after the upload, and whether the
-     platform is added, updated, preserved, removed or was already absent. Where a platform has
-     several formats it prints each one. Then it lists every update offered today that would not
+     platform is added, updated, older (a downgrade), preserved, removed or was already absent.
+     Where a platform has several formats, one more line gives every format's before and after,
+     separated by « · ». Then it lists every update offered today that would not
      be offered after: a platform removed, a format removed, or an older version. A platform that
      was already absent is not a loss.
    - With nothing published (`404`, the first publish) every platform is added or absent. With

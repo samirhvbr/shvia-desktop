@@ -16,12 +16,14 @@ back, which still depends on the owner's publish decision.
   publish with the `release.json` about to go up. `build-local.sh --publish` runs it between the manifest and the
   upload (`publish_impact_preview`).
   - For each platform it prints the version offered today and after the upload, and whether the platform is added,
-    updated, preserved, removed or was already absent. A platform with several formats gets one line per format: Linux
-    `AppImage`, `deb` and `rpm`; Windows `-setup.exe` and `.msi`.
+    updated, older (a downgrade), preserved, removed or was already absent. A platform with several formats gets one
+    more line with every format's before and after, separated by « · »: Linux `AppImage`, `deb` and `rpm`; Windows
+    `setup.exe` and `msi`.
   - Every update offered today that would not be offered after is listed with 🔴: a platform removed, a format removed,
     or an older version. A platform that was already absent is said not to be a loss.
-  - It follows the server's rule (`DesktopUpdateController` in shvia-web): the platform's `version` when the entry has
-    one, else the manifest's; the suffix each channel is served; an artifact without `signature` does not count.
+  - It follows the server's rule (shvia-web `app/Http/Controllers/Api/DesktopUpdateController.php`): the platform's
+    `version` when the entry has one, else the manifest's; the suffix each channel is served; an artifact without
+    `signature` does not count.
 - **The published manifest is kept for the comparison.** `fetch_remote_manifest` copies it to
   `src-tauri/target/release.published.json` before the merge overwrites `release.json`. With nothing published (`404`)
   the preview treats every platform as new. With `SHVIA_PUBLISH_SEM_MESCLAR=1` the manifest is still downloaded, for the

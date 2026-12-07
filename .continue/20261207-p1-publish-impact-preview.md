@@ -60,7 +60,7 @@ P1 «publicar-linux»), which this change does not make.
   manifest starts over with the build's platform. Its message on that path said only «recomeçando para a X».
 - **`build-local.ps1`:** step 4/4 runs `release-manifest.mjs` for the local Windows manifest. It has no publish, so the
   preview does not apply to it, and it was not changed.
-- **The server** (shvia-web `DesktopUpdateController`, read on master): maps `darwin`/`linux`/`windows` to the
+- **The server** (shvia-web `app/Http/Controllers/Api/DesktopUpdateController.php`, read on master): maps `darwin`/`linux`/`windows` to the
   platform; uses `platforms.<p>.version` when present, else the manifest's `version`; answers `204` unless that version
   is greater than the client's; serves macOS the `.app.tar.gz`, Linux the `.AppImage` (default), `.deb` or `.rpm` by
   `?bundle=`, Windows the `-setup.exe` or `.msi`, each falling back to the other; skips an artifact without
@@ -83,12 +83,13 @@ P1 «publicar-linux»), which this change does not make.
 - **`scripts/publish-impact.mjs` (new), read only.**
   - `offer(manifest, platform, channel)` answers what the server would serve on a channel, by the server's rule above.
   - `impact(published, candidate)` gives, per platform: the version offered before and after, the status (`added`,
-    `updated`, `preserved`, `removed`, `absent`), each channel's before and after, and the losses. A loss is a platform
+    `updated`, `older`, `preserved`, `removed`, `absent`), each channel's before and after, and the losses. A loss is a platform
     removed, a channel removed while the platform stays, or an older version than today.
   - `render(rows, context)` prints a header that says what happens to the manifest (first publish; replaced by
     `SHVIA_PUBLISH_SEM_MESCLAR=1`; same version, merged; new version, started over; or published manifest not read),
-    one line per platform with «(this build)» on the building platform, a format line for Linux and Windows when any
-    format is or was offered, then the losses with 🔴, or «No platform loses an update it is offered today».
+    one line per platform with «(this build)» on the building platform, one format line for Linux and Windows when any
+    format is or was offered (all formats on it, separated by « · »), then the losses with 🔴, or «No platform loses an
+    update it is offered today». An older version reads `OLDER (downgrade)` on the platform line too.
   - It ends with «This preview does not stop the publish». It exits `0` whatever it finds; only a call without
     `--published`, `--nothing-published` or `--published-unknown` exits `2`.
   - The functions are exported for the batch's tests; the CLI runs only when the file is executed.
@@ -128,6 +129,15 @@ read `.version` from them, so every platform would have come out «already absen
 shown. It now returns the first non-null version. Scenarios 1 and 3 below were then traced by hand through `impact` and
 `render`.
 
+**Review of 07/12/2026, non-blocking, fixed in a second 1.46.14 commit:**
+- The server's controller is now cited by its path, `app/Http/Controllers/Api/DesktopUpdateController.php`, in the
+  script header, `CHANGELOG.md`, `docs/build.md` and this file (they named only the class).
+- The CHANGELOG said «one line per format»; the script prints all formats on one line, separated by « · ». The text
+  now says so, in `docs/build.md` as well; the code is unchanged there.
+- A candidate OLDER than the published version read `updated` on the platform line, while the 🔴 list called it
+  older. `impact()` now gives the status `older`, printed `OLDER (downgrade)`.
+- No test covers `offer()`/`impact()`: scenario 8 of the test batch.
+
 Not run in this round, by the request: the `prova:*` rulers (including `prova:manifesto`), any suite, any build or
 publish, and the script itself against sample manifests. `shellcheck` is not installed on this machine and the CI does
 not run it.
@@ -155,8 +165,8 @@ not run it.
 ## Risks
 
 - The preview copies the server's rule. If `DesktopUpdateController` changes (a new channel, another fallback), the
-  preview drifts until this script follows. The script names the server's methods; the server does not name the
-  script, so a change there will not point here by itself.
+  preview drifts until this script follows. The script names the server's file and methods; the server does not name
+  the script, so a change there will not point here by itself. Scenario 8 of the test batch is where it should show.
 - Under `SHVIA_PUBLISH_SEM_MESCLAR=1` the extra download can add up to 20 s when the server is slow.
 - If `release-manifest.mjs` fails, the build goes on (as before), `release.json` is still the published copy, and the
   preview shows every platform preserved. The upload in that case was already questionable before this change.
@@ -207,7 +217,8 @@ Drive `scripts/publish-impact.mjs` directly with made-up manifests (its function
      `1.46.7` Linux with signed `.AppImage` and `.deb` only. Expected: `linux 1.46.2 → 1.46.7 updated`, a 🔴 loss for
      `linux (rpm)`; the `.pkg.tar.zst` counts for nothing.
    - Candidate Windows with only a signed `.msi`: both `setup.exe` and `msi` channels offered (fallback).
-   - A signed artifact under a platform `version` older than today's: an «older version» loss.
+   - A signed artifact under a platform `version` older than today's: an «older version» loss, and the platform line
+     reads `OLDER (downgrade)`, never `updated`.
 7. **Compatibility with signing and publishing.**
    - For the same bundle and published manifest, `release.json` is identical to what 1.46.13 wrote, apart from
      `generated_at`.
@@ -216,12 +227,23 @@ Drive `scripts/publish-impact.mjs` directly with made-up manifests (its function
    - `prova:manifesto`, `prova:chaves`, `prova:sem-anna`, `prova:apple`, `prova:arvore`, `prova:reuso` and
      `prova:anexa` pass.
    - A real `--publish` (owner's decision) shows the preview between D9 and the `scp`.
+8. **`offer()` and `impact()` against the server's rule.** A small `node:test` file importing the exported functions,
+   one case per rule of shvia-web `app/Http/Controllers/Api/DesktopUpdateController.php` (read again on master when the
+   test is written):
+   - `platforms.<p>.version` wins over the manifest's; an invalid one gives no offer (`204`);
+   - each channel's suffix order, and Windows' fallback both ways (`setup.exe` ↔ `msi`);
+   - an artifact with an empty or missing `signature` is not offered;
+   - `impact()` statuses `added`, `updated`, `older`, `preserved`, `removed`, `absent`, and a removed format listed as
+     a loss while the platform stays.
+   The script copies the server's rule, and nothing else fails when the two drift apart: this test is where a change
+   on the server should show.
 
 ## Suggested text for the panel card (in Portuguese, the panel's language)
 
 > **Prévia do impacto no publish (1.46.14, PR em rascunho, validação pendente).** Antes de qualquer upload, o
 > `./build-local.sh --publish` passa a mostrar, por plataforma e por formato, a versão oferecida hoje e a que ficará
-> depois, se a plataforma foi adicionada, atualizada, preservada, removida ou já estava ausente, e destaca em 🔴 toda
+> depois, se a plataforma foi adicionada, atualizada, rebaixada para uma versão mais antiga, preservada, removida ou
+> já estava ausente, e destaca em 🔴 toda
 > atualização que deixaria de ser oferecida. A linha que dizia «o manifesto novo mescla em cima disto» agora diz quando
 > uma versão nova recomeça o manifesto. Nada bloqueia o publish. **O Linux continua sem atualização: a recuperação
 > depende da sua escolha neste cartão.**

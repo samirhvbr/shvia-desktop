@@ -17,7 +17,7 @@
 // downloads it) against the candidate: the `release.json` that is about to go up, as
 // `release-manifest.mjs` wrote it. For each platform and each updater channel it answers what
 // the server would offer, with the server's own rule (shvia-web
-// `DesktopUpdateController::show`/`artefatoPara`):
+// `app/Http/Controllers/Api/DesktopUpdateController.php`, `show()` and `artefatoPara()`):
 //   - the platform's version is `platforms.<p>.version` when present, else the manifest's;
 //   - macOS is served the `.app.tar.gz`; Linux the `.AppImage`, or the `.deb`/`.rpm` asked for
 //     by `?bundle=`; Windows the `-setup.exe` or the `.msi`, each falling back to the other;
@@ -98,7 +98,8 @@ function statusOf(before, after) {
   if (!before && !after) return "absent";
   if (!before) return "added";
   if (!after) return "removed";
-  return before === after ? "preserved" : "updated";
+  if (before === after) return "preserved";
+  return compareVersions(after, before) < 0 ? "older" : "updated";
 }
 
 /**
@@ -130,6 +131,7 @@ export function impact(published, candidate) {
 const LABEL = {
   added: "added",
   updated: "updated",
+  older: "OLDER (downgrade)",
   preserved: "preserved",
   removed: "REMOVED",
   absent: "already absent (not a loss)",
@@ -166,7 +168,8 @@ export function render(rows, context) {
     const status = state === "unknown" ? (r.after ? "offered after the upload" : "not offered after the upload") : LABEL[r.status];
     const mine = r.platform === thisPlatform ? "   (this build)" : "";
     out.push(`    ${r.platform.padEnd(8)} ${before.padStart(7)} → ${fmt(r.after).padEnd(7)}  ${status}${mine}`);
-    // The formats, when a platform has more than one and any of them is or was offered.
+    // The formats on one more line, separated by " · ", when a platform has more than one and any of
+    // them is or was offered.
     if (r.channels.length > 1 && r.channels.some((c) => c.before || c.after)) {
       const parts = r.channels.map((c) => `${c.name} ${state === "unknown" ? "?" : fmt(c.before)} → ${fmt(c.after)}`);
       out.push(`    ${"".padEnd(8)} ${parts.join(" · ")}`);
