@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.46.12 - `serde_json` 1.0.157 in the app and the capture sidecar, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+
+Two RustSec advisories against `serde_json` 1.0.154 were published on 06/12/2026, and the `cargo deny` step of the
+"Provas" job failed on master's lockfile because of them, on every PR (Dependabot's #279 was the first to show it). Both are fixed in
+1.0.157, out on 07/12/2026.
+
+- **RUSTSEC-2026-0649:** deserializing a `RawValue` from a `Map` skipped JSON validation.
+- **RUSTSEC-2026-0650:** parsing a `Value` from untrusted input could overflow the stack.
+- `cargo update -p serde_json --precise 1.0.157` in `src-tauri/Cargo.lock` and `src-tauri/traffic-capture/Cargo.lock`,
+  the two manifests `ci.yml` runs `cargo deny` on. No other dependency moved in either lockfile.
+- `cargo deny check advisories` passes locally on both after the update.
+- The yanked-crate lines in the same output (`pin-project-lite` and others under `zbus`) are warnings, not the failure, and
+  are left for the next dependency round.
+
 ## 1.46.11 - A files.pick that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page
 
 Asked on 05/12/2026 (queue item J5). The agent's `files.pick` checked its deadline once, when the person confirmed the

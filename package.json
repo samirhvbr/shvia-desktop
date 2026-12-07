@@ -1,7 +1,7 @@
 {
   "name": "shvia-desktop",
   "private": true,
-  "version": "1.46.11",
+  "version": "1.46.12",
   "type": "module",
   "scripts": {
     "dev": "vite",
