@@ -14,7 +14,7 @@
 | Desktop | ADR-031 (the fence comes from the gesture), `.continue/estado-atual.md` |
 | Version | **1.46.16** (master was 1.46.14; draft #288 holds 1.46.15) |
 | Branch | `fix/folder-grant-persistence`, worktree `~/x/_wt/shvia-desktop/20261207-folder-grant-persistence` |
-| PR | see "Branch and PR" below |
+| PR | [#289](https://github.com/samirhvbr/shvia-desktop/pull/289) (draft) |
 
 ## Request (07/12/2026, from the owner, translated from Portuguese)
 
@@ -326,7 +326,8 @@ Windows `%APPDATA%\cloud.blue3.shvia\`. Two ways to run the scenarios:
 
 - Branch `fix/folder-grant-persistence`, cut from `origin/master` and rebased onto `97f7722` (1.46.14) before the
   first push. No force-push.
-- Draft PR: opened from this branch; its number and link are in the next section once opened.
+- Draft PR: [#289](https://github.com/samirhvbr/shvia-desktop/pull/289), opened 07/12/2026, not landed. The
+  implementation commit is `7a0a5ab`; this note's PR number was added in the commit after it.
 - Related: shvia-web F07/D22 (plan and review above), Desktop ADR-031, PR #256 (1.45.1, «Autorizar esta pasta»), #288
   (1.46.15, unrelated, holds the version below this one).
 
