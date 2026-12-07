@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.46.19 - Finish a pending GitHub Release attachment without overwriting what the Release already has
+
+**Functional validation pending.** Implementation and review by reading only: no build, suite, ruler, upload or run of
+the new script. Scenarios 33 to 37 of `.continue/20261207-p1-publish-impact-preview.md` are for the test batch.
+
+1.46.18 (#291) kept the files of a pending attachment and printed `gh release upload <version> <files> --clobber --repo
+<repo>`. Run days later, that would overwrite what another platform attached in between: a Linux publish of the same
+version attaches a `release.json` that lists macOS and Linux, and a late macOS `--clobber` would replace it with the
+macOS-only one.
+
+- **A recovery that never overwrites: `scripts/attach-pending.mjs` (new).** `guarda_anexo_pendente` writes
+  `pending.json` in the folder (version, repository, platform, and each file's name, size and sha256) and copies the
+  script there. Run, the script:
+  - checks the repository and the tag on GitHub, and never creates either;
+  - sends a kept file only while it is still the recorded one;
+  - uploads a name the Release lacks without `--clobber`;
+  - skips a name with the same content: size, then GitHub's sha256 `digest`, else a download hashed locally;
+  - leaves other content, or content it cannot compare, on the Release, and reports the file as pending. This includes
+    `release.json`: a later same-version manifest that lists macOS and Linux is never replaced by a late macOS
+    recovery, and the report says whether it already lists the folder's files;
+  - after a failed upload, reads the Release again and compares, since another process may have attached the name
+    in between.
+
+  It exits 0, and suggests removing the folder, only when a final read-only listing confirms every file of
+  `pending.json` on the Release: name, upload state `uploaded`, recorded size and recorded sha256 (GitHub's `digest`,
+  else a download hashed on disk). This applies to files it attached and files already there, so a file replaced by
+  another of the same size, one that disappeared, or a half-uploaded one is named with the reason. A failed final
+  listing exits 3 even when every file was already there. Otherwise it exits 3 and keeps the folder. It can be run
+  again, and it never builds, sends to the server, creates a tag or Release, deletes an asset, or deletes the folder.
+- **`guarda_anexo_pendente`** now records the folder (`attach-pending.mjs --record`) and prints `node
+  <folder>/attach-pending.mjs`, quoted for the shell, instead of the `--clobber` command. If the record cannot be
+  written, it says so and tells the operator to attach by hand without `--clobber`.
+- **Unchanged:** the normal publish flow and its first attachment attempt (`anexa_na_release_do_github`, with
+  `--clobber`, as `prova:anexa` measures), the keeping of the files, the #290 checks and partial publishes.
+
 ## 1.46.18 - Keep the files of a GitHub Release attachment that did not happen, and print the exact command to finish it later
 
 **Functional validation pending.** Implementation and review by reading only: no build, suite, ruler or publish was

@@ -1,8 +1,11 @@
 # P1: what a publish does to each platform's updates, shown before any upload
 
 **Status: open.** The first round (1.46.14) landed with #287, the second (1.46.15) with #288 and the third (1.46.17)
-with #290 (merge `330203e`). The fourth (1.46.18, [below](#fourth-round-07122026-a-pending-github-release-attachment-can-be-finished-later))
-is draft pull request **#291**, from `fix/release-attach-recovery`, without `land`. Every round was implementation and review
+with #290 (merge `330203e`), the fourth
+([below](#fourth-round-07122026-a-pending-github-release-attachment-can-be-finished-later), 1.46.18) with #291 (merge
+`50acbcc`). The fifth ([below](#fifth-round-07122026-the-recovery-never-overwrites-what-the-release-already-has),
+1.46.19) and the sixth ([below](#sixth-round-07122026-exit-0-only-when-the-final-read-confirms-every-file), the same
+version) are draft pull request **#292**, the successor of #291, from `fix/release-attach-no-clobber`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
@@ -785,6 +788,9 @@ The scenarios are detailed in *Script for the test batch* above.
 
 ### Behaviour now (1.46.18)
 
+> **Superseded in part by the fifth round (1.46.19):** the printed command is no longer `gh release upload … --clobber`, which
+> could overwrite another platform's later attachment, but `node <folder>/attach-pending.mjs`. The rest stands.
+
 - The main flow keeps the verdict (`… | tail -n 1`, empty if the call failed).
 - **`anexado`:** `rm -rf "$PUBLISH_STAGE"`, as before.
 - **Anything else:** `guarda_anexo_pendente "$version" "$verdict" "${PUBLICADOS[@]}"`.
@@ -874,4 +880,351 @@ Drive the end of the main flow, with `publish_release` replaced by a stand-in th
 - `bash -n`, `shellcheck` (not installed here) and `prova:anexa` on this version.
 - **Linux is still not offered an update; recovering it depends on the owner's publish decision.** It is outside this
   front.
+
+## Fifth round (07/12/2026): the recovery never overwrites what the Release already has
+
+### Request (07/12/2026, from the owner, translated from Portuguese)
+
+> Continue #291, branch `fix/release-attach-recovery`; the last head checked was `ad5e1161`. Check the remote and read
+> the «Fourth round» section of this record.
+>
+> Fix only the manual recovery of pending attachments. I want to run the command printed by the publish days later,
+> without destroying what another platform already attached to the same Release. Keep the normal publish flow and the
+> checks of #290.
+>
+> Main case: the Mac finishes the upload to the server, but its GitHub attachment stays pending. Later Linux attaches
+> to the same version a release.json that already includes Mac and Linux. When the Mac's pending attachment is
+> resumed, the more complete manifest must stay intact. A Mac installer still missing can be attached.
+>
+> Replace the command with a general `--clobber` by a recovery that checks the repository, the tag and each file of the
+> pending folder:
+> - attach the missing ones without overwriting;
+> - skip those already present with identical content;
+> - if the same name has different content, or equality cannot be checked, keep the remote and report exactly what
+>   stayed pending. This applies to release.json too;
+> - if another process attaches the file between the query and the upload, check again without forcing a replacement.
+>
+> The operator must be able to repeat the recovery after a partial failure, from another directory and with spaces in
+> the path. Do not delete the folder or announce completion while items are unresolved. The command must never
+> rebuild, repeat the scp, create a tag or publish a Release.
+>
+> Leave tests for the batch: no build, suite or real upload. Add to this record the scenarios from 33 on: a later
+> manifest with Mac and Linux, an identical file already attached, the same name with different content, a resumed
+> partial upload, and a concurrent attach. For each, record what must be on GitHub, in the local folder and in the
+> message to the operator. Keep explicit the checks that have not run yet, including `bash -n`, `shellcheck` and
+> `prova:anexa`. Save the request and the full response here. Commit and push on #291, in English (US); keep the draft,
+> with no `land`, merge, tag, release, deploy or artifact change. The Linux distribution's recovery stays outside this
+> round.
+
+### Checked before changing anything
+
+- **At the start, #291 was still open:** a draft at `ad5e116`, the same as the remote branch, with master at
+  `330203e`. **It was merged at 13:14:50 UTC while this round was written** (merge `50acbcc`, Release 1.46.18 at
+  13:15:03 UTC), and its branch was deleted. So this round could not go on #291. Following the owner's earlier choice
+  for this situation (a successor draft), it became **1.46.19** in draft **#292**, on `fix/release-attach-no-clobber`, cut from master
+  `50acbcc` (the same tree as `ad5e116`). The released 1.46.18 CHANGELOG entry is left as it was released, and
+  1.46.19 has its own.
+- **The fourth round's command could overwrite another platform's attachment.** It printed
+  `gh release upload <version> <files> --clobber --repo <repo>`. In the main case:
+  - the Mac's pending folder holds a `release.json` that lists macOS only;
+  - a later Linux publish of the same version attaches a `release.json` that lists macOS and Linux (the normal flow,
+    with `--clobber`);
+  - running the Mac command afterwards replaced that manifest with the macOS-only one.
+
+### What changed (1.46.19)
+
+- **`scripts/attach-pending.mjs` (new), self-contained** (node and `gh` only, no import from the repository).
+  - **`--record <folder> --version V --repo R --reason X --run-id ID -- <names>`** writes `pending.json`: schema,
+    version, repository, platform, reason, run id, date, and for each file its name, size and sha256, hashed when kept.
+    It copies the script into the folder.
+  - **The recovery** (`node <folder>/attach-pending.mjs [--repo owner/name]`, or with the folder as an argument):
+    - reads `pending.json`;
+    - checks the repository (`gh api repos/<repo>` answers with that `full_name`) and the Release by tag (`gh api
+      repos/<repo>/releases/tags/<version>`, with `tag_name` equal to the version). A missing Release stops with
+      «STILL PENDING», exit 3, and never creates anything;
+    - lists the assets page by page (`per_page=100`; gh 2.46 has no `--slurp`).
+  - **For each recorded file:**
+    - **LOCAL CHANGED**: the kept copy is missing, or its size or sha256 is not the recorded one. Not sent.
+    - **No asset of that name:** `gh release upload <tag> <file> --repo <repo>`, **without** `--clobber`.
+      - If that fails, it reads the Release again. Another process may have attached it, and then it is compared.
+      - Otherwise the file is **FAILED**, saying when the Release could not be read again.
+    - **An asset of that name**, compared as follows:
+      - an asset not in state `uploaded` is **UNVERIFIED**;
+      - another size is **KEPT REMOTE**;
+      - GitHub's `digest` (`sha256:…`), when present, decides **already there** or **KEPT REMOTE**;
+      - otherwise `gh release download --pattern <escaped name>` into a temporary folder, hashed here. A failure is
+        **UNVERIFIED**.
+    - **`release.json` kept remote** gets a note saying whether the Release's manifest has the same version and already
+      lists every file of this folder's platform with the same file, size and sha256.
+    - An error on one file makes that file **UNVERIFIED** and the others go on. An error anywhere else ends with «STILL
+      PENDING», exit 3.
+  - **After the loop:** a last listing confirms each file attached by this run with its size. If it is not there, the
+    file is **UNVERIFIED**.
+  - **The report:** one line per file, then:
+    - with nothing pending, «All N file(s) are on the Release … with the same content» and the `rm -rf` of the folder
+      (by hand), exit 0;
+    - otherwise «STILL PENDING: k of N file(s): …», what to do, and exit 3.
+
+    The folder is never deleted by the script.
+- **`build-local.sh`, `guarda_anexo_pendente`:**
+  - after keeping the files it runs `node scripts/attach-pending.mjs --record …`;
+  - it prints `node <folder>/attach-pending.mjs`, quoted with `printf %q`, with `--repo OWNER/NAME` to fill when
+    `origin` is not a GitHub URL;
+  - it adds notes for «no Release yet» and «no gh», and «Remove the folder only once it reports every file on the
+    Release»;
+  - if the record cannot be written, it says so and tells the operator to attach by hand without `--clobber`, after
+    checking the Release.
+- **Unchanged:**
+  - the normal flow's first attempt (`anexa_na_release_do_github`, with `--clobber`, as `prova:anexa` measures);
+  - the keeping of the files and the notice after the timing table;
+  - the #290 checks and partial publishes.
+- **Docs and changelog:** `docs/build.md` (step 4) describes the recovery and what 1.46.18 printed instead. The
+  CHANGELOG has a 1.46.19 entry.
+
+### What the recovery never does
+
+It calls only `gh api` (GET), `gh release download` and `gh release upload` without `--clobber`. So it never:
+- builds, or sends anything to the server;
+- creates a tag or a Release;
+- deletes an asset, or uses `--clobber`;
+- deletes the folder.
+
+### Decisions
+
+- **Same name, other content is pending, release.json included.** That is the rule as asked. In the main case the
+  Mac's recovery therefore ends with `release.json` KEPT REMOTE and exit 3, and the note says the Release's manifest
+  already lists the Mac files with the same sha256. The operator then knows nothing is missing and can remove the
+  folder by hand. The script does not treat that as complete on its own.
+- **The script travels with the files.** Copied into the folder, it keeps working after the worktree is removed or
+  the checkout moves, and finds its folder by itself (`dirname` of the script), from any directory.
+- **Equality is proved, never assumed.** Size first, then GitHub's sha256 `digest`, then a download streamed to disk.
+  Any step that cannot finish is UNVERIFIED, and the remote is kept.
+- **Concurrency.** There is no `--clobber`, so a name another process attached in between makes the upload fail.
+  The Release is read again and the file compared.
+
+### Remaining risks
+
+- **Name normalisation.** GitHub can rename an asset with unusual characters. The Tauri names have none; a renamed
+  one would be looked up under its original name.
+- **A draft Release** is not found by tag. The recovery reports it as possibly not existing yet.
+- **Download cost.** Assets without a `digest` (older uploads) are downloaded to compare: hundreds of MB, once per run.
+- **An asset left half-uploaded** (state other than `uploaded`) blocks its name until someone removes it on GitHub.
+  The script does not delete it.
+
+### Scenarios for the test batch (33 to 37)
+
+Run `attach-pending.mjs` against a `gh` stand-in (`GH_BIN`) that serves a Release with assets from a folder, logs every
+call, and can fail chosen calls. Every case also checks that the log has no `--clobber`, `release create`, `release
+delete`, `delete-asset` or tag operation, and that no `scp` or build ran.
+
+33. **A later manifest with Mac and Linux.**
+    - Setup: the Mac pending folder holds `ShvIA_<v>_universal.dmg`, `ShvIA.app.tar.gz`, their `.sha256` files and a
+      macOS-only `release.json`. The Release has the Linux files and a `release.json` listing macOS and Linux, whose
+      macOS entries are the folder's.
+    - GitHub afterwards: the four Mac files attached; the Linux files and the Mac+Linux `release.json` untouched.
+    - Local folder: unchanged, `pending.json` included.
+    - Message: four «attached» lines; «KEPT REMOTE release.json …», with the note that the Release's release.json
+      already lists this folder's 2 macos file(s) with the same sha256; «STILL PENDING: 1 of 5 file(s): release.json»;
+      exit 3.
+34. **An identical file already attached.** The `.dmg` is already on the Release, same bytes. Run it with a `digest`,
+    and again without (download path).
+    - GitHub: no upload call for it, nothing replaced.
+    - Local folder: unchanged.
+    - Message: «already there … identical». With every file in that state: «All N file(s) are on the Release …» and
+      the `rm -rf` line, exit 0, and the folder still present.
+35. **The same name with other content.** The Release's `ShvIA.app.tar.gz.sha256` (or the `.dmg`) has other bytes:
+    same size with another digest, then another size.
+    - GitHub: the remote file untouched, no upload or delete call for it.
+    - Local folder: unchanged.
+    - Message: «KEPT REMOTE … it was not overwritten», the file named in «STILL PENDING», exit 3.
+    - Variants: the asset in state `starter`, or a failing download, give «UNVERIFIED … the remote was not touched».
+36. **A resumed partial upload.**
+    - First run: the stand-in fails the upload of the second file, and that asset stays absent. Expected: the others
+      «attached», that one «FAILED», exit 3, the folder intact.
+    - Second run, the same printed command, from `/tmp`, with the repository copied under a path with spaces (`/tmp/a
+      b/…`): the attached ones «already there», the failed one «attached», then «All N file(s)…», exit 0.
+    - GitHub: every file once, the earlier ones not re-uploaded.
+37. **A concurrent attach.** The stand-in makes the asset appear between the listing and the upload, and fails the
+    upload as «already exists».
+    - (a) The same bytes appear: «already there», no second upload.
+    - (b) Other bytes appear: «KEPT REMOTE», the remote untouched.
+    - (c) The re-read fails too: «FAILED … the Release could not be read again», nothing replaced.
+
+    In all three: exit 3 unless every file is resolved, the folder intact, and no `--clobber` in the log.
+
+### Checked by reading, and what has not run
+
+- `node --check scripts/attach-pending.mjs` passes. The script was read end to end after each change. Two defects
+  found that way were fixed before the commit:
+  - the comparison would have held a whole asset in memory (now streamed to disk);
+  - a failed re-read could have broken the next files (now kept only when it succeeds).
+- The `prova-anexa-na-release.mjs` contract is untouched: `anexa_na_release_do_github` did not change in this round.
+- **Not run:**
+  - `bash -n build-local.sh` and `shellcheck` (not installed). The privacy plugin of this session still refuses shell
+    commands that name `build-local.sh`, so it was edited with the editor only;
+  - `prova:anexa`;
+  - the new script against any `gh`, real or stand-in;
+  - scenarios 28 to 37;
+  - any build, suite, ruler or upload, by the request.
+
+### Pending
+
+- The batch: scenarios 1 to 37. 28 to 32 belong to 1.46.18 (#291), and 33 to 37 to 1.46.19.
+- `bash -n`, `shellcheck` and `prova:anexa` on this version.
+- **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
+
+## Sixth round (07/12/2026): exit 0 only when the final read confirms every file
+
+### Request (07/12/2026, from the owner, translated from Portuguese)
+
+> Continue #292, branch `fix/release-attach-no-clobber`. Check the remote head and read «Fifth round»; the reference is
+> `e88b27dd`. #291 is merged. Keep other sessions' commits.
+>
+> Fix the final check of `scripts/attach-pending.mjs`. The operator must get exit 0 and the advice to remove the folder
+> only when the recovery can confirm on the Release the content of every file recorded in `pending.json`: «attached»
+> and «already there» alike. In the last listing, check each one's name, finished upload state, size and recorded
+> SHA-256. Reuse the existing comparison. When GitHub gives no digest, confirm the bytes by download and hash, without
+> holding the installer in memory. A file replaced by another of the same size must be detected. The confirmation holds
+> for the moment of the final read.
+>
+> If the final listing fails, even when everything was already on the Release, exit 3. If a file disappeared, changed,
+> is incomplete or cannot be compared, name it and give the reason. Keep the folder and do not suggest removing it
+> while the check is inconclusive. This final step only reads: no new upload, no overwrite, no asset deleted. Keep the
+> rule of another platform's more complete release.json, the normal publish and the #290 checks. The Linux
+> distribution stays outside this round.
+>
+> Implementation and static review only; tests for the batch, with no build, suite, simulator, upload or call to a real
+> Release. Add scenarios from 38 in this record: an installer replaced by another of the same size, a previously
+> identical file that disappears, a failed listing when everything was already there, and the positive control with
+> and without a remote digest. For each, the expected exit, the message to the operator and what happens to the folder.
+> Keep the earlier pending checks explicit (`bash -n`, `shellcheck`, `prova:anexa`). Save the request and the full
+> response here, keeping the five earlier rounds. English (US). Check #292 again before the push: if it is still open,
+> a draft and without `land`, use it; if it was merged, do not recreate the deleted branch. No merge, tag, release,
+> deploy or artifact change.
+
+### Checked before changing anything
+
+- **#292:** open, a draft, without labels, at `e88b27d`, the same as the remote branch. No commit from another session.
+  Master is still `50acbcc`.
+- **The final check of the fifth round** looked only at files this run `attached`, and only at their name and size.
+  So it had three gaps:
+  - a file «already there» at the start was never looked at again;
+  - a file replaced by another of the same size passed;
+  - a failed final listing marked only the attached files. When every file was «already there», the run still exited
+    0 and suggested `rm -rf`.
+
+### What changed (1.46.19, same version, unreleased)
+
+- **The final confirmation in `recover()`.** After the per-file loop, one listing of the Release (read only). Then, for
+  every file in state `attached` or `already there`, `compareAsset` (the existing comparison) runs on the listed asset:
+  - **an asset of that name must exist.** Otherwise the file is **NOT CONFIRMED**: «it is not on the Release at the
+    final read (it disappeared or was renamed)»;
+  - **its upload must be finished.** `compareAsset` now requires `state` to be exactly `uploaded`: another state is
+    «upload not finished», and a missing state is «GitHub does not report the asset's upload state». It used to accept
+    a missing state;
+  - **its size must be the recorded one, then its sha256.** GitHub's `digest` is used when present. Otherwise the
+    asset is downloaded with `gh release download` into a temporary folder, hashed in 1 MiB pieces and removed, never
+    held in memory. A same-size replacement therefore fails on the sha256;
+  - **the result:**
+    - the same content keeps the state, with «confirmed at the final read (uploaded, same size and sha256)»;
+    - other content, an unfinished upload, a failed download or an error is **NOT CONFIRMED**, with the reason and
+      «nothing was replaced».
+- **A failed final listing** turns every `attached` and `already there` file into **UNCONFIRMED**. The run prints
+  «STILL PENDING: the final listing of the Release failed (…), so nothing can be confirmed, even for files that were
+  already there» and exits 3.
+- **Exit 0** requires three things:
+  - the final listing succeeded;
+  - no file is pending;
+  - the number confirmed equals the number of files in `pending.json`.
+
+  Only then does it print «All N file(s) recorded in pending.json are confirmed on the Release …, by the final read:
+  uploaded, with the recorded size and sha256» and the `rm -rf` of the folder.
+- **Otherwise it exits 3** and keeps the folder. The removal by hand is mentioned only when every file left is
+  **KEPT REMOTE** (other content kept on purpose, as with another platform's more complete `release.json`): never while
+  a check was inconclusive, a file disappeared, an upload failed or a local copy changed.
+- **The final step only reads.** It calls `gh api` (GET) and `gh release download`; never upload, `--clobber`, or
+  delete. The upload, `--clobber`-free and per file, still happens only in the loop before it, as in the fifth round.
+- **Docs:** the script's header, `docs/build.md` (step 4) and the 1.46.19 CHANGELOG entry state the new exit rule.
+
+### Unchanged
+
+- The `release.json` rule: other content under that name is **KEPT REMOTE**, never replaced, with the note on what the
+  Release's manifest lists.
+- The normal publish and its first attachment attempt (`anexa_na_release_do_github`).
+- `guarda_anexo_pendente`, the #290 checks and partial publishes. `build-local.sh` did not change in this round.
+
+### Checked by reading, and what has not run
+
+- `node --check scripts/attach-pending.mjs` passes. `recover()` and `compareAsset()` were read end to end after the
+  change.
+- The review found one more gap, fixed before the commit: `compareAsset` treated an asset without `state` as
+  uploaded.
+- **Not run:**
+  - the script against any `gh`, real or stand-in;
+  - scenarios 28 to 44;
+  - `bash -n build-local.sh` and `shellcheck` (not installed). The privacy plugin of this session refuses shell
+    commands that name `build-local.sh`; that file did not change in this round;
+  - `prova:anexa`;
+  - any build, suite, simulator, upload or call to a real Release, by the request.
+
+### Scenarios for the test batch (38 to 44)
+
+The `gh` stand-in of 33 to 37 can change the Release between the per-file loop and the final listing (or between that
+listing and a download), can fail the final listing alone, and can serve assets with or without `digest`. Every case
+also checks that the final step makes no `release upload`, no `--clobber`, and no delete call.
+
+38. **An installer replaced by another of the same size.**
+    - Setup: every file confirmed in the loop. Before the final listing, the stand-in replaces `ShvIA_<v>_universal.dmg`
+      with other bytes of the same size. Run it without `digest` (the final step downloads and hashes), and again with
+      a `digest` of the new bytes.
+    - Expected exit: 3.
+    - Message: «NOT CONFIRMED ShvIA_<v>_universal.dmg — at the final read the Release has other content under this name
+      (its sha256 on the Release differs); nothing was replaced», then «STILL PENDING: 1 of N file(s): …». No `rm -rf`
+      and no removal hint.
+    - Folder: intact.
+39. **A file identical at first that disappears.**
+    - Setup: the `.sha256` of the `.dmg` is «already there» in the loop; the stand-in removes it before the final
+      listing.
+    - Expected exit: 3.
+    - Message: «NOT CONFIRMED … — it is not on the Release at the final read (it disappeared or was renamed)», and «STILL
+      PENDING» naming it. No re-upload in this run, no removal hint.
+    - Folder: intact. A second run uploads it again in the loop and, confirmed, exits 0.
+40. **The final listing fails when everything was already there.**
+    - Setup: every file «already there» in the loop; the stand-in fails the final `releases/<id>/assets` call.
+    - Expected exit: 3.
+    - Message: every file «UNCONFIRMED — the final listing of the Release failed (…)», then «STILL PENDING: the final
+      listing of the Release failed (…), so nothing can be confirmed, even for files that were already there». No
+      `rm -rf`.
+    - Folder: intact.
+41. **Positive control, with a remote digest.**
+    - Setup: some files attached in the loop, the others already there. The final listing serves each with `state:
+      uploaded`, its size and `digest: sha256:<recorded>`.
+    - Expected exit: 0. No `release download` call in the final step.
+    - Message: each line «confirmed at the final read …», then «All N file(s) recorded in pending.json are confirmed …»
+      and «can be removed by hand: rm -rf '<folder>'».
+    - Folder: still present; the script never deletes it.
+42. **Positive control, without a remote digest.**
+    - Setup: as 41, with no `digest` field.
+    - Expected exit: 0, with one `release download` per file in the final step.
+    - Every temporary `attach-pending-*` folder is removed afterwards. Run with a 300 MB asset under `node
+      --max-old-space-size=64` to show the installer is never held in memory.
+    - Message and folder: as in 41.
+43. **An unfinished or unreported upload state at the final read.**
+    - Setup: an asset in state `starter`, or without `state`.
+    - Expected exit: 3.
+    - Message: «NOT CONFIRMED … at the final read the asset is in state "starter" (upload not finished)», or «… GitHub
+      does not report the asset's upload state». No removal hint.
+    - Folder: intact.
+44. **Only content kept on purpose is left.** The main case of 33: the Mac files confirmed at the final read, and
+    `release.json` KEPT REMOTE (the Linux manifest that lists macOS and Linux).
+    - Expected exit: 3.
+    - Message: «STILL PENDING: 1 of 5 file(s): release.json», and the hint that the folder can be removed by hand if the
+      Release's copies are the ones to keep.
+    - Folder: intact. The same run with one Mac file NOT CONFIRMED prints no hint.
+
+### Pending
+
+- The batch: scenarios 1 to 44. 33 to 44 belong to #292 (1.46.19).
+- `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run (see the fourth and fifth rounds).
+- **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
 
