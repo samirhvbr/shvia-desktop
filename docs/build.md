@@ -760,6 +760,33 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      while another live run holds the lock. `build-local.sh` passes its own run id, so its own call
      passes.
 
+   **Since 1.46.23 the hand generation takes the lock too, and the lock has one implementation.**
+   In 1.46.22 a hand generation only looked for another holder. It could find the checkout free,
+   start rewriting `release.json` and the generation receipt, and a `--publish` started meanwhile
+   took the lock under it. Two hand generations never excluded each other either. Now:
+   - **One implementation: `scripts/checkout-lock.mjs`.** `build-local.sh` calls it (`acquire` and
+     `release`, with its run id and its shell's pid), and `release-manifest.mjs` imports it. The
+     rules are written once, in Node.
+   - **Mutual exclusion in both orders.** A hand generation takes the lock (mode
+     `release-manifest`) before touching anything and keeps it until it exits, releasing it on exit,
+     Ctrl-C, `kill` or a closed terminal. Whoever starts first keeps the checkout until the end, and
+     the other is refused, writing nothing: `build-local.sh` with exit 2, the generation with exit 1.
+   - **The D9 generation of `build-local.sh` works under its parent's lock.** The lock's owner is
+     the run named by `SHVIA_MANIFEST_RUN_ID`, and its pid is the generator's parent pid. It neither
+     takes nor releases the lock. Anyone else passing that run id is still refused.
+   - **The owner is atomic.** It is written to a temporary file inside the lock and renamed into
+     place, then read back. If that fails, the lock just created is removed and the run stops:
+     nothing runs without a complete owner.
+   - **A fresh lock is never taken as free.** A lock without a readable, complete owner (pid, host,
+     run id) counts as held for a minute after it was created, then as left behind. 1.46.22's
+     `key=value` owners are still read.
+   - **Release only by the owner.** A lock is removed only when its owner names the releasing run's
+     id and pid, and it is moved aside before removal. A run that finds its lock replaced by
+     another's leaves it, and says so. In 1.46.22 a run also removed a lock that had no owner file.
+   - **Kept from 1.46.22:** an interrupted run's lock is cleared by the next run (same host, pid gone
+     or no longer running the program that took it). Another host's lock is refused with the
+     `rm -rf` to run. The staging is per run.
+
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
    (`verify_macos_anna`, next to the `lipo` check). The reuse path passes through it too. It is the second line

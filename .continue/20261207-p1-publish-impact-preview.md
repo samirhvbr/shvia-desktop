@@ -9,8 +9,9 @@ with #292 (merge `1653928`). The seventh
 ([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not)) landed as 1.46.20 with #293 (merge
 `b962a45`). The eighth ([below](#eighth-round-07122026-the-sha256-files-are-confirmed-by-their-own-bytes-as-sent))
 landed as 1.46.21 with #294 (merge `881da0a`). The ninth
-([below](#ninth-round-07122026-one-build-localsh-run-per-checkout), 1.46.22) is draft pull request **#295**, from
-`fix/publish-run-isolation`, without `land`. Every round was implementation and review
+([below](#ninth-round-07122026-one-build-localsh-run-per-checkout)) landed as 1.46.22 with #295 (merge `daf9895`).
+The tenth ([below](#tenth-round-07122026-the-hand-generation-takes-the-lock-and-the-lock-has-one-implementation),
+1.46.23) is draft pull request **#296**, the successor of #295, from `fix/manifest-lock-mutex`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
@@ -1813,5 +1814,237 @@ files.
 - `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run. For this round, the `prova:*` rulers that cut
   functions out of `build-local.sh` should run too, since the top of the file changed.
 - The owner: delete the recreated `fix/pending-attach-record`.
+- **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
+
+## Tenth round (07/12/2026): the hand generation takes the lock, and the lock has one implementation
+
+### Request (07/12/2026, from the owner, translated from Portuguese)
+
+> Continue #295, branch `fix/publish-run-isolation`; check the remote head and read the Ninth round. The reference is
+> `40aab463`, version 1.46.22.
+>
+> Complete the isolation between `build-local.sh` and the hand generation of `release.json`. Main case:
+> 1. Someone runs `npm run release:manifest`.
+> 2. The generator finds the checkout free and starts working.
+> 3. Before it ends, another run starts `build-local.sh --publish` in the same checkout.
+> 4. Today the second run can take the lock while the first can still change `release.json` and the generation
+>    receipt.
+>
+> Guarantee mutual exclusion in both orders: whoever starts first keeps it until the end. Two simultaneous hand
+> generations must not change the same files either. Keep the legitimate D9 generation: it must recognise the run that
+> already holds the lock, without blocking itself or releasing its parent's lock.
+>
+> Also review taking and releasing the lock:
+> - a failed owner write must not let the run go on unprotected;
+> - a fresh lock with an absent, incomplete or unreadable owner must not count as free at once;
+> - a run must never remove another's legitimate lock;
+> - keep the recovery of interrupted runs and the conservative handling of another machine's locks;
+> - avoid duplicating rules that can diverge between Bash and Node.
+>
+> Keep macOS and Linux working, and the normal publish, the per-`MANIFEST_RUN_ID` staging, the receipts, the `.sha256`
+> files, the pending attachments and the earlier protections. Do not change `build-local.ps1`, the Linux distribution
+> or the publish policy. Do not delete remote branches.
+>
+> Implementation and static review; tests for the batch, with no build, real generator, suite, simulator, scp, publish
+> SSH or upload. Keep scenarios 1 to 61 and add 62 to 69:
+> - 62: hand generation first, publish after;
+> - 63: publish first, hand generation after;
+> - 64: two simultaneous hand generations;
+> - 65: the legitimate D9 generation under its parent's lock;
+> - 66: a failed owner write;
+> - 67: an owner briefly incomplete during acquisition;
+> - 68: the hand generator interrupted, and the recovery after;
+> - 69: an old run trying to release a lock that already belongs to another.
+>
+> Record the order of events without relying on sleep, the files that must stay intact, the lock's owner, the messages
+> and the exit codes. Keep the pending `bash -n`, `shellcheck`, `prova:anexa` and the other rulers. Save the request and
+> the full response as a Tenth round here and update the index. English (US); check the remote before each push;
+> continue on #295 if it is open, a draft and without `land`. If it was merged, do not recreate the deleted branch:
+> prepare a successor on a new branch with the next free version. No force-push, merge, tag, release, deploy or artifact
+> change.
+
+### Checked before changing anything
+
+- **#295 had been merged** at 15:04:16 UTC (merge `daf9895`, Release 1.46.22), and its branch was deleted. So this round
+  is a successor on a new branch, `fix/manifest-lock-mutex`, from master `daf9895`, at the next free version, 1.46.23.
+  The open PRs are only Dependabot's #285 and #286.
+- **The gap in 1.46.22:** `release-manifest.mjs` read the lock's owner and refused only when another live run held it.
+  It never took the lock.
+  - A hand generation could find the checkout free and start removing the receipt and rewriting `release.json`.
+  - A `build-local.sh --publish` started meanwhile found no lock and took it.
+  - Two hand generations never saw each other.
+- **The weak points of the bash lock:**
+  - **Owner write failure:** the run went on holding a lock without an owner file. Another run treated that as taken
+    for a minute and then cleared it, so both could run.
+  - **Release:** `libera_a_trava` removed the lock when it had no owner file, which might have been another run's
+    fresh lock.
+  - **Two rule sets:** the stale rules were written in bash and again, differently, in Node (only `kill -0`, no
+    command check, no age).
+
+### The decision
+
+**One lock implementation in Node, `scripts/checkout-lock.mjs`**, used by `build-local.sh` through a small command
+line and imported by `release-manifest.mjs`.
+- **Why Node.** `release-manifest.mjs` is Node and must take the lock itself, while `build-local.sh` already calls
+  `node` at many steps. One implementation removes the divergence. A bash-only lock would make the generator call bash
+  and parse its output. A Node-only lock costs `build-local.sh` two `node` calls (take and release).
+- **Why the same directory and the same rules.** A lock that only one side takes cannot give mutual exclusion in both
+  orders. The hand generation now takes the same lock as the publish, for its whole length.
+- **Why the D9 generation is recognised by parent pid as well as run id.** A run id alone could be copied from the
+  owner file by a hand run.
+
+### What changed (1.46.23)
+
+- **`scripts/checkout-lock.mjs` (new):**
+  - `LOCK_DIR` is `src-tauri/target/.build-local.lock`, `OWNER` is `owner` inside it, and `GRACE_MS` is 60 s.
+  - **`readOwner()`** reads JSON (1.46.23) or `key=value` (1.46.22). The owner counts only with an integer pid, a host
+    and a run id; anything else is no owner.
+  - **`stillRunning(pid, marker)`:** `process.kill(pid, 0)`, where `ESRCH` means gone and `EPERM` means alive. Then
+    `ps -p pid -o command=`, which must still contain the marker (`build-local`, or `release-manifest`). When `ps`
+    cannot answer, the pid counts as alive.
+  - **`decide(owner, age, host)`:**
+    - no owner: held while the lock is under a minute old, then free;
+    - another host: foreign;
+    - same host: held when still running, otherwise free.
+  - **`acquire({mode, runId, pid, marker})`:**
+    - It creates `src-tauri/target`, then tries `mkdir LOCK_DIR` up to three times.
+    - **On creating it:** the owner (pid, host, run id, start, mode, marker) is written to `owner.tmp-<pid>-<random>`,
+      renamed to `owner` and read back. On any failure the lock is removed, and the result is a refusal (no run goes on
+      unprotected).
+    - **On finding it taken:** if the lock is gone by the time it is read, it retries. Otherwise it decides:
+      - held or foreign is a refusal naming the holder;
+      - free reads the owner again (bytes and, without an owner, age) and continues if it changed. It then renames
+        the lock to `.stale-<pid>-<random>`, removes that, says so, and names the interrupted run's staging directory
+        when there is one.
+  - **`release({runId, pid})`:** only when the owner names that run id and that pid. The lock is renamed to
+    `.released-…`, then removed. Otherwise «not-ours» or «absent», and nothing is removed.
+  - **`heldByParent(runId)`:** the owner's run id is `runId`, its pid is `process.ppid`, and its host is this one.
+  - **`refusal(result, who)`:** the message for held, foreign and failed. It is shared by both sides.
+  - **The command line:** `acquire --mode M --run-id ID --pid PID --marker TEXT` (exit 0, or 3 refused, or 2 wrong
+    use), and `release --run-id ID --pid PID` (exit 0; it says so when the lock was not this run's).
+- **`build-local.sh`:**
+  - `veredito_da_trava` and the bash lock loop are removed, and `BUILD_LOCK_DIR` is no longer used.
+  - `trava_o_checkout` checks that `node` exists, then runs `node scripts/checkout-lock.mjs acquire --mode publish|build
+    --run-id $MANIFEST_RUN_ID --pid $$ --marker build-local`.
+  - `libera_a_trava` (from the `EXIT` trap) runs `… release --run-id $MANIFEST_RUN_ID --pid $$`.
+  - The lock is still taken right after the options, before `git pull`. A refusal is still exit 2. The D9 call is
+    unchanged: `SHVIA_MANIFEST_RUN_ID=$MANIFEST_RUN_ID node scripts/release-manifest.mjs`, a direct child of this shell,
+    so its parent pid is `$$`.
+- **`scripts/release-manifest.mjs`:**
+  - 1.46.22's look-only check is replaced. It runs first thing, before the receipt is removed or anything is written.
+  - **The D9 generation:** `heldByParent(SHVIA_MANIFEST_RUN_ID)` recognises it, so it works under the parent's lock,
+    neither taking nor releasing it.
+  - **Any other call** acquires it with mode `release-manifest` and the marker `release-manifest`. Its run id is
+    `SHVIA_MANIFEST_RUN_ID` when given, else `release-manifest-<ms>-<pid>`.
+    - A refusal prints the shared message and exits 1, having written nothing.
+    - The lock is released in `process.on("exit")`, by this run id and pid. `SIGINT`, `SIGTERM` and `SIGHUP` exit
+      through it.
+- **Docs:** `docs/build.md` (a «Since 1.46.23» paragraph after 1.46.22's) and the 1.46.23 CHANGELOG entry.
+  `build-local.ps1` is not changed. A generation it starts takes the lock like any hand run.
+
+### Who holds the lock, by case
+
+| Situation | Owner of `.build-local.lock` | The other side |
+|---|---|---|
+| `build-local.sh` running | its shell's pid, its `MANIFEST_RUN_ID`, mode `publish` or `build`, marker `build-local` | a hand generation: exit 1; another `build-local.sh`: exit 2 |
+| its D9 generation | unchanged (the parent's) | — |
+| a hand generation running | the node pid, `release-manifest-…`, mode and marker `release-manifest` | `build-local.sh`: exit 2; another hand generation: exit 1 |
+| an interrupted holder (SIGKILL) | left behind; cleared by the next run on the same host | — |
+| another host's holder | kept | refused with the `rm -rf` line |
+
+### Checked by reading, and what has not run
+
+- **Syntax:** `node --check` passes on `checkout-lock.mjs` and `release-manifest.mjs`. `sync-version --verificar`
+  passes (1.46.23).
+- **Rulers:** none runs `build-local.sh` whole; they cut functions out of it. None runs or copies `release-manifest.mjs`
+  (searched in `scripts/prova-*`, the `*.test.mjs` files and the workflows), so the new `import` reaches no copied
+  script.
+- **Two defects found in review and fixed before the commit:**
+  - a lock released between a failed `mkdir` and the owner read would have been judged held (age 0). It now retries;
+  - the bash release removed an ownerless lock. The Node release never does.
+- **Not run:**
+  - `bash -n build-local.sh` and `shellcheck` (not installed). The privacy plugin still refuses shell commands that read
+    `build-local.sh`, which was edited in the editor;
+  - `prova:anexa` and the other `prova:*` rulers;
+  - the lock module itself, and any build, generator, suite, simulator, scp, SSH or upload, by the request.
+
+### Remaining limits and risks
+
+- **A small race when clearing a stale lock.** Between the re-read and the rename, another run could clear it and take
+  a new one. The window is milliseconds and needs three processes at once.
+- **PID reuse.** It is caught through `ps` when the new process runs something else. When `ps` cannot answer, the pid
+  counts as alive, which is conservative and needs a wait or a hand removal.
+- **A hand generation killed with SIGKILL** leaves a lock its next run clears. A run hung but alive keeps the lock until
+  it is stopped.
+- **`node` is now needed to take the lock.** It already was for most steps.
+- **Outside the lock:** other hand tools (`npm ci`, `tauri build`, `npm run pull`), and `build-local.ps1` itself
+  (unchanged), which does not take the lock, though the generation it calls does.
+
+### Scenarios for the test batch (62 to 69)
+
+Order the events with barriers, not `sleep`. Each scenario stops one side at a known point and releases it when the
+other has acted:
+- `release-manifest.mjs` stopped by an environment hook (or by `node --inspect-brk`) right after `acquire`;
+- `build-local.sh` stopped after `trava_o_checkout` by a stand-in `git` that blocks on a FIFO;
+- the stand-ins for the build, `scp` and `gh` from 56 to 61.
+
+Every case lists the owner of the lock at each step.
+
+62. **Hand generation first, publish after.**
+    1. `npm run release:manifest` takes the lock (owner: its node pid, `release-manifest-…`), removes the receipt and
+       stops at the barrier.
+    2. `build-local.sh --publish` starts. `checkout-lock.mjs acquire` refuses with «✗ Another run is using this
+       checkout: pid <node>, run release-manifest-…, release-manifest, since …», and `build-local.sh` exits 2. No `git
+       pull`, build, fetch, generation or staging.
+    3. The generator resumes, writes `release.json` and its receipt, exits 0 and releases the lock.
+
+    Intact throughout: the generator's `release.json` and receipt, as it wrote them. Afterwards no `.build-local.lock`
+    remains, and a new `--publish` takes the lock and runs normally.
+63. **Publish first, hand generation after.**
+    1. `build-local.sh --publish` takes the lock (owner: its shell pid, its `MANIFEST_RUN_ID`, `publish`) and stops
+       after the lock, or after its `--stage-publish`.
+    2. `npm run release:manifest` gets the shared refusal and exits 1. It writes nothing: `release.json`, the
+       generation receipt and `publish-stage/<id>` are byte for byte unchanged.
+    3. The publish resumes and sends its own files.
+    4. Variant: `SHVIA_MANIFEST_RUN_ID=<the publish's id> npm run release:manifest` is refused too, because its parent
+       is not the publish's shell.
+64. **Two simultaneous hand generations.** G1 takes the lock and stops. G2 gets the refusal, exit 1, writes nothing. G1
+    resumes and ends. G2 run again then succeeds. `release.json` and the receipt are only ever G1's, then G2's, never
+    interleaved.
+65. **The legitimate D9 generation under the parent's lock.** In a single `--publish`, D9 runs `release-manifest.mjs`
+    with `SHVIA_MANIFEST_RUN_ID=$MANIFEST_RUN_ID`. `heldByParent` is true (same run id, owner pid = its `ppid`).
+    - It does not acquire or release, and does not refuse itself.
+    - Its receipt carries the run's id, and the lock stays the parent's until the `EXIT` trap releases it.
+    - Exit 0. Scenarios 1 to 61 hold.
+66. **A failed owner write.** Make `owner.tmp-*` impossible to write (a read-only `src-tauri/target/.build-local.lock`
+    created by a stand-in `mkdir`), or the rename fail.
+    - `acquire` removes the lock it created and refuses with «✗ The checkout lock could not be taken safely: the lock's
+      owner could not be written (…). Nothing was done.»: exit 3, and `build-local.sh` exits 2 (exit 1 for a hand
+      generation).
+    - No lock is left. Nothing ran: no `git pull`, no write.
+67. **An owner briefly incomplete during acquisition.** A run holds the lock directory with no `owner`, or with a
+    1.46.22 `key=value` owner missing `run_id`, or with unreadable bytes.
+    - The lock is fresh, under a minute: another run's `acquire` decides held and refuses, naming «an owner not
+      readable yet». The lock is untouched.
+    - The same lock over a minute old: cleared as left behind, with the message.
+    - A 1.46.22 owner that is complete is read and judged like a 1.46.23 one.
+68. **The hand generator interrupted, and the recovery after.**
+    - (a) Ctrl-C or `kill` (TERM) while it holds the lock: `process.on("exit")` releases it (exit 130 or 143). A
+      following `--publish` finds no lock.
+    - (b) SIGKILL: the lock remains with the dead pid. The next `build-local.sh` or hand generation prints «⚠️ Cleared a
+      checkout lock left by an interrupted run (pid …, run release-manifest-…, …)», takes the lock and proceeds.
+    - (c) Its pid reused by an unrelated process: `ps` shows no `release-manifest`, so the lock is cleared as well.
+69. **An old run tries to release a lock that already belongs to another.** Run A's lock is removed by hand, or cleared
+    as left behind while A was stopped and then resumed. Run B takes the lock. A ends.
+    - A's `release --run-id A --pid <A>` sees owner B: it prints «⚠️ The checkout lock now belongs to another run (or
+      its owner is unreadable); it was left as it is.» and exits 0.
+    - B's lock and owner are byte for byte intact, and B ends normally and releases its own lock.
+    - The same for a hand generation's `process.on("exit")` release.
+
+### Pending
+
+- The batch: scenarios 1 to 69. 62 to 69 belong to 1.46.23.
+- `bash -n build-local.sh`, `shellcheck`, `prova:anexa` and the other `prova:*` rulers, still not run.
+- The owner: delete the recreated `fix/pending-attach-record` (still on GitHub).
 - **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
 
