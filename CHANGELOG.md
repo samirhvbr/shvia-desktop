@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.46.17 - Refuse a publish whose release.json cannot be proved to be this run's manifest, or whose files do not match it, before anything is sent
+
+**Functional validation pending.** Implementation and static review only: no suite, ruler, simulator, installer build
+or publish was run. Scenarios 16 to 27 of `.continue/20261207-p1-publish-impact-preview.md` are for the test batch.
+
+**Policy change, decided by the owner on 07/12/2026:** a publish is blocked when it cannot be proved that `release.json`
+belongs to this run's generation and matches the files that go up. A partial publish with a valid manifest is still
+allowed, and the loss of a platform stays information. Recovering the Linux distribution is not part of this change.
+
+The 1.46.15 preview already said when no candidate of this run existed, but the upload went on. `publish_release`
+sent the files release.json listed, found by name in the bundle, as they were. After a failed generation, a same-version
+retry uploaded the current bundle next to the published manifest's sha256 and signatures.
+
+- **First thing in `publish_release`: `publish-impact.mjs --check-publish`.** It runs `checkCandidate` with the
+  receipt, the same rules as the preview, with two more on the receipt: a non-empty list of distinct file names, and
+  this machine's platform. It refuses all of these:
+  - a generator that exited non-zero or found no artifact;
+  - a missing, invalid or older receipt (another run's id);
+  - a leftover `release.json`, or one changed after the generation (sha256);
+  - another version than `version.md`'s;
+  - a manifest without this platform's artifacts or with incomplete entries.
+
+  It runs before the Mac slice, anna, Apple-signature and key checks.
+- **Right before the `scp`: `--stage-publish src-tauri/target/publish-stage`.**
+  - Every artifact `release.json` lists for this platform must be in the bundle exactly once, with the declared size
+    and sha256, and with its `.sha256` file stating the same.
+  - It is copied into the stage directory and hashed again, and `release.json` is written there from the checked bytes.
+  - The `scp` sends those copies and the GitHub Release receives them, so the checked files are the uploaded ones.
+  - A missing file, a size or checksum mismatch, a file found twice, or a local file other than the declared one is
+    refused here.
+- **A refusal** prints `PUBLISH REFUSED`, the reason, what to do (publish again so the manifest is regenerated, or
+  rebuild with `--force`) and «Nothing was sent». `publish_release` returns before the `scp`, so the GitHub Release step
+  never runs.
+- **Not waivable.** `SHVIA_PUBLISH_SEM_MESCLAR=1` still only replaces the published manifest instead of merging.
+- **Independent of the preview.** The preview reads the published copy and never blocks. A failure of that copy does
+  not touch the check, which never reads it. Its wording now says the integrity check runs before the upload.
+- **Unchanged:**
+  - local builds without `--publish`;
+  - the reuse path, which regenerates `release.json` in the same run;
+  - the same-version merge: other platforms' entries are checked for completeness only;
+  - the signature, notarization, key and post-upload URL checks;
+  - the pacman database files, which are not in the manifest and go up as before;
+  - a same-platform entry kept from another machine must still be in this bundle, as before, and now with the
+    declared bytes.
+
 ## 1.46.16 - Code mode's authorized folders and project bindings are saved for real: a failed write is reported, and a damaged list no longer brings back the old bindings
 
 **Functional validation pending.** This round is implementation and static review only: no suite, simulator, app build

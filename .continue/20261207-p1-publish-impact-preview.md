@@ -1,8 +1,9 @@
 # P1: what a publish does to each platform's updates, shown before any upload
 
 **Status: open.** The first round (1.46.14) landed with #287 (merge `97f7722`, 07/12/2026 12:14 UTC). The second
-round (1.46.15, [below](#second-round-07122026-only-a-candidate-this-run-generated)) is draft pull request #288, the
-successor of #287, without `land`. Both rounds were
+round (1.46.15, [below](#second-round-07122026-only-a-candidate-this-run-generated)) landed with #288 (merge
+`e527326`, 12:29 UTC). The third (1.46.17, [below](#third-round-07122026-a-publish-refuses-what-it-cannot-prove)) is
+draft pull request **#290**, the successor of #288, from `feat/publish-integrity-guard`, without `land`. Both rounds were
 implementation and static review only. The scenarios wait for the test batch, and this file leaves the queue in the
 commit that records that run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card
 P1 «publicar-linux»), which this change does not make.
@@ -284,6 +285,53 @@ Drive `scripts/publish-impact.mjs` directly with made-up manifests (its function
    The script copies the server's rule, and nothing else fails when the two drift apart: this test is where a change
    on the server should show.
 
+16. **An old manifest of the same version with new local artifacts** (third round). The bundle is rebuilt after the
+    generation (or `release.json` is the published copy of this version and the generator failed).
+    - Expected: `--check-publish` refuses on the receipt or the sha256; when the manifest is this run's but the bundle
+      changed after it, `--stage-publish` refuses on the size or sha256 of the first changed file.
+    - In each case: «PUBLISH REFUSED», what to do, «Nothing was sent», and no `scp`, no `gh release upload`.
+17. **A residual manifest after a generator failure.** The generator exits 1 after the merge download; `release.json`
+    is the published copy.
+    - Expected: the preview says the impact could not be determined; `--check-publish` refuses «the manifest generator
+      … exited with 1» and says to publish again; zero uploads.
+18. **A receipt of another run.** Put back the receipt of an earlier run (or run the generator with another
+    `SHVIA_MANIFEST_RUN_ID`). Expected: «the generation receipt is not from this run»; zero uploads.
+19. **The manifest changed after the generation.** Change one byte of `release.json` after D9.
+    - Expected: `--check-publish` refuses on the sha256 («a leftover or a later change»).
+    - Variant: change it between `--check-publish` and `--stage-publish` (a stand-in for `confere_chaves_do_manifesto`
+      that edits it): `--stage-publish` runs `checkCandidate` again and refuses.
+20. **An artifact changed after the generation.** Append a byte to the `.deb` (or replace `ShvIA.app.tar.gz`) after D9.
+    - Expected: `--stage-publish` refuses with the file's path and «has N bytes, and release.json declares M».
+    - Variant: a file changed while being copied (a stand-in `copyFileSync` that alters the copy) is refused as «changed
+      while it was copied», and the stage directory is removed.
+21. **A size or SHA-256 mismatch.**
+    - Same size, other bytes: «is not the file release.json declares (its sha256 differs)».
+    - A `.sha256` file stating another hash or another name: «does not state the sha256 in release.json».
+    - A file found twice under the bundle (depth ≤ 3): «is in the bundle more than once».
+    - A declared file missing: «is declared in release.json and is not in …».
+22. **`SHVIA_PUBLISH_SEM_MESCLAR=1` with an invalid candidate.** Generator failure, or a leftover, in that mode.
+    Expected: the same refusals as 17 to 19; the variable changes only the merge; zero uploads.
+23. **A legitimate partial publish with a valid candidate.** Published `1.46.15` with macOS and Linux; a Mac publish of
+    `1.46.17` alone.
+    - Expected: the preview lists the Linux loss with 🔴. `--check-publish` and `--stage-publish` pass.
+    - The `scp` (stand-in) receives the staged `.dmg`, `ShvIA.app.tar.gz`, their `.sha256` and `release.json`. The
+      GitHub Release step receives the same paths.
+24. **A legitimate same-version merge between Mac and Linux.** The Mac published `1.46.17`; the Linux machine publishes
+    `1.46.17`.
+    - Expected: the candidate keeps the Mac entries (checked for completeness only, not looked for locally).
+    - `--stage-publish` copies only the Linux files and `release.json`. No refusal for the absent Mac files.
+25. **The preview's copy unavailable, with a valid candidate.** `PUBLISHED_MANIFEST_COPY` in an unwritable directory.
+    - Expected: the warning, the preview saying the published side was not read.
+    - `--check-publish` and `--stage-publish` pass, since they never read the copy, and the upload proceeds.
+26. **Zero uploads in every refused case.** Replace `scp` and `gh` with stand-ins that log their calls and run 8, 9,
+    10, 11 and 16 to 22 through `publish_release`.
+    - Expected: both logs empty, `publish_release` returns 1, and the main flow stops before `[f121]`.
+    - No partial copy is left in `src-tauri/target/publish-stage` after a staging refusal.
+27. **A legitimate reuse of an earlier build with a fresh manifest.** `can_reuse_build` reuses the bundle; D9 runs in
+    this run with this run's id.
+    - Expected: a receipt of this run, both checks pass, and the reused files go up from the stage directory.
+    - `can_reuse_build` itself is unchanged: it still reads the `release.json` on disk before the fetch.
+
 ## Suggested text for the panel card (in Portuguese, the panel's language), first round
 
 > **Prévia do impacto no publish (1.46.14, PR em rascunho, validação pendente).** Antes de qualquer upload, o
@@ -411,6 +459,9 @@ sample files. `shellcheck` is still not installed here.
 
 ### Pre-existing risk recorded separately (needs a policy change, the owner's decision)
 
+> **Resolved in the third round (1.46.17):** the owner authorized the block, and `publish_release` now refuses this
+> case before any upload. The text below is kept as it was written in the second round.
+
 **A publish uploads `release.json` even when this run generated none.** After a failed generation, or one that found
 no artifact, `publish_release` still runs with the `release.json` it finds:
 
@@ -455,4 +506,232 @@ from that branch (`e88f8cf` + `884af66` + this note), without `land`.
 > inválido, ele diz que o impacto não pôde ser determinado, em vez de «nenhuma plataforma perde». Nada bloqueia o
 > publish. Um risco anterior ficou registrado para decisão sua: o publish sobe o `release.json` mesmo quando esta
 > execução não gerou nenhum. **O Linux continua sem atualização: a recuperação depende da sua escolha neste cartão.**
+
+## Third round (07/12/2026): a publish refuses what it cannot prove
+
+**Goal.** Turn what the second round's preview already detects into a mandatory protection: refuse an upload whose
+manifest is a leftover, invalid, or does not match the files that go up.
+
+### Prompt received (07/12/2026, from the owner, translated from Portuguese)
+
+> Continue #288 (1.46.15, at `80f63290`). Read the record, especially «Pre-existing risk recorded separately».
+> Implement a mandatory protection against publishing leftover, invalid or inconsistent manifests: the publish path must
+> use what the preview already detects to prevent inconsistent uploads.
+>
+> Product decision of this round: block the publish technically when it cannot be proved that the manifest belongs to
+> the current generation and matches the files that will be sent. Legitimate partial publishes stay allowed, and the
+> loss of a platform caused by a new, valid manifest keeps the existing informative alert. Recovering the Linux
+> distribution stays pending and is not part of this change.
+>
+> Requirements:
+> 1. Reuse `checkCandidate()` and the second round's checks, without duplicating rules.
+> 2. Before any upload, require all of these:
+>    - a successful generation and a valid receipt of the current run;
+>    - matching `run_id` and manifest SHA-256;
+>    - the version of `version.md`, and the right platform;
+>    - a non-empty, valid list of generated files;
+>    - the declared local artifacts present.
+> 3. Check the size and SHA-256 of the local artifacts actually sent against the candidate.
+> 4. Validate the same files that are published.
+> 5. Refuse in each of these cases:
+>    - a generator error, or a generator that found no artifact;
+>    - a missing, invalid or old receipt;
+>    - a residual manifest, or one changed after the generation;
+>    - a different version;
+>    - a missing file, a size or checksum mismatch, or a local artifact other than the declared one.
+> 6. Refuse before the first upload, including the GitHub Release attachment.
+> 7. Give a clear diagnosis, with what to do: regenerate the manifest or rebuild the package.
+> 8. Keep local builds without `--publish`.
+> 9. Keep the legitimate publish of a single platform and the same-version merge.
+> 10. Keep `SHVIA_PUBLISH_SEM_MESCLAR=1` for the merge, never as a way around integrity.
+> 11. Keep the preview and the mandatory check independent.
+> 12. A failure of the preview's copy alone must not invalidate a proved candidate.
+> 13. Keep the signature, notarization, key, checksum and reuse checks.
+> 14. Do not require local files of other platforms kept by the merge.
+> 15. Review failures under `set -euo pipefail`.
+> 16. Update the docs and the CHANGELOG.
+>
+> Continue on #288 if it is still open, otherwise check the updated master and open a draft successor, keeping the
+> history of the earlier rounds. Tests are for the batch: implementation and
+> static review only, no suites, simulators, builds or publishes, no waiting for CI. Add scenarios 16 to 27. Update this
+> record, keeping the first two rounds, with the items listed in the request. Commit, push, keep the draft without
+> `land`, in English (US). No merge, deploy, release, tag or publish, and do not change the artifact.
+
+### The policy change
+
+Until 1.46.15 nothing about the manifest's provenance stopped a publish: the preview only informed, and `publish_release`
+sent whatever `release.json` listed. From 1.46.17 a publish is **refused** when release.json cannot be proved to be
+this run's manifest, or when the files that would go up are not the ones it declares. This is the owner's decision of
+07/12/2026. The partial-publish policy is unchanged: a valid new manifest that drops a platform still goes up, with the
+preview's 🔴 alert.
+
+### Diagnosis and risks found
+
+- **A leftover could be uploaded.** The second round's pre-existing risk: after a failed or empty generation,
+  `publish_release` sent the `release.json` it found. On a same-version retry it uploaded the current bundle next to the
+  published sha256 and signatures.
+- **The upload list was not the checked list.** `publish_release` found each declared file with `find … -print -quit`
+  (the first match, silently) and sent it as it was. Nothing compared its size or sha256 with `release.json` before the
+  upload. The public-URL check after the upload covered one signed artifact, and only once the server already served it.
+- **A window between check and upload.** Even a check in place would leave the whole `scp` (with its password prompt)
+  for a file to change on disk before it is read.
+- **`--check-publish` alone would not be enough.** A valid receipt proves the manifest, not the bundle: a package
+  rebuilt after the generation would still mismatch its manifest.
+
+### Implementation (1.46.17)
+
+- **`scripts/publish-impact.mjs`, `checkCandidate` (shared with the preview):**
+  - the receipt's `files` must be a non-empty list of distinct names;
+  - the receipt's `platform` must be this machine's.
+
+  The preview and the check use these rules from one place.
+- **`publish-impact.mjs --check-publish`:** `checkCandidate` with `verify: true` and the generator's exit code (absent =
+  refused). It prints «✔ release.json is this run's manifest …», or refuses (exit 3) with `PUBLISH REFUSED`, the reason,
+  what to do per kind and «Nothing was sent».
+- **`publish-impact.mjs --stage-publish <dir>`:**
+  - the same check, then `verifyLocalArtifacts`. Each artifact of this platform must be found exactly once in the bundle
+    (`findInBundle`, the old `find -maxdepth 3 -type f -name` rule), with its size and sha256 (`hashFile`, 1 MiB
+    pieces), and with its `.sha256` file agreeing;
+  - then `stageForPublish`. The directory must be under `src-tauri/target`. It is emptied, each file is copied and
+    hashed again, and `release.json` is written from the checked bytes and hashed against the receipt;
+  - it prints the staged paths, one per line, and removes partial copies on a refusal;
+  - any unexpected error is a refusal too.
+- **`build-local.sh`, `publish_release`:**
+  - first `--check-publish`;
+  - then the existing checks (Mac slices, anna, Apple signature, keys);
+  - then `--stage-publish "$PUBLISH_STAGE"`, whose paths become `arquivos`, plus the pacman database files as before;
+  - then the one `scp "${arquivos[@]}" "$PUBLISH_DEST"` (release.json is the last staged path), and `PUBLICADOS` is
+    that list for the GitHub Release step.
+
+  The `find` loop and its «AUSENTES» message are replaced by the staging. The main flow removes the stage directory
+  after the GitHub Release step. `PUBLISH_STAGE` is `src-tauri/target/publish-stage`.
+- **Preview wording:** an undetermined candidate now says the integrity check refuses it; a valid one says partial
+  publishes are allowed and the upload still has to pass the integrity check.
+- **Docs:** `build-local.sh` header, `docs/build.md` (a 1.46.17 paragraph after the 1.46.15 one), `CHANGELOG.md`
+  (1.46.17), version 1.46.17.
+
+### Files modified in this round
+
+| File | Change | Static evidence |
+|---|---|---|
+| `scripts/publish-impact.mjs` | receipt `files`/`platform` in `checkCandidate`; `hashFile`, `findInBundle`, `verifyLocalArtifacts`, `stageForPublish`, `refuse`, `publishGuard`; two CLI modes; preview wording | `node --check`; each refusal path read; stdout carries only staged paths, every message goes to stderr |
+| `build-local.sh` | `publish_release`: check first, staged list before the `scp`; `PUBLISH_STAGE`; cleanup after `[f121]`; header | `bash -n`; `verify_macos_anna \|\| return 1` still precedes the literal `scp "${arquivos[@]}"` that `prova-empacota-sem-anna.mjs` reads; every new command is in an `if` condition |
+| `docs/build.md`, `CHANGELOG.md` | the 1.46.17 rules | read in place |
+| `version.md` and the synced files | 1.46.17 | `sync-version --verificar`: 6 carriers agree |
+| this file, `.continue/README.md` | third round, scenarios 16 to 27 | read in place |
+
+`scripts/release-manifest.mjs` did not change in this round: its receipt already carries what the check needs. Not run,
+by the request: suites, rulers, simulators, builds, publishes, the scripts on sample files. `shellcheck` is not
+installed here.
+
+### What blocks a publish (from 1.46.17)
+
+Each one refuses in `publish_release`, before the `scp` and the GitHub Release step:
+
+- the generator exited non-zero, or its exit code is unknown;
+- the generator found no artifact (receipt `no-artifacts`);
+- no receipt, an unreadable one, another run's (`run_id`), a status other than `ok`, an empty or invalid `files` list,
+  or another platform;
+- `release.json` unreadable, not this run's bytes (a leftover, the published copy, a later change), not valid JSON,
+  without a semver version or platforms, another version than `version.md`'s, without this platform's artifacts,
+  with an incomplete entry, or without one of this build's files;
+- a declared file of this platform missing from the bundle, or found more than once;
+- its size or sha256 not the declared one, or its `.sha256` file stating another hash or name;
+- a file that changes while it is copied for the upload, or a staged `release.json` that is not the generated one;
+- a stage directory outside `src-tauri/target`, or any error inside the check.
+
+### What stays informative only
+
+- The preview: the platform table, the 🔴 losses (a removed platform, a removed format, an older version), «already
+  absent», and «the impact could not be determined».
+- The published side not read, or its copy impossible to keep (`guarda_copia_do_publicado`): a warning, never a refusal.
+- `SHVIA_PUBLISH_SEM_MESCLAR=1`: it replaces instead of merging. It never waives the check.
+
+### Compatibility
+
+- **Kept:**
+  - local builds without `--publish`: `publish_release` is not called;
+  - the reuse path: D9 always runs, so a reused bundle gets a fresh receipt of this run (scenario 27);
+  - a single-platform publish, and the same-version merge: other platforms' entries are not looked for (scenarios 23
+    and 24);
+  - the Mac slice, anna, Apple signature and notarization, and key checks, in the same order;
+  - the post-upload public-URL check;
+  - `release.json`'s format and the `.sha256` files;
+  - the pacman database files, sent as before, outside the manifest.
+- **Stricter:**
+  - a file found twice under the bundle is refused (it used to be the first `find` match);
+  - a `.sha256` file that disagrees is refused;
+  - a same-platform entry kept from another machine must be in this bundle with the declared bytes (it used to be sent
+    as found).
+- **Different:** the files reach the server and the GitHub Release from `src-tauri/target/publish-stage`, under the
+  same names. Scenario 7's «same file list» means the same names from that directory.
+
+### Remaining risks
+
+- **Disk.** The stage directory holds a second copy of this platform's packages (hundreds of MB) until the GitHub
+  Release step ends, or until the next publish when a step fails.
+- **Time.** Each package is hashed twice (bundle and copy) and copied once: seconds per publish.
+- **The rules are copied, not shared, with the server.** The preview copies the server's offer rule, and this check
+  copies the merge format. A change in `release-manifest.mjs`'s output needs this script to follow, and scenario 15
+  covers the server side only.
+- **The receipt is not a signature.** Someone who edits `release.json` and recomputes its sha256 into a receipt with
+  this run's id passes. The check protects against leftovers and accidents, not against an attacker on the build
+  machine.
+- **The pacman database files are not in the manifest** and are not checked. As before, they go up as found.
+- **Linux is still not offered an update.** Recovering it depends on the owner's publish decision on card P1
+  «publicar-linux».
+
+### Complete test batch (27 scenarios)
+
+The scenarios are detailed in *Script for the test batch* above.
+
+| # | Scenario | Round |
+|---|---|---|
+| 1 | 1.46.2 Mac and Linux → 1.46.7 Mac only: the Linux loss | 1 |
+| 2 | Windows previously absent is not a loss | 1 |
+| 3 | A second 1.46.7 publish from Linux keeps the Mac | 1 |
+| 4 | First publish, nothing published | 1 |
+| 5 | The remote manifest cannot be read | 1 |
+| 6 | Several formats of one platform | 1 |
+| 7 | Compatibility with signing and publishing | 1 |
+| 8 | The generator fails with an earlier release.json present | 2 |
+| 9 | The generator exits 0 without artifacts | 2 |
+| 10 | The candidate's version is not version.md's | 2 |
+| 11 | An invalid or incomplete candidate | 2 |
+| 12 | The auxiliary copy cannot be written | 2 |
+| 13 | A new attempt after a failed generation | 2 |
+| 14 | A legitimate same-version candidate with several platforms | 2 |
+| 15 | `offer()` and `impact()` against the server's rule | review of #287 |
+| 16 | An old same-version manifest with new local artifacts | 3 |
+| 17 | A residual manifest after a generator failure | 3 |
+| 18 | A receipt of another run | 3 |
+| 19 | The manifest changed after the generation | 3 |
+| 20 | An artifact changed after the generation | 3 |
+| 21 | A size or SHA-256 mismatch | 3 |
+| 22 | `SHVIA_PUBLISH_SEM_MESCLAR=1` with an invalid candidate | 3 |
+| 23 | A legitimate partial publish with a valid candidate | 3 |
+| 24 | A legitimate same-version merge between Mac and Linux | 3 |
+| 25 | The preview's copy unavailable, with a valid candidate | 3 |
+| 26 | Zero uploads in every refused case | 3 |
+| 27 | A legitimate reuse with a fresh manifest | 3 |
+
+### History of branches, commits and pull requests
+
+| When (07/12/2026) | Branch | Commit | Version | Pull request |
+|---|---|---|---|---|
+| 1st round | `feat/publish-impact-preview` | `ec03b70` | 1.46.14 | #287, merged as `97f7722` at 12:14 UTC; Release 1.46.14 |
+| review of #287, by shvia-desktop-2 | same branch, recreated on GitHub after the merge deleted it | `e88f8cf` | (labelled 1.46.14) | carried by #288 |
+| 2nd round | same branch | `884af66` | 1.46.15 | #288, draft |
+| 2nd round, record | same branch | `80f6329` | 1.46.15 | #288 |
+| 2nd round lands | — | merge `e527326` | 1.46.15 | #288 merged at 12:29:20 UTC, while the third round was being written; Release 1.46.15 at 12:29:42 UTC; the branch was deleted on GitHub |
+| 3rd round | `feat/publish-integrity-guard`, cut from master `e527326` (the same tree as `80f6329`) | `83dd73d`, then the commit that names #290 here | 1.46.17 (1.46.16 is held by #289, `fix/folder-grant-persistence`, opened at 12:26 UTC) | **#290**, draft successor of #288, no `land` |
+
+### Suggested text for the panel card (third round, in Portuguese)
+
+> **Prévia e trava do publish: 1.46.14 (#287) e 1.46.15 (#288) no master; 1.46.17 no #290, em rascunho, validação pendente.**
+> Antes de qualquer upload, o `./build-local.sh --publish` mostra, por plataforma e por formato, o que cada uma perde.
+> Desde a 1.46.17 ele RECUSA o publish quando não consegue provar que o `release.json` é o desta geração ou quando os
+> arquivos a enviar não batem com ele em tamanho e sha256. Nesse caso nada vai para o servidor nem para a Release do
+> GitHub. Publicação parcial com manifesto válido continua permitida, com o alerta em 🔴. **O Linux continua sem
+> atualização: a recuperação depende da sua decisão de publicação neste cartão.**
 
