@@ -1,5 +1,44 @@
 # Changelog
 
+## 1.46.22 - One build-local.sh run per checkout: a lock for the whole run, and a staging directory of each run's own
+
+**Functional validation pending.** Implementation and review by reading only: no build, suite, simulator, scp, SSH or
+upload, and `build-local.sh` could not even be syntax-checked here (see the record). Scenarios 56 to 61 of
+`.continue/20261207-p1-publish-impact-preview.md` are for the test batch.
+
+Two publishes started in the same checkout shared `src-tauri/target/publish-stage`. `stageForPublish` empties that
+folder before copying, so run B, preparing its files while run A paused before its `scp`, removed A's checked copies.
+With the same version, B could put B's files where A's list pointed. They also shared the root `release.json`, the
+generation receipt, the copy of the published manifest, the bundle and the checkout itself (`git pull`, `npm ci`,
+`version:sync`).
+
+- **One lock for the whole run.** `src-tauri/target/.build-local.lock` is taken with `mkdir` right after the options
+  are read, before `git pull`. Its `owner` file holds the pid, host, run id, start and mode.
+  - It is released by the `EXIT` trap, and `INT`, `TERM` and `HUP` now exit through it.
+  - Every run takes it, publish or local build, since both rewrite the bundle, `release.json` and the receipts.
+- **A second run is refused** with exit 2 before doing anything. The message names the holder (pid, run, mode, since)
+  and says why the runs cannot overlap: wait, stop that run, or use another checkout.
+- **An interrupted run never blocks for good.**
+  - On the same host, a lock whose pid is gone or no longer runs `build-local` is cleared by the next run, after its
+    owner is read again and the lock is moved aside. A lock without an owner file counts as left behind after a
+    minute.
+  - A lock from another host is never cleared automatically: the message gives the `rm -rf`.
+  - The decision is a function of its own (`veredito_da_trava`), for the batch.
+- **The staging is per run: `src-tauri/target/publish-stage/<run id>`.**
+  - `--stage-publish` empties only it, a successful attachment removes only it, and a pending attachment keeps it.
+  - An interrupted run's staged copies are never removed by the next run, which names them when it clears that lock.
+- **One run id.** `MANIFEST_RUN_ID` is set once at the start. The lock owner, the generation receipt, the staging
+  directory, the stage receipt and any pending-attachment folder all carry it. The D9 step no longer makes a second
+  one.
+- **`release-manifest.mjs` run by hand** (`npm run release:manifest`) refuses before touching `release.json` or the
+  receipt while another live run holds the lock. `build-local.sh` passes its run id, so its own call passes.
+- **Unchanged:**
+  - the installer and `.sha256` byte checks, and the receipts' binding to the run and manifest;
+  - `PUBLICADOS`, the pending-attachment record and recovery (never overwriting), and #292's final confirmation;
+  - the reading of older records;
+  - a single run's publish flow;
+  - the Linux distribution policy, the pacman indexes and the per-platform publish decisions.
+
 ## 1.46.21 - Confirm each .sha256 file of a pending attachment by its own bytes as sent, recorded in a stage receipt of the run
 
 **Functional validation pending.** Implementation and static review only: no build, suite, simulator, scp or upload,

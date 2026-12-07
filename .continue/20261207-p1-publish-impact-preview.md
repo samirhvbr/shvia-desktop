@@ -7,8 +7,10 @@ with #290 (merge `330203e`), the fourth
 and the sixth ([below](#sixth-round-07122026-exit-0-only-when-the-final-read-confirms-every-file)) landed as 1.46.19
 with #292 (merge `1653928`). The seventh
 ([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not)) landed as 1.46.20 with #293 (merge
-`b962a45`). The eighth ([below](#eighth-round-07122026-the-sha256-files-are-confirmed-by-their-own-bytes-as-sent),
-1.46.21) is draft pull request **#294**, the successor of #293, from `fix/sha256-stage-receipt`, without `land`. Every round was implementation and review
+`b962a45`). The eighth ([below](#eighth-round-07122026-the-sha256-files-are-confirmed-by-their-own-bytes-as-sent))
+landed as 1.46.21 with #294 (merge `881da0a`). The ninth
+([below](#ninth-round-07122026-one-build-localsh-run-per-checkout), 1.46.22) is draft pull request **#295**, from
+`fix/publish-run-isolation`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
@@ -1593,6 +1595,223 @@ case also checks that no `--clobber`, delete, tag or Release call is made.
 
 - The batch: scenarios 1 to 55. 45 to 50 belong to 1.46.20 (#293) and 51 to 55 to 1.46.21.
 - `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run.
+- The owner: delete the recreated `fix/pending-attach-record`.
+- **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
+
+## Ninth round (07/12/2026): one build-local.sh run per checkout
+
+### Request (07/12/2026, from the owner, translated from Portuguese)
+
+> Open a draft successor PR in shvia-desktop to guarantee isolation between two publishes started in the same
+> checkout. #294 is merged into master at 881da0a1, version 1.46.21. Check master, the next free version and the open
+> PRs. Read «Eighth round». Work on a new branch, without recreating earlier PRs' branches.
+>
+> Main case:
+> 1. Run A generates its manifest, checks the installers and the `.sha256` files and prepares the staging.
+> 2. A pauses before the scp.
+> 3. Run B starts in the same checkout and prepares other files.
+> 4. A goes on.
+>
+> Today both use `src-tauri/target/publish-stage`, `stageForPublish` removes it before preparing the new copies, and the
+> generation receipt is at a shared path too. Guarantee that a run never sends, attaches, records as pending or removes
+> the files prepared by the other.
+>
+> Weigh isolating folders and receipts by `MANIFEST_RUN_ID` against a lock per checkout that prevents incompatible steps
+> from overlapping. Choose the simplest solution that covers the whole flow, the manifest generation included, and
+> explain the choice. Follow the paths in `build-local.sh`, `scripts/release-manifest.mjs`, `scripts/publish-impact.mjs`
+> and `scripts/attach-pending.mjs`.
+>
+> Keep:
+> - the installer and exact `.sha256` byte checks, and the binding of run, manifest and receipts;
+> - `PUBLICADOS` and the pending-attachment recovery, which never overwrites;
+> - #292's final confirmation and the reading of old records;
+> - the normal single-run publish.
+>
+> Cleanup must remove only the files of the run that ended. An interrupted publish must not block the next one forever.
+> If the solution refuses a second simultaneous publish, tell the operator why and how to proceed. Do not change the
+> Linux distribution policy, the pacman indexes or the per-platform publish decisions.
+>
+> Implementation and static review; tests for the batch, with no build, suite, simulator, scp, publish SSH or upload.
+> Keep scenarios 1 to 55 and add 56 to 61:
+> - 56: two simultaneous publishes in one checkout, with different files;
+> - 57: A pauses before the scp and B starts preparing;
+> - 58: A succeeds while B still needs its own files;
+> - 59: A ends with pending attachments and B finishes normally;
+> - 60: a run is interrupted and a new publish starts;
+> - 61: the single-publish regression control.
+>
+> For each: the order of events, the files and receipts that must survive, the expected bytes, the messages and the exit
+> codes. Keep `bash -n`, `shellcheck` and `prova:anexa` listed as pending. Save the request and the full response as a
+> Ninth round here and update the index. English (US); version bump by the Desktop convention; check the remote state
+> before each push and never recreate branches deleted after a merge. A separate draft PR, with no `land`, merge, tag,
+> release, deploy or artifact change.
+
+### Checked before changing anything
+
+- **Master and PRs:** master `881da0a` (#294 merged, 1.46.21), so the next free version is 1.46.22. The open PRs are
+  only Dependabot's #285 and #286.
+- **New branch:** `fix/publish-run-isolation`, in a new worktree; #294's merged worktree was removed. The branch
+  `fix/pending-attach-record`, recreated by the eighth round's push, is still on GitHub, waiting for the owner to
+  delete it; it was not touched.
+- **What two runs in one checkout share,** read along the four files:
+  - **the checkout:** `git_sync` (`git pull --ff-only`), `npm ci` and `version:sync` change files the other run reads,
+    `version.md` included, which the attachment step reads again at the end;
+  - **the bundle** (`src-tauri/target/release/bundle`): a build removes and rewrites it, and `release-manifest.mjs`
+    writes the `.sha256` files next to the installers;
+  - **the root `release.json`:** written by `fetch_remote_manifest` and the generator, then read by `--check-publish`,
+    `--stage-publish`, `confere_chaves_do_manifesto` and the post-upload URL check;
+  - **the generation receipt** (`src-tauri/target/release-manifest.receipt.json`), removed and rewritten by each
+    generation;
+  - **the published copy** (`src-tauri/target/release.published.json`), removed by each fetch;
+  - **`publish-stage`**, emptied by `stageForPublish` and holding the stage receipt. B emptying it while A waited for
+    its `scp` would leave A's list pointing at missing files or, with the same version, at B's files under the same
+    names;
+  - only the pending-attachment folders were already per run.
+
+### The decision: a lock per checkout for the whole run, plus a staging directory per run
+
+- **Per-run paths alone do not cover the flow.** The receipts, the copy and the staging could carry the run id, but the
+  bundle and the checkout cannot. B's `git pull`, `npm ci`, build or generation would still change what A reads after
+  its checks: `version.md`, `release.json` for the key and URL checks, and the bundle files `--stage-publish` hashes.
+  Making each consumer per run would touch nearly every step of `build-local.sh`, and would still leave the bundle
+  shared.
+- **A lock per checkout covers every step at once,** including `git pull` and the manifest generation. It is taken
+  right after the options are read and held until the run ends. The incompatible steps are spread over the whole run,
+  so the lock covers the whole run rather than only some steps. A local build is locked too: it rewrites the same
+  bundle, `release.json` and receipts.
+- **The staging still becomes per run** (`publish-stage/<run id>`). The lock already stops two live runs from sharing
+  it. But a run killed after its `scp` and before keeping a pending attachment leaves its checked copies there, and they
+  are the only record of what it sent. With a shared directory the next run's `stageForPublish` would empty them. Per
+  run, the next run never removes another's files, and cleanup removes only the finishing run's directory.
+- **The receipt and the copy stay at their shared paths.** Under the lock only one run writes and reads them, and the
+  receipts already carry the run id (`checkCandidate` refuses another run's).
+
+### What changed (1.46.22)
+
+- **`build-local.sh`, at the top:**
+  - `MANIFEST_RUN_ID` is set once, and the D9 step no longer makes a second id;
+  - `BUILD_LOCK_DIR=src-tauri/target/.build-local.lock`;
+  - `veredito_da_trava` decides on a lock found taken: free, held or foreign;
+  - `trava_o_checkout` takes the lock with `mkdir` and writes `owner` (pid, host, run id, start, mode). It tries up to
+    three times, clearing a lock left behind, and refuses a held or foreign one with the message below;
+  - `libera_a_trava` removes the lock only if its owner file names this run, or has none.
+- **The traps:** `_on_exit` (the `EXIT` trap) releases the lock. `INT`, `TERM` and `HUP` exit through it (exit codes
+  130, 143 and 129). SIGKILL cannot run a trap, and the next run clears that lock.
+- **After the options:** `trava_o_checkout publish|build`, and `exit 2` when refused. This comes before
+  `confere_arvore_para_publicar`, `git_sync` and every write.
+- **The stage:** `PUBLISH_STAGE=src-tauri/target/publish-stage/$MANIFEST_RUN_ID`. `stageForPublish` already accepts any
+  directory under `src-tauri/target` and empties only that one, and `attach-pending.mjs --record` gets `--stage` and
+  `--stage-receipt` from `PUBLISH_STAGE`. Neither script needed a change for it. The cleanup after a successful
+  attachment removes only this run's directory.
+- **`scripts/release-manifest.mjs`:** before removing the receipt or writing anything, it reads the lock's `owner`.
+  When the owner's `run_id` is not `SHVIA_MANIFEST_RUN_ID` and its process is alive, it refuses with exit 1 and
+  «another run of build-local.sh holds this checkout … Nothing was written». A process counts as alive when it is on
+  another host (unknown), or on this host and `process.kill(pid, 0)` succeeds or answers `EPERM`. `build-local.sh`'s
+  own call passes its run id, which is the owner's.
+- **Docs:** `docs/build.md` (a «Since 1.46.22 one run per checkout» paragraph, and the stage paths with `<run id>`),
+  and the CHANGELOG entry for 1.46.22.
+
+### What the operator sees
+
+- **A second run while one is alive (exit 2, nothing done):**
+  - «✗ Another run of build-local.sh is using this checkout: pid P, run R, publish|build, since T.»;
+  - the reason: the runs share the checkout, the bundle, `release.json`, the receipts and the copy;
+  - «Wait for that run to end, or stop it: a lock left by an interrupted run is cleared by the next run. To build or
+    publish in parallel, use another checkout (git worktree add …).».
+- **A lock left by an interrupted run:** «⚠️ Cleared a checkout lock left by an interrupted run (pid, run, mode,
+  since).» When its staging directory exists, the message also says its copies stay there, and that they are what it
+  sent if it reached the `scp` without keeping a pending attachment.
+- **A lock from another host:** refused, with the `rm -rf` of the lock to run once nothing runs there.
+
+### Checked by reading, and what has not run
+
+- `node --check` passes on `release-manifest.mjs`, `publish-impact.mjs` and `attach-pending.mjs`.
+  `sync-version --verificar` passes (1.46.22).
+- **The new shell code was read line by line in the editor.** Every command in the lock functions is an `if` or `case`
+  condition, a `… || true` substitution, or an `echo`. `pipefail` is covered by `|| true` on every `sed | head`.
+- **One race found and narrowed.** A run could move aside a lock without an owner file that another run had just
+  created. The age is now checked again just before the move, next to the owner re-read. A window of milliseconds
+  remains between the re-read and the `mv`; see the risks.
+- **Not run:**
+  - `bash -n build-local.sh` and `shellcheck` (not installed). The privacy plugin of this session refuses shell commands
+    that read `build-local.sh`; a line count went through, a syntax check did not;
+  - `prova:anexa` and the other `prova:*` rulers;
+  - any build, suite, simulator, scp, publish SSH or upload, by the request.
+
+### Remaining limits and risks
+
+- **Same host only.** A lock from another host (a checkout on a network disk) is refused and never cleared
+  automatically.
+- **PID checks.** A pid reused by another `build-local` process makes a stale lock look held until that process ends.
+- **A small race.** Between re-reading a stale lock's owner and moving it aside, another run could clear it and create
+  its own. The window is milliseconds and needs three runs starting at once.
+- **Outside the lock:** `build-local.ps1`, the Windows script, does not take it. It is a separate checkout in
+  practice. Hand-run tools other than `release-manifest.mjs` (`npm run pull`, `npm ci`, `tauri build`) do not check it.
+- **Leftover staging directories** of interrupted runs stay until the operator removes them. The next run names them
+  when it clears that run's lock.
+
+### Scenarios for the test batch (56 to 61)
+
+Run `build-local.sh --publish` twice in one checkout, with `scp`, `gh` and the build replaced by stand-ins that log
+their calls and can pause (a fifo or a sleep). Use two bundles told apart by content (`A.dmg` / `B.dmg`, or the same
+names with different bytes). Every case checks that each run's `scp` and GitHub Release calls receive only its own
+files.
+
+56. **Two simultaneous publishes, with different files.**
+    - Order: A starts and takes the lock. B starts.
+    - B: «✗ Another run of build-local.sh is using this checkout: pid <A>, run <A id>, publish, since …», then exit 2.
+      Nothing happens before that: no `git pull`, no npm, no build, no fetch, no generation, no stage.
+    - Survive untouched: A's lock, A's `release.json`, generation receipt, published copy,
+      `publish-stage/<A id>` and its `.stage-receipt.json`.
+    - A finishes. Its `scp` list is only `publish-stage/<A id>/*`, byte-identical to A's bundle, and exits 0. The lock
+      is removed.
+    - B run again afterwards publishes its own files normally.
+57. **A pauses before the scp and B starts preparing.**
+    - Order: A reaches `publish_release` after `--stage-publish` and the `scp` stand-in blocks. B starts.
+    - Expected: B is refused at the lock (exit 2) and never reaches git, the build, D9 or `--stage-publish`.
+    - `publish-stage/<A id>` keeps A's copies byte for byte, and the root `release.json` and the receipt stay A's.
+    - A resumes and sends exactly its staged copies.
+    - Variant: `npm run release:manifest` by hand during A's pause gets «[release-manifest] ✗ another run of
+      build-local.sh holds this checkout …», exit 1, with `release.json` and the receipt unchanged.
+58. **A succeeds while B still needs its own files.**
+    - With the lock, B cannot be inside the checkout while A is.
+    - What to measure is the cleanup: A's success removes `publish-stage/<A id>` only. A `publish-stage/<B id>` left by
+      an earlier, interrupted B (created by hand for the test) and any `release-attach-pending/*` survive byte for
+      byte.
+    - B started after A's end takes the lock, stages into `publish-stage/<B id>`, sends only its own files, and exits 0.
+59. **A ends with a pending attachment and B finishes normally.**
+    - Order: A's `gh` stand-in fails the attachment. A keeps `release-attach-pending/<v>-<A id>/` (record, copies,
+      script), exits 0 and releases the lock. B then publishes, and its attachment succeeds.
+    - Expected: B never touches A's pending folder, and removes only `publish-stage/<B id>`.
+    - A's recovery command, run afterwards, uses A's record and copies (`pending.json`, the stage-receipt references)
+      and confirms per #292. B's assets on the Release are never overwritten.
+60. **A run is interrupted and a new publish starts.**
+    - (a) **A killed with SIGKILL after its `scp`, before the attachment.**
+      - Left behind: the lock with A's owner, and `publish-stage/<A id>`.
+      - B starts: «⚠️ Cleared a checkout lock left by an interrupted run (pid <A>, run <A id>, publish, since …)», with
+        the note that its copies stay in `publish-stage/<A id>` and are what it sent.
+      - B takes the lock and finishes. `publish-stage/<A id>` survives byte for byte.
+    - (b) **A stopped with Ctrl-C (`INT`) or `kill` (`TERM`).** The `EXIT` trap releases the lock (exit 130 or 143), so
+      B finds no lock.
+    - (c) **A lock directory without an owner file.**
+      - Under a minute old: B is refused as held.
+      - Over a minute old: B clears it.
+    - (d) **A lock whose pid is alive but runs something else** (a reused pid): cleared as left behind.
+    - (e) **A lock from another host:** refused, with the `rm -rf` line, exit 2.
+61. **Single-publish regression control.** One `--publish` with no other run.
+    - The lock is taken before `git_sync` and released at the end (no `.build-local.lock` left).
+    - The staging is `publish-stage/<id>`, removed after a successful attachment.
+    - The receipts carry the same id as the lock owner and the stage receipt.
+    - `PUBLICADOS`, the `scp` list and the GitHub Release attachments are the same names as before, from the per-run
+      directory.
+    - Scenarios 1 to 55 still hold.
+    - A local build without `--publish` also takes and releases the lock, and leaves no staging directory.
+
+### Pending
+
+- The batch: scenarios 1 to 61. 56 to 61 belong to 1.46.22.
+- `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run. For this round, the `prova:*` rulers that cut
+  functions out of `build-local.sh` should run too, since the top of the file changed.
 - The owner: delete the recreated `fix/pending-attach-record`.
 - **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
 

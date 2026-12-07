@@ -707,7 +707,8 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
        `version.md`'s. So a leftover `release.json`, the published copy left by a failed or empty
        generation, a file changed after the generation, or another version is refused before the
        Mac, Apple-signature and key checks even run;
-     - right before the `scp`, `--stage-publish src-tauri/target/publish-stage`. Every artifact
+     - right before the `scp`, `--stage-publish src-tauri/target/publish-stage/<run id>` (one
+       directory per run since 1.46.22; before, one shared `publish-stage`). Every artifact
        `release.json` lists for this platform must be in the bundle exactly once (it used to be the
        first `find` match), with the size and sha256 `release.json` declares, and its `.sha256` file
        stating the same. It is copied into the stage directory and hashed again there, and
@@ -729,6 +730,35 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
        run) work as before;
      - a same-platform entry kept from another machine must still be in this bundle, as before, and
        now with the declared bytes.
+
+   **Since 1.46.22 one run per checkout.** Two runs of `build-local.sh` in one checkout share the
+   checkout itself (`git pull`, `npm ci`, `version:sync`), the bundle, the root `release.json`, the
+   generation receipt and the copy of the published manifest. A second run could rebuild,
+   regenerate or re-fetch while the first was between its checks and its `scp`, or while it kept a
+   pending attachment. Giving each path a run id would not cover the bundle and the checkout, so
+   the run takes one lock and holds it for its whole length.
+   - **The lock.** `src-tauri/target/.build-local.lock` is taken with `mkdir` right after the
+     options are read, before `git pull`. Its `owner` file holds the pid, host, run id, start and
+     mode. It is released by the `EXIT` trap: on success, on an error, on Ctrl-C and on `kill`
+     (`INT`, `TERM` and `HUP` now exit through it). Every run takes it, publish or local build.
+   - **A second run is refused** before doing anything, with exit 2. The message names who holds
+     the lock and why the runs cannot overlap. It says to wait or stop that run, and that parallel
+     work needs another checkout (`git worktree add …`).
+   - **A lock left by an interrupted run is cleared by the next run.** On the same host, the lock is
+     left behind when its pid is gone or no longer runs `build-local`. A lock without an `owner`
+     file counts as left behind once it is a minute old. The lock is moved aside before removal,
+     after re-reading its owner. A lock held on another host is never cleared: the message gives
+     the `rm -rf` to run once nothing runs there.
+   - **The staging is per run:** `src-tauri/target/publish-stage/<run id>`. `--stage-publish`
+     empties only it, a successful attachment removes only it, and a pending attachment keeps it.
+     An interrupted run's staged copies are never removed by the next run, which names them when
+     it clears that lock.
+   - **The run id** (`MANIFEST_RUN_ID`) is set once at the start. The lock owner, the generation
+     receipt, the staging directory, the stage receipt and any pending-attachment folder all carry
+     it.
+   - **`scripts/release-manifest.mjs` run by hand** (`npm run release:manifest`) refuses to write
+     while another live run holds the lock. `build-local.sh` passes its own run id, so its own call
+     passes.
 
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
@@ -783,7 +813,7 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
    - **No `gh`, no Release yet, or a failed upload:** `guarda_anexo_pendente` keeps the files in
      `src-tauri/target/release-attach-pending/<version>-<run id>/`: the checked copies of
      `publish-stage` move there, and the pacman database files are copied. Nothing else writes in that folder. `--stage-publish` empties only
-     `publish-stage`, a build removes only `bundle` folders, and each run has a new id. So a
+     its own staging directory (`publish-stage/<run id>` since 1.46.22), a build removes only `bundle` folders, and each run has a new id. So a
      later publish, even one that fails its attachment too, neither removes nor replaces it.
    - It prints that the server publish is complete and the attachment is pending, and why, and the
      folder. Since 1.46.19 it writes `pending.json` there (version, repository, platform, and each
@@ -799,7 +829,7 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
        from the checked `release.json`, trusted only when its sha256 is the one in this run's
        generation receipt, for `release.json` itself and the artifacts of this platform. Since
        1.46.21, for the `.sha256` files they come from the **stage receipt**
-       (`src-tauri/target/publish-stage/.stage-receipt.json`); 1.46.20 rebuilt them as
+       (`src-tauri/target/publish-stage/<run id>/.stage-receipt.json`); 1.46.20 rebuilt them as
        `<sha256>  <name>` plus LF and called a valid CRLF copy incomplete. `--stage-publish` writes it before
        the `scp`, with the size and sha256 of each checked copy, bound to the run id and the
        manifest's sha256. A `.sha256` file is sent in whatever format the check accepts (LF, CRLF,
