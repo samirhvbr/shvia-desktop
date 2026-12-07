@@ -1,0 +1,336 @@
+#!/usr/bin/env node
+// Finishes a GitHub Release attachment that a publish left pending, without overwriting anything
+// (1.46.19).
+//
+// ── Why ─────────────────────────────────────────────────────────────────────
+// `build-local.sh --publish` sends this platform's files to the server, then attaches them to the
+// GitHub Release of the version. When that attachment does not happen (no gh, no Release yet, a
+// failed upload), `guarda_anexo_pendente` keeps the files in
+// src-tauri/target/release-attach-pending/<version>-<run id>/ and records them here (--record).
+// 1.46.18 printed `gh release upload … --clobber` for them. Run days later, that command
+// would overwrite what another platform attached in between: a Linux publish of the same version
+// attaches a release.json that lists macOS AND Linux, and a late macOS `--clobber` would replace it
+// with the macOS-only one.
+//
+// ── What it does ─────────────────────────────────────────────────────────────
+// Reads the folder's pending.json (version, repository, platform, and each file's name, size and
+// sha256 when it was kept), checks the repository and the tag on GitHub, then file by file:
+//   - the kept copy must still be the recorded one (size and sha256), or it is not sent;
+//   - no asset of that name on the Release: upload it WITHOUT --clobber;
+//   - an asset of that name with the same content (size, then the asset's sha256 digest when GitHub
+//     gives one, else a download of it and its sha256): already there, skipped;
+//   - an asset of that name with other content, or one whose content cannot be compared: the remote
+//     is kept as it is and the file stays pending, named in the report. release.json too;
+//   - an upload that fails (another process may have attached the same name in between): the
+//     Release is read again and the file compared again, never replaced.
+// It only reads the Release and adds missing assets. It never builds, never sends anything to the
+// server, never creates a tag or a Release, never deletes an asset, and never deletes this folder.
+// Exit 0 only when every file is on the Release with the same content; 3 while anything is pending
+// (the folder stays, and the same command can be run again); 2 when it cannot start.
+//
+// The folder holds a copy of this script, so the command printed by the publish keeps working after
+// the checkout moves:   node <folder>/attach-pending.mjs   [--repo owner/name]
+// It needs only node and gh (GH_BIN overrides the gh binary). Self-contained on purpose: the copy
+// imports nothing from the repository.
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const SELF = fileURLToPath(import.meta.url);
+const RECORD = "pending.json";
+const GH = process.env.GH_BIN || "gh";
+
+export function hashFile(path) {
+  const h = createHash("sha256");
+  const fd = openSync(path, "r");
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    let n;
+    while ((n = readSync(fd, buf, 0, buf.length, null)) > 0) h.update(buf.subarray(0, n));
+  } finally {
+    closeSync(fd);
+  }
+  return h.digest("hex");
+}
+
+// ── --record: written by build-local.sh when it keeps the files ──────────────
+function record(folder, argv) {
+  const opt = (n) => {
+    const i = argv.indexOf(n);
+    return i >= 0 && i + 1 < argv.length ? argv[i + 1] : null;
+  };
+  const sep = argv.indexOf("--");
+  const names = sep >= 0 ? argv.slice(sep + 1) : [];
+  const version = opt("--version");
+  if (!version || names.length === 0) {
+    console.error("usage: attach-pending.mjs --record <folder> --version V [--repo owner/name] [--reason R] [--run-id ID] -- <file names…>");
+    return 2;
+  }
+  const files = names.map((name) => {
+    const path = join(folder, name);
+    return { name, size: statSync(path).size, sha256: hashFile(path) };
+  });
+  const platform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform] ?? process.platform;
+  const data = {
+    schema: 1,
+    version,
+    repo: opt("--repo") || null,
+    platform,
+    reason: opt("--reason") || null,
+    run_id: opt("--run-id") || null,
+    kept_at: new Date().toISOString(),
+    files,
+  };
+  writeFileSync(join(folder, RECORD), `${JSON.stringify(data, null, 2)}\n`);
+  copyFileSync(SELF, join(folder, "attach-pending.mjs"));
+  return 0;
+}
+
+// ── gh, always with an argument list (no shell), so paths with spaces pass as they are ──
+function gh(args) {
+  const r = spawnSync(GH, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) return { ok: false, out: "", err: r.error.message };
+  return { ok: r.status === 0, out: r.stdout, err: String(r.stderr ?? "").trim() };
+}
+
+function ghJson(path) {
+  const r = gh(["api", path]);
+  if (!r.ok) return { ok: false, err: r.err || "gh api failed" };
+  try {
+    return { ok: true, data: JSON.parse(r.out) };
+  } catch {
+    return { ok: false, err: "gh api did not answer JSON" };
+  }
+}
+
+/** Every asset of the Release, read page by page (gh 2.46 has no --slurp). */
+function listAssets(repo, releaseId) {
+  const all = [];
+  for (let page = 1; page <= 50; page++) {
+    const r = ghJson(`repos/${repo}/releases/${releaseId}/assets?per_page=100&page=${page}`);
+    if (!r.ok) return { ok: false, err: r.err };
+    if (!Array.isArray(r.data)) return { ok: false, err: "the asset list is not a list" };
+    all.push(...r.data);
+    if (r.data.length < 100) return { ok: true, assets: all };
+  }
+  return { ok: false, err: "more than 5000 assets" };
+}
+
+/**
+ * Whether the remote asset has this content: `same`, `different`, or `unknown` (with why).
+ * Size first; then GitHub's own `digest` (sha256:…) when the asset has one; else the asset is
+ * downloaded to a temporary file (`gh release download`, streamed to disk, not held in memory) and
+ * hashed here. Anything that cannot be finished is `unknown`, never `same`. `bytes` comes back only
+ * for release.json, for the note on what the Release's manifest lists.
+ */
+function compareAsset(repo, tag, asset, file) {
+  if (asset.state && asset.state !== "uploaded") return { verdict: "unknown", why: `the asset is in state "${asset.state}"` };
+  if (Number(asset.size) !== file.size) {
+    return { verdict: "different", why: `${asset.size} bytes on the Release, ${file.size} here`, bytes: smallManifest(repo, tag, file) };
+  }
+  if (typeof asset.digest === "string" && asset.digest.startsWith("sha256:")) {
+    return asset.digest.slice(7).toLowerCase() === file.sha256
+      ? { verdict: "same" }
+      : { verdict: "different", why: "its sha256 on the Release differs", bytes: smallManifest(repo, tag, file) };
+  }
+  const got = download(repo, tag, file.name);
+  if (!got.ok) return { verdict: "unknown", why: `could not download it to compare (${got.err})` };
+  try {
+    if (statSync(got.path).size !== file.size) return { verdict: "unknown", why: "the download did not have the asset's size" };
+    if (hashFile(got.path) === file.sha256) return { verdict: "same" };
+    return { verdict: "different", why: "its sha256 on the Release differs", bytes: file.name === "release.json" ? readFileSync(got.path) : null };
+  } finally {
+    rmSync(got.dir, { recursive: true, force: true });
+  }
+}
+
+/** One asset by exact name into a new temporary folder. The name is escaped for gh's glob. */
+function download(repo, tag, name) {
+  const dir = mkdtempSync(join(tmpdir(), "attach-pending-"));
+  const pattern = name.replace(/[\\*?[\]]/g, "\\$&");
+  const r = gh(["release", "download", tag, "--repo", repo, "--pattern", pattern, "--dir", dir]);
+  const path = join(dir, name);
+  if (!r.ok || !existsSync(path)) {
+    rmSync(dir, { recursive: true, force: true });
+    return { ok: false, err: r.err || "gh release download did not produce the file" };
+  }
+  return { ok: true, dir, path };
+}
+
+/** The Release's release.json, for the note only (it is small); null for any other file or on failure. */
+function smallManifest(repo, tag, file) {
+  if (file.name !== "release.json") return null;
+  const got = download(repo, tag, file.name);
+  if (!got.ok) return null;
+  try {
+    return readFileSync(got.path);
+  } finally {
+    rmSync(got.dir, { recursive: true, force: true });
+  }
+}
+
+/** For release.json kept remote: does the Release's manifest already describe this folder's platform the same way? */
+function manifestNote(remoteBytes, localPath, platform) {
+  try {
+    const remote = JSON.parse(Buffer.from(remoteBytes).toString("utf8"));
+    const local = JSON.parse(readFileSync(localPath, "utf8"));
+    const mine = local?.platforms?.[platform]?.artifacts ?? [];
+    const theirs = remote?.platforms?.[platform]?.artifacts ?? [];
+    const plats = Object.keys(remote?.platforms ?? {}).join(", ") || "no platform";
+    const covered = remote?.version === local?.version && mine.length > 0
+      && mine.every((a) => theirs.some((b) => b.file === a.file && b.size === a.size && b.sha256 === a.sha256));
+    return covered
+      ? `the Release's release.json is ${remote.version} [${plats}] and already lists this folder's ${mine.length} ${platform} file(s) with the same sha256: a later manifest that includes this platform`
+      : `the Release's release.json is ${remote?.version ?? "?"} [${plats}] and does NOT list this folder's ${platform} files as they are here`;
+  } catch {
+    return null;
+  }
+}
+
+function recover(folder, argv) {
+  const recPath = join(folder, RECORD);
+  let rec;
+  try {
+    rec = JSON.parse(readFileSync(recPath, "utf8"));
+  } catch (e) {
+    console.error(`✗ ${recPath} cannot be read (${e.message}). Nothing was attached.`);
+    return 2;
+  }
+  const i = argv.indexOf("--repo");
+  const repo = (i >= 0 && argv[i + 1]) || rec.repo;
+  const tag = rec.version;
+  if (!repo || !tag || !Array.isArray(rec.files) || rec.files.length === 0) {
+    console.error(`✗ ${recPath} has no repository, version or file list${repo ? "" : " (pass --repo owner/name)"}. Nothing was attached.`);
+    return 2;
+  }
+  console.log(`Pending GitHub Release attachment: ${repo}, tag ${tag}, ${rec.files.length} file(s) kept in`);
+  console.log(`  ${folder}`);
+  console.log("Nothing is built, nothing goes to the server, no tag or Release is created, and no asset is replaced.");
+
+  const repoInfo = ghJson(`repos/${repo}`);
+  if (!repoInfo.ok) return stop(`the repository ${repo} could not be read (${repoInfo.err})`, folder);
+  if (String(repoInfo.data.full_name).toLowerCase() !== repo.toLowerCase()) {
+    return stop(`${repo} answers as ${repoInfo.data.full_name}: check the repository and pass --repo`, folder);
+  }
+  const rel = ghJson(`repos/${repo}/releases/tags/${encodeURIComponent(tag)}`);
+  if (!rel.ok) return stop(`the Release ${tag} of ${repo} could not be read; it may not exist yet (${rel.err})`, folder);
+  if (rel.data.tag_name !== tag) return stop(`the Release found is ${rel.data.tag_name}, not ${tag}`, folder);
+
+  let listed = listAssets(repo, rel.data.id);
+  if (!listed.ok) return stop(`the Release's assets could not be listed (${listed.err})`, folder);
+
+  const results = [];
+  for (const f of rec.files) {
+    try {
+      attachOne(f);
+    } catch (e) {
+      results.push({ f, state: "UNVERIFIED", note: `stopped by an error (${e.message}); the remote was not touched` });
+    }
+  }
+
+  function attachOne(f) {
+    const local = join(folder, f.name);
+    if (!existsSync(local) || statSync(local).size !== f.size || hashFile(local) !== f.sha256) {
+      results.push({ f, state: "LOCAL CHANGED", note: "the kept copy is missing or is no longer the one recorded; it was not sent" });
+      return;
+    }
+    let asset = listed.assets.find((a) => a.name === f.name);
+    if (!asset) {
+      const up = gh(["release", "upload", tag, local, "--repo", repo]);
+      if (up.ok) {
+        results.push({ f, state: "attached", note: "" });
+        return;
+      }
+      // Another process may have attached the same name in between: read again and compare, never force.
+      const again = listAssets(repo, rel.data.id);
+      if (again.ok) listed = again;
+      asset = again.ok ? again.assets.find((a) => a.name === f.name) : null;
+      if (!asset) {
+        const reread = again.ok ? "" : ", and the Release could not be read again to see whether it arrived";
+        results.push({ f, state: "FAILED", note: `the upload failed (${up.err || "gh release upload failed"})${reread}; nothing was replaced` });
+        return;
+      }
+    }
+    const cmp = compareAsset(repo, tag, asset, f);
+    if (cmp.verdict === "same") {
+      results.push({ f, state: "already there", note: "identical" });
+    } else if (cmp.verdict === "different") {
+      const extra = f.name === "release.json" && cmp.bytes ? manifestNote(cmp.bytes, local, rec.platform) : null;
+      results.push({ f, state: "KEPT REMOTE", note: `the Release has other content under this name (${cmp.why}); it was not overwritten${extra ? `. ${extra}` : ""}` });
+    } else {
+      results.push({ f, state: "UNVERIFIED", note: `${cmp.why}; the remote was not touched` });
+    }
+  }
+
+  // A last read confirms what this run attached is there with the recorded size.
+  const after = listAssets(repo, rel.data.id);
+  for (const r of results.filter((x) => x.state === "attached")) {
+    const a = after.ok ? after.assets.find((x) => x.name === r.f.name) : null;
+    if (!a || Number(a.size) !== r.f.size) {
+      r.state = "UNVERIFIED";
+      r.note = "uploaded, but the Release does not show it with this size; check it before removing the folder";
+    }
+  }
+
+  for (const r of results) console.log(`  ${r.state.padEnd(14)} ${r.f.name}${r.note ? ` — ${r.note}` : ""}`);
+  const done = results.filter((r) => r.state === "attached" || r.state === "already there");
+  const pending = results.filter((r) => !done.includes(r));
+  if (pending.length === 0) {
+    console.log(`All ${results.length} file(s) are on the Release ${tag} of ${repo} with the same content.`);
+    console.log(`This folder is no longer needed and can be removed by hand: rm -rf ${shellQuote(folder)}`);
+    return 0;
+  }
+  console.log(`STILL PENDING: ${pending.length} of ${results.length} file(s): ${pending.map((r) => r.f.name).join(", ")}.`);
+  console.log("The folder stays as it is. Run the same command again once the cause is dealt with; files already");
+  console.log("on the Release are skipped. A file kept remote is never replaced by this command: if the Release's");
+  console.log("copy is the one to keep, nothing is missing there, and the folder can be removed by hand.");
+  return 3;
+}
+
+function stop(why, folder) {
+  console.log(`STILL PENDING: ${why}. Nothing was attached, and the folder stays: ${folder}`);
+  return 3;
+}
+
+/** A path as a POSIX shell word: single quotes, with any single quote closed, escaped and reopened. */
+function shellQuote(s) {
+  return `'${String(s).replace(/'/g, "'\\''")}'`;
+}
+
+function main(argv) {
+  const r = argv.indexOf("--record");
+  if (r >= 0) return record(resolve(argv[r + 1] ?? ""), argv);
+  const positional = argv.filter((a, i) => !a.startsWith("--") && argv[i - 1] !== "--repo");
+  // The copy inside a pending folder finds its folder by itself, from any working directory.
+  const folder = positional[0] ? resolve(positional[0]) : dirname(SELF);
+  if (!existsSync(join(folder, RECORD))) {
+    console.error(`✗ no ${RECORD} in ${folder}: run the attach-pending.mjs inside a pending folder, or pass that folder.`);
+    return 2;
+  }
+  try {
+    return recover(folder, argv);
+  } catch (e) {
+    console.log(`STILL PENDING: the recovery stopped on an error (${e.message}). Nothing on the Release was replaced,`);
+    console.log(`and the folder stays: ${folder}`);
+    return 3;
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  process.exit(main(process.argv.slice(2)));
+}
+

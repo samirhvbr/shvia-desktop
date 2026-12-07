@@ -1639,9 +1639,11 @@ anexa_na_release_do_github() {
 # to the server ($@, the PUBLICADOS list: the checked copies in publish-stage, then the pacman
 # database files from the bundle) move to a folder of THIS run, release-attach-pending/<version>-<run
 # id>. Nothing else writes there: publish-impact.mjs --stage-publish empties only publish-stage, and
-# each run's id is new, so a later publish neither removes nor replaces them. Then it prints, and
-# keeps for the end of the run, what is pending and the exact command: absolute paths, quoted for
-# the shell, and --repo, so it works from any directory and does nothing but the attachment. Every
+# each run's id is new, so a later publish neither removes nor replaces them. Then it records each
+# file (scripts/attach-pending.mjs --record, which also copies the recovery script into the folder)
+# and prints, and keeps for the end of the run, what is pending and the exact command: `node
+# <folder>/attach-pending.mjs`, quoted for the shell, which works from any directory, only attaches
+# what is missing, and never replaces what is already on the Release. Every
 # step is a tested condition: under `set -euo pipefail` a problem here is said, never an abort, and
 # the server publish has already succeeded by then.
 ANEXO_PENDENTE=""
@@ -1685,19 +1687,31 @@ guarda_anexo_pendente() {
   url="$(git remote get-url origin 2>/dev/null || true)"
   repo="$(printf '%s' "$url" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')"
   if [ "${#guardados[@]}" -gt 0 ]; then
-    if [ -n "$repo" ]; then
-      comando="$(printf '%q ' gh release upload "$versao" "${guardados[@]}" --clobber --repo "$repo")"
+    # The recovery is scripts/attach-pending.mjs, copied INTO the folder with a record of each file
+    # (pending.json: name, size, sha256, version, repository, platform), 1.46.19. In 1.46.18 this
+    # printed `gh release upload … --clobber`, which, run days later, would overwrite
+    # what another platform attached in between, such as a release.json that lists more platforms.
+    # The recovery checks the repository, the tag and each file, adds only what is missing, without
+    # --clobber, skips what is identical, and leaves any other content on the Release untouched.
+    local nomes=() g
+    for g in "${guardados[@]}"; do nomes+=("$(basename "$g")"); done
+    if node scripts/attach-pending.mjs --record "$PWD/$pasta" --version "$versao" --repo "$repo" \
+         --reason "$veredito" --run-id "${MANIFEST_RUN_ID:-}" -- "${nomes[@]}"; then
+      comando="$(printf '%q ' node "$PWD/$pasta/attach-pending.mjs")"
+      if [ -z "$repo" ]; then comando="$comando--repo OWNER/NAME "; fi
+      echo "       To finish the attachment only, from any directory (no build, nothing sent to the server," >&2
+      echo "       no tag or Release created, nothing already on the Release replaced):" >&2
+      echo "         ${comando% }" >&2
+      if [ -z "$repo" ]; then echo "       (origin is not a GitHub URL: replace OWNER/NAME with the repository.)" >&2; fi
+      if [ "$veredito" = sem-release ]; then echo "       Run it once the Release $versao exists." >&2; fi
+      if [ "$veredito" = sem-gh ]; then echo "       Install gh and log in first (gh auth login)." >&2; fi
+      echo "       It can be run again after a partial failure, and says what is still pending. Remove the" >&2
+      echo "       folder only once it reports every file on the Release." >&2
     else
-      comando="$(printf '%q ' gh release upload "$versao" "${guardados[@]}" --clobber)"
+      echo "       ✗ the recovery record could not be written in that folder. The files are there, but the" >&2
+      echo "         command to finish could not be prepared: attach them by hand, without --clobber, after" >&2
+      echo "         checking what the Release $versao already has." >&2
     fi
-    local onde=""
-    if [ -n "$repo" ]; then onde=", from any directory"; fi
-    echo "       To finish the attachment only (no build, nothing sent to the server)$onde:" >&2
-    echo "         ${comando% }" >&2
-    if [ -z "$repo" ]; then echo "       (origin is not a GitHub URL: run it inside the repository.)" >&2; fi
-    if [ "$veredito" = sem-release ]; then echo "       Run it once the Release $versao exists." >&2; fi
-    if [ "$veredito" = sem-gh ]; then echo "       Install gh and log in first (gh auth login)." >&2; fi
-    echo "       Once it succeeds, the folder can go: rm -rf $(printf '%q' "$PWD/$pasta")" >&2
   fi
   ANEXO_PENDENTE="$versao ($PWD/$pasta)"
   return 0

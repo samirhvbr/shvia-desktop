@@ -785,12 +785,33 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
      database files there. Nothing else writes in that folder. `--stage-publish` empties only
      `publish-stage`, a build removes only `bundle` folders, and each run has a new id. So a
      later publish, even one that fails its attachment too, neither removes nor replaces it.
-   - It prints that the server publish is complete and the attachment is pending, and why. It
-     also prints the folder, and the exact command to run: `gh release upload <version> <files>
-     --clobber --repo <owner/repo>`, with absolute paths quoted for the shell (`printf %q`) and
-     `--repo` read from `origin`. The command works from any directory and only attaches.
-   - The same notice is repeated after the timing table. Once the command succeeds, the folder
-     can be removed (`rm -rf`, printed with it).
+   - It prints that the server publish is complete and the attachment is pending, and why, and the
+     folder. Since 1.46.19 it writes `pending.json` there (version, repository, platform, and each
+     file's name, size and sha256) and copies `scripts/attach-pending.mjs` into it. Then it prints the command
+     to finish: `node <folder>/attach-pending.mjs`, quoted for the shell, which works from any
+     directory, days later, after the checkout moved.
+   - **The recovery never overwrites (1.46.19).** In 1.46.18 the printed command was `gh release
+     upload … --clobber`, which, run later, could replace what another platform had attached in
+     between. `attach-pending.mjs` checks the repository and the tag on
+     GitHub (it never creates either), then goes file by file:
+     - the kept copy must still be the recorded one (size and sha256), or it is not sent;
+     - a name the Release does not have is uploaded **without** `--clobber`;
+     - a name it has with the same content (size, then GitHub's sha256 `digest`, else a download
+       hashed here) is skipped;
+     - other content under the same name, or content that cannot be compared, is left on the
+       Release as it is, and the file stays pending, named in the report. `release.json` too: a
+       Linux publish of the same version may have attached a manifest that lists macOS and Linux,
+       and a late macOS recovery must not replace it. The report says whether that manifest
+       already lists this folder's files with the same sha256;
+     - an upload that fails (another process may have attached the name in between) reads the
+       Release again and compares, never forcing.
+
+     It exits 0 only when every file is on the Release with the same content, and 3 while
+     anything is pending. It can be run again after a partial failure, since what is already there
+     is skipped. It never builds, sends anything to the server, creates a tag or a Release,
+     deletes an asset, or deletes the folder. It prints the `rm -rf` of the folder once nothing is
+     pending.
+   - The same notice is repeated after the timing table.
    - The run still ends with status 0: the server publish succeeded, and the attachment is the
      record. The integrity checks of 1.46.17 and partial publishes are unchanged.
 
