@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.46.20 - Record every file of a pending GitHub Release attachment, kept or not, and never let a missing one pass as done
+
+**Functional validation pending.** Implementation and static review only: no build, suite, simulator or upload, and
+neither script was run. Scenarios 45 to 50 of `.continue/20261207-p1-publish-impact-preview.md` are for the test batch.
+
+When an attachment stayed pending, `guarda_anexo_pendente` moved and copied the files that went to the server, then
+recorded in `pending.json` only those it managed to keep. A file whose copy failed was named once in that day's output
+and then vanished. Days later the recovery confirmed the others and exited 0, with nothing saying a file was missing.
+A copy that failed half way could also stay in the folder.
+
+- **One step keeps and records: `scripts/attach-pending.mjs --record`.** It gets every path the publish sent
+  (`PUBLICADOS`), the checked `release.json` and this run's generation receipt. It moves the checked copies out of
+  `publish-stage`, copies the rest, and records each file in `pending.json` (`schema: 2`, `expected`):
+  - **`kept`** when the copy matches its trusted reference in size and sha256;
+  - **`incomplete`** when it does not (the copy is removed, never taken as valid);
+  - **`missing`** when the copy failed, with the reason (any partial file is removed);
+  - **`kept-unreferenced`** when no trusted reference exists. The copy's own size and sha256 are recorded and
+    labelled as no proof of what was sent.
+- **Where the references come from.** `release.json` counts only when its sha256 is the one in this run's receipt.
+  From it come this platform's artifacts and the exact bytes of their `.sha256` files. The pacman database files have
+  none. Any gap is listed in `reference_limits`.
+- **Every case is recorded or listed.** A folder created with nothing kept still gets its record. A folder that
+  cannot be created makes the publish list every file that went to the server and is not on the Release.
+- **The recovery reads the expected list.**
+  - A referenced file that is not here, or whose copy changed, is never sent. It is confirmed if the Release already
+    has it with the recorded size and sha256. Otherwise it is **NOT KEPT**, with the size, sha256 and source to put it
+    back; once put back, the next run sends it.
+  - A file without a reference is **UNVERIFIABLE**: never uploaded or confirmed, since a same-named asset proves
+    nothing, and left to a check by hand.
+  - Either keeps the exit at 3, names the file, and keeps the folder with no hint to remove it.
+- **1.46.19 records (`schema: 1`) are still read.** They list only the files kept that day. The recovery says that a
+  name they omitted cannot be rebuilt from them, at the start and next to any advice to remove the folder.
+- **Unchanged:**
+  - the final read-only confirmation of #292 (exit 0 only with every expected file confirmed);
+  - the rule for another platform's more complete `release.json` (KEPT REMOTE);
+  - the normal publish flow and the #290 checks.
+
 ## 1.46.19 - Finish a pending GitHub Release attachment without overwriting what the Release already has
 
 **Functional validation pending.** Implementation and review by reading only: no build, suite, ruler, upload or run of

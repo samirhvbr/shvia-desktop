@@ -1637,11 +1637,12 @@ anexa_na_release_do_github() {
 # 1.46.18: a GitHub Release attachment that did not happen (no gh, no Release yet, a failed upload)
 # can be finished later with the same files, without a build or another scp. The files that went
 # to the server ($@, the PUBLICADOS list: the checked copies in publish-stage, then the pacman
-# database files from the bundle) move to a folder of THIS run, release-attach-pending/<version>-<run
+# database files from the bundle) go to a folder of THIS run, release-attach-pending/<version>-<run
 # id>. Nothing else writes there: publish-impact.mjs --stage-publish empties only publish-stage, and
-# each run's id is new, so a later publish neither removes nor replaces them. Then it records each
-# file (scripts/attach-pending.mjs --record, which also copies the recovery script into the folder)
-# and prints, and keeps for the end of the run, what is pending and the exact command: `node
+# each run's id is new, so a later publish neither removes nor replaces them. Since 1.46.20 the
+# keeping and the record are one step (scripts/attach-pending.mjs --record, which also copies the
+# recovery script into the folder), and the record names every file sent, kept or not. Then it
+# prints, and keeps for the end of the run, what is pending and the exact command: `node
 # <folder>/attach-pending.mjs`, quoted for the shell, which works from any directory, only attaches
 # what is missing, and never replaces what is already on the Release. Every
 # step is a tested condition: under `set -euo pipefail` a problem here is said, never an abort, and
@@ -1649,7 +1650,7 @@ anexa_na_release_do_github() {
 ANEXO_PENDENTE=""
 guarda_anexo_pendente() {
   local versao="$1" veredito="$2"; shift 2
-  local base="src-tauri/target/release-attach-pending" motivo pasta f destino repo url comando
+  local base="src-tauri/target/release-attach-pending" motivo pasta repo url comando rc=0 f
   case "$veredito" in
     sem-gh)      motivo="gh is not installed on this machine" ;;
     sem-release) motivo="the Release $versao does not exist on GitHub yet" ;;
@@ -1658,61 +1659,61 @@ guarda_anexo_pendente() {
   esac
   pasta="$base/$versao-${MANIFEST_RUN_ID:-$(date +%s)-$$-${RANDOM}}"
   if [ -e "$pasta" ]; then pasta="$pasta-$RANDOM"; fi
-  local guardados=() faltam=()
-  if mkdir -p "$base" 2>/dev/null && mv "$PUBLISH_STAGE" "$pasta" 2>/dev/null; then
-    # The checked copies moved as they were; what came from elsewhere (the pacman database) is copied.
-    for f in "$@"; do
-      destino="$pasta/$(basename "$f")"
-      if [ ! -e "$destino" ] && ! cp -p "$f" "$destino" 2>/dev/null; then faltam+=("$(basename "$f")"); continue; fi
-      guardados+=("$PWD/$destino")
-    done
-  else
-    pasta=""
-  fi
+  url="$(git remote get-url origin 2>/dev/null || true)"
+  repo="$(printf '%s' "$url" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')"
   echo "" >&2
   echo "    ⚠️ The server publish of $versao is COMPLETE. Only the GitHub Release attachment is PENDING:" >&2
   echo "       $motivo." >&2
-  if [ -z "$pasta" ]; then
-    echo "       The files could NOT be kept apart: they are still in $PWD/$PUBLISH_STAGE," >&2
-    echo "       which the next publish empties. Copy them elsewhere before publishing again." >&2
-    ANEXO_PENDENTE="$versao (files not kept: $PWD/$PUBLISH_STAGE)"
+  echo "       Keeping the $# file(s) that went to the server for it, one line each:" >&2
+  # 1.46.20: the keeping and the record are one step, in scripts/attach-pending.mjs --record, which
+  # gets EVERY path the publish sent ($@, PUBLICADOS) and records each one as kept and checked, kept
+  # without a trusted reference, incomplete (removed) or missing, with the reason. It takes the
+  # checked release.json and this run's generation receipt as the references for the sizes and
+  # sha256. Until 1.46.19 the shell moved and copied the files and recorded only those it managed
+  # to keep: a file whose copy failed vanished from pending.json, and the recovery could exit 0
+  # without it. A partial copy is never recorded as kept.
+  if mkdir -p "$base" 2>/dev/null; then
+    node scripts/attach-pending.mjs --record "$PWD/$pasta" --version "$versao" --repo "$repo" \
+      --reason "$veredito" --run-id "${MANIFEST_RUN_ID:-}" --stage "$PWD/$PUBLISH_STAGE" \
+      --manifest "$PWD/$PUBLISH_STAGE/release.json" --receipt "$PWD/src-tauri/target/release-manifest.receipt.json" \
+      -- "$@" || rc=$?
+  else
+    rc=4
+  fi
+  if [ "$rc" -eq 4 ]; then
+    echo "       ✗ The folder for the pending attachment could not be created, and NO file was kept. These" >&2
+    echo "         went to the server and are not on the Release yet:" >&2
+    for f in "$@"; do echo "           $(basename "$f")   (now: $f)" >&2; done
+    echo "         The checked copies in $PWD/$PUBLISH_STAGE are emptied by the next publish: copy them" >&2
+    echo "         elsewhere first, and attach them by hand without --clobber after checking the Release." >&2
+    ANEXO_PENDENTE="$versao (nothing kept; see the list under [f121])"
     return 0
   fi
-  echo "       The ${#guardados[@]} file(s) that went to the server are kept for it, unchanged, in:" >&2
+  if [ "$rc" -ne 0 ]; then
+    echo "       ✗ The recovery record could not be written in $PWD/$pasta. What was kept is there," >&2
+    echo "         but without a record the command to finish cannot run. Expected files:" >&2
+    for f in "$@"; do echo "           $(basename "$f")" >&2; done
+    echo "         Attach them by hand, without --clobber, after checking what the Release $versao already has." >&2
+    ANEXO_PENDENTE="$versao ($PWD/$pasta, no record)"
+    return 0
+  fi
+  echo "       Folder (no later build or publish empties or replaces it):" >&2
   echo "         $PWD/$pasta" >&2
-  echo "       No later build or publish empties or replaces that folder." >&2
-  if [ "${#faltam[@]}" -gt 0 ]; then
-    echo "       ✗ NOT kept (attach them by hand if needed): ${faltam[*]}" >&2
-  fi
-  url="$(git remote get-url origin 2>/dev/null || true)"
-  repo="$(printf '%s' "$url" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')"
-  if [ "${#guardados[@]}" -gt 0 ]; then
-    # The recovery is scripts/attach-pending.mjs, copied INTO the folder with a record of each file
-    # (pending.json: name, size, sha256, version, repository, platform), 1.46.19. In 1.46.18 this
-    # printed `gh release upload … --clobber`, which, run days later, would overwrite
-    # what another platform attached in between, such as a release.json that lists more platforms.
-    # The recovery checks the repository, the tag and each file, adds only what is missing, without
-    # --clobber, skips what is identical, and leaves any other content on the Release untouched.
-    local nomes=() g
-    for g in "${guardados[@]}"; do nomes+=("$(basename "$g")"); done
-    if node scripts/attach-pending.mjs --record "$PWD/$pasta" --version "$versao" --repo "$repo" \
-         --reason "$veredito" --run-id "${MANIFEST_RUN_ID:-}" -- "${nomes[@]}"; then
-      comando="$(printf '%q ' node "$PWD/$pasta/attach-pending.mjs")"
-      if [ -z "$repo" ]; then comando="$comando--repo OWNER/NAME "; fi
-      echo "       To finish the attachment only, from any directory (no build, nothing sent to the server," >&2
-      echo "       no tag or Release created, nothing already on the Release replaced):" >&2
-      echo "         ${comando% }" >&2
-      if [ -z "$repo" ]; then echo "       (origin is not a GitHub URL: replace OWNER/NAME with the repository.)" >&2; fi
-      if [ "$veredito" = sem-release ]; then echo "       Run it once the Release $versao exists." >&2; fi
-      if [ "$veredito" = sem-gh ]; then echo "       Install gh and log in first (gh auth login)." >&2; fi
-      echo "       It can be run again after a partial failure, and says what is still pending. Remove the" >&2
-      echo "       folder only once it reports every file on the Release." >&2
-    else
-      echo "       ✗ the recovery record could not be written in that folder. The files are there, but the" >&2
-      echo "         command to finish could not be prepared: attach them by hand, without --clobber, after" >&2
-      echo "         checking what the Release $versao already has." >&2
-    fi
-  fi
+  # The recovery, copied INTO the folder with pending.json (1.46.19, 1.46.20): it checks the
+  # repository, the tag and each expected file, adds only what is missing without --clobber, skips
+  # what is identical, leaves any other content on the Release untouched, and names every file it
+  # cannot confirm, including those not kept here. In 1.46.18 this printed `gh release upload …
+  # --clobber`, which could overwrite another platform's later attachment.
+  comando="$(printf '%q ' node "$PWD/$pasta/attach-pending.mjs")"
+  if [ -z "$repo" ]; then comando="$comando--repo OWNER/NAME "; fi
+  echo "       To finish the attachment only, from any directory (no build, nothing sent to the server," >&2
+  echo "       no tag or Release created, nothing already on the Release replaced):" >&2
+  echo "         ${comando% }" >&2
+  if [ -z "$repo" ]; then echo "       (origin is not a GitHub URL: replace OWNER/NAME with the repository.)" >&2; fi
+  if [ "$veredito" = sem-release ]; then echo "       Run it once the Release $versao exists." >&2; fi
+  if [ "$veredito" = sem-gh ]; then echo "       Install gh and log in first (gh auth login)." >&2; fi
+  echo "       It names every file it cannot confirm, including any NOT kept above, and can be run again." >&2
+  echo "       Remove the folder only once it reports every file confirmed on the Release." >&2
   ANEXO_PENDENTE="$versao ($PWD/$pasta)"
   return 0
 }
