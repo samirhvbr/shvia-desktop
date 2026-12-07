@@ -18,9 +18,18 @@ A copy that failed half way could also stay in the folder.
   - **`missing`** when the copy failed, with the reason (any partial file is removed);
   - **`kept-unreferenced`** when no trusted reference exists. The copy's own size and sha256 are recorded and
     labelled as no proof of what was sent.
-- **Where the references come from.** `release.json` counts only when its sha256 is the one in this run's receipt.
-  From it come this platform's artifacts and the exact bytes of their `.sha256` files. The pacman database files have
-  none. Any gap is listed in `reference_limits`.
+- **Where the references come from.** `release.json` counts only when its sha256 is the one in this run's receipt;
+  from it come this platform's artifacts. The `.sha256` files are referenced by the new **stage receipt**
+  (`publish-stage/.stage-receipt.json`), which `publish-impact.mjs --stage-publish` writes before the `scp`.
+  - It holds the size and sha256 of each checked copy as sent, bound to the run id and the manifest's sha256.
+  - Those bytes are never rebuilt. The check accepts the line with LF, CRLF or other spacing and sends it as it is.
+    A first version of this change rebuilt `<sha256>  <name>` with LF, so it would have called a valid CRLF copy
+    incomplete and removed it.
+  - A stage receipt that is missing, or names another run or manifest, leaves those files without a reference: they
+    are UNVERIFIABLE, and no reference is derived from a copy found later.
+  - The pacman database files have no reference.
+
+  Any gap is listed in `reference_limits`.
 - **Every case is recorded or listed.** A folder created with nothing kept still gets its record. A folder that
   cannot be created makes the publish list every file that went to the server and is not on the Release.
 - **The recovery reads the expected list.**
