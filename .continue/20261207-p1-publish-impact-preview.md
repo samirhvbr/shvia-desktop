@@ -1,8 +1,8 @@
 # P1: what a publish does to each platform's updates, shown before any upload
 
 **Status: open.** The first round (1.46.14) landed with #287 (merge `97f7722`, 07/12/2026 12:14 UTC). The second
-round (1.46.15, [below](#second-round-07122026-only-a-candidate-this-run-generated)) is committed on
-`feat/publish-impact-preview`; how it reaches master is the owner's call (see *Delivery* there). Both rounds were
+round (1.46.15, [below](#second-round-07122026-only-a-candidate-this-run-generated)) is draft pull request #288, the
+successor of #287, without `land`. Both rounds were
 implementation and static review only. The scenarios wait for the test batch, and this file leaves the queue in the
 commit that records that run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card
 P1 «publicar-linux»), which this change does not make.
@@ -442,8 +442,9 @@ owner.
 ### Delivery
 
 #287 was merged before this round started. A merged pull request cannot take new commits, so «continue on #287's
-branch, keep it a draft» cannot be done as written. The commit is on the recreated `feat/publish-impact-preview`, on
-top of `e88f8cf`. Whether it goes up through a new draft pull request is the owner's choice.
+branch, keep it a draft» could not be done as written. The commit `884af66` went to the recreated
+`feat/publish-impact-preview`, on top of `e88f8cf`. Asked, the owner chose a successor draft pull request: **#288**,
+from that branch (`e88f8cf` + `884af66` + this note), without `land`.
 
 ### Suggested text for the panel card (second round, in Portuguese)
 
