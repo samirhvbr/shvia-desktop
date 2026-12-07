@@ -669,14 +669,15 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      names the platforms it drops when it starts over.
    - Between the manifest and the upload, `scripts/publish-impact.mjs` compares the published
      manifest, as `fetch_remote_manifest` kept it (`src-tauri/target/release.published.json`),
-     with the `release.json` about to go up. It uses the server's own rule
-     (`DesktopUpdateController` in shvia-web): the platform's `version` when the entry has one,
+     with the `release.json` about to go up. It uses the server's own rule (shvia-web
+     `app/Http/Controllers/Api/DesktopUpdateController.php`): the platform's `version` when the entry has one,
      else the manifest's; macOS served the `.app.tar.gz`; Linux the `.AppImage`, `.deb` or `.rpm`
      by `?bundle=`; Windows the `-setup.exe` or `.msi`, each falling back to the other; an
      artifact without `signature` does not count.
    - For each platform it prints the version offered today and after the upload, and whether the
-     platform is added, updated, preserved, removed or was already absent. Where a platform has
-     several formats it prints each one. Then it lists every update offered today that would not
+     platform is added, updated, older (a downgrade), preserved, removed or was already absent.
+     Where a platform has several formats, one more line gives every format's before and after,
+     separated by « · ». Then it lists every update offered today that would not
      be offered after: a platform removed, a format removed, or an older version. A platform that
      was already absent is not a loss.
    - With nothing published (`404`, the first publish) every platform is added or absent. With
@@ -687,6 +688,16 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    - The preview never stops the publish and never changes `release.json`: the format,
      signatures, checksums and the merge rule are the same. Refusing a partial publish is a
      separate decision.
+   - **Since 1.46.15 only a manifest this run generated is compared.** `release-manifest.mjs`
+     writes a receipt as its last step (`src-tauri/target/release-manifest.receipt.json`): the
+     run's id that `build-local.sh` sets, a status (`ok`, or `no-artifacts` when it wrote nothing)
+     and the sha256 of the bytes it wrote. The preview accepts `release.json` only when the
+     generator exited 0, the receipt has this run's id and that sha256, the version is
+     `version.md`'s, this platform has this build's artifacts and every entry has file, size and
+     sha256. Otherwise it says the impact could not be determined, and why, and compares
+     nothing: a failed generation, one that found no artifact, a leftover `release.json` or the
+     published copy left by the merge never read as «every platform preserved». A failure to keep
+     the published copy only makes the preview say the published side was not read.
 
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`

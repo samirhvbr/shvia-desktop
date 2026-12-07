@@ -1281,6 +1281,26 @@ veredito_do_manifesto_remoto() {
   echo "abortar"
 }
 
+# Keeps the copy of the published manifest that only publish_impact_preview reads. Nothing else
+# depends on it, so a failure here (no space, no permission on target/, a short copy) leaves the
+# state "unknown" and never stops the publish: every step is a tested condition, which `set -e`
+# does not act on, and the function is called as `… || true`. A copy that is not byte for byte the
+# downloaded file is removed, so a stale or partial one is never compared (1.46.15).
+guarda_copia_do_publicado() {
+  local origem="$1" destino="${PUBLISHED_MANIFEST_COPY:-src-tauri/target/release.published.json}"
+  if mkdir -p "$(dirname "$destino")" 2>/dev/null \
+     && cp "$origem" "$destino" 2>/dev/null \
+     && cmp -s "$origem" "$destino"; then
+    PUBLISHED_MANIFEST_STATE="read"
+    return 0
+  fi
+  rm -f "$destino" 2>/dev/null || true
+  PUBLISHED_MANIFEST_STATE="unknown"
+  echo "    ⚠️ could not keep a copy of the published manifest at $destino: the impact preview will" >&2
+  echo "       say it cannot compare. The publish itself is not affected." >&2
+  return 1
+}
+
 fetch_remote_manifest() {
   local url="$PUBLIC_BASE/storage/desktop/release.json"
   # 1.46.14: what was published before this publish, kept apart for publish_impact_preview. The
@@ -1291,23 +1311,25 @@ fetch_remote_manifest() {
   # function cut out of the script, under `set -u`.
   : "${PUBLISHED_MANIFEST_COPY:=src-tauri/target/release.published.json}"
   PUBLISHED_MANIFEST_STATE="unknown"
-  rm -f "$PUBLISHED_MANIFEST_COPY"
+  rm -f "$PUBLISHED_MANIFEST_COPY" 2>/dev/null || true
   if [ "${SHVIA_PUBLISH_SEM_MESCLAR:-0}" = "1" ]; then
     echo "    ⚠️ SHVIA_PUBLISH_SEM_MESCLAR=1 — o manifesto publicado será SUBSTITUÍDO, sem mesclar"
     # Read anyway, for the preview only: replacing is when a platform is most likely to be lost.
     # Nothing here can stop the publish, and the copy never becomes release.json.
-    local copia http_sm rc_sm=0; copia="$(mktemp)"
-    http_sm="$(curl -sS --max-time 20 -o "$copia" -w '%{http_code}' "$url" 2>/dev/null)" || rc_sm=$?
-    case "$(veredito_do_manifesto_remoto "$rc_sm" "$http_sm")" in
-      mesclar)
-        if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$copia" 2>/dev/null; then
-          mkdir -p "$(dirname "$PUBLISHED_MANIFEST_COPY")"
-          mv "$copia" "$PUBLISHED_MANIFEST_COPY"
-          PUBLISHED_MANIFEST_STATE="read"
-        fi ;;
-      recomecar) PUBLISHED_MANIFEST_STATE="none" ;;
-    esac
-    rm -f "$copia"
+    # This mode never failed for lack of a temporary file, and does not start to now.
+    local copia="" http_sm="" rc_sm=0
+    copia="$(mktemp 2>/dev/null)" || copia=""
+    if [ -n "$copia" ]; then
+      http_sm="$(curl -sS --max-time 20 -o "$copia" -w '%{http_code}' "$url" 2>/dev/null)" || rc_sm=$?
+      case "$(veredito_do_manifesto_remoto "$rc_sm" "$http_sm")" in
+        mesclar)
+          if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$copia" 2>/dev/null; then
+            guarda_copia_do_publicado "$copia" || true
+          fi ;;
+        recomecar) PUBLISHED_MANIFEST_STATE="none" ;;
+      esac
+      rm -f "$copia" 2>/dev/null || true
+    fi
     return 0
   fi
   local tmp; tmp="$(mktemp)"
@@ -1333,9 +1355,7 @@ fetch_remote_manifest() {
     echo "    ele descreve. Confira o servidor, ou use SHVIA_PUBLISH_SEM_MESCLAR=1." >&2
     rm -f "$tmp"; return 1
   fi
-  mkdir -p "$(dirname "$PUBLISHED_MANIFEST_COPY")"
-  cp "$tmp" "$PUBLISHED_MANIFEST_COPY"
-  PUBLISHED_MANIFEST_STATE="read"
+  guarda_copia_do_publicado "$tmp" || true
   # 1.46.14: the sentence says what release-manifest.mjs will do with this file. Until then it
   # always said "the new manifest merges on top of this", also when the version changed and the
   # manifest started over with this platform alone (the Mac publish of 1.46.7, which dropped Linux).
@@ -1368,6 +1388,11 @@ publish_impact_preview() {
     *) args=(--published-unknown) ;;
   esac
   if [ "${SHVIA_PUBLISH_SEM_MESCLAR:-0}" = "1" ]; then args+=(--replacing); fi
+  # Only a release.json this run generated is compared (1.46.15): the run's id and the
+  # generator's exit code go along, and the script checks the generator's receipt (its run id, the
+  # sha256 of what it wrote, its status) and the manifest itself (version.md's version, this
+  # platform's artifacts, complete entries). Otherwise it says the impact could not be determined.
+  args+=(--run-id "${MANIFEST_RUN_ID:-none}" --generation-exit "${MANIFEST_GEN_STATUS:-unknown}")
   node scripts/publish-impact.mjs "${args[@]}" --candidate release.json \
     || echo "    ⚠️ the impact preview failed: what this upload does to each platform is unknown." >&2
 }
@@ -2191,7 +2216,13 @@ if [ "$PUBLISH" -eq 1 ]; then
 fi
 
 step "[D9] checksums + release.json"
-node scripts/release-manifest.mjs || echo "  (manifesto não gerado — build segue válido)"
+# 1.46.15: the run's id goes into the generator's receipt, so the impact preview accepts release.json
+# only as THIS run wrote it; a leftover, or the published copy the merge downloaded, never passes for
+# it. The exit code is kept as well, without letting `set -e` end the build here, as before.
+MANIFEST_RUN_ID="$(date +%s)-$$-${RANDOM}"
+MANIFEST_GEN_STATUS=0
+SHVIA_MANIFEST_RUN_ID="$MANIFEST_RUN_ID" node scripts/release-manifest.mjs \
+  || { MANIFEST_GEN_STATUS=$?; echo "  (manifesto não gerado — build segue válido)"; }
 
 # ── Publicação (item D1) ─────────────────────────────────────────────────────
 # Depois do manifesto de propósito: é ele que diz o que subir.
