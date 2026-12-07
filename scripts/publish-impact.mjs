@@ -61,7 +61,9 @@
 //                       release.json is written into D from the very bytes that were checked. The
 //                       paths in D, printed one per line, are exactly what the `scp` sends and what
 //                       is attached to the GitHub Release, so nothing can change between the check
-//                       and the upload.
+//                       and the upload. D also gets the stage receipt (STAGE_RECEIPT, 1.46.21): the
+//                       size and sha256 of every checked copy, bound to the run and the manifest,
+//                       which a pending attachment later uses as the reference for the .sha256 files.
 // A refusal prints the reason and what to do (regenerate the manifest, or rebuild the package),
 // says nothing was sent, and exits 3. Other platforms' entries, kept by a same-version merge, are
 // checked for completeness only: their files are not on this machine and do not go up from it.
@@ -460,16 +462,28 @@ export function verifyLocalArtifacts(candidate, platform, bundleDir = BUNDLE) {
 }
 
 /**
- * Copies the verified files into `stageDir` and checks the copies again; writes release.json there from
- * the bytes that were checked. The returned paths are what the upload sends, in this order: each
- * artifact, its `.sha256`, and release.json last.
+ * The stage receipt (1.46.21): the size and sha256 of every checked copy in the stage directory, the
+ * bytes the `scp` sends, bound to this run and to the manifest it sends. Written there before the
+ * upload, under a name the upload list never includes. attach-pending.mjs --record reads it as the
+ * reference for the `.sha256` files: their bytes are whatever format the check accepted (LF, CRLF,
+ * other spacing), and only a record of the bytes themselves can confirm them later. The sha256
+ * WRITTEN INSIDE a `.sha256` (the installer's) is checked by sidecarAgrees and proves nothing about
+ * the text file's own bytes.
  */
-export function stageForPublish({ entries, candidateBytes, sha256, stageDir }) {
+export const STAGE_RECEIPT = ".stage-receipt.json";
+
+/**
+ * Copies the verified files into `stageDir` and checks the copies again; writes release.json there from
+ * the bytes that were checked, then the stage receipt. The returned paths are what the upload sends,
+ * in this order: each artifact, its `.sha256`, and release.json last.
+ */
+export function stageForPublish({ entries, candidateBytes, sha256, stageDir, runId = null, version = null, platform = null }) {
   const dir = resolve(stageDir);
   if (!dir.startsWith(TARGET + sep)) return fail("local", `the upload directory must be under src-tauri/target, not ${stageDir}`);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
   const paths = [];
+  const files = [];
   for (const e of entries) {
     const copy = join(dir, e.file);
     copyFileSync(e.path, copy);
@@ -477,16 +491,32 @@ export function stageForPublish({ entries, candidateBytes, sha256, stageDir }) {
       return fail("local", `${rel(e.path)} changed while it was copied for the upload`);
     }
     paths.push(copy);
+    files.push({ name: e.file, kind: "artifact", size: e.size, sha256: e.sha256 });
     if (e.sidecar) {
-      copyFileSync(e.sidecar, `${copy}.sha256`);
-      if (!sidecarAgrees(`${copy}.sha256`, e.file, e.sha256)) return fail("local", `${rel(e.sidecar)} changed while it was copied for the upload`);
-      paths.push(`${copy}.sha256`);
+      const side = `${copy}.sha256`;
+      copyFileSync(e.sidecar, side);
+      // The private copy is measured, then its content checked: the bytes recorded are the bytes checked,
+      // and the bytes the scp sends. Its format is kept as the check accepted it.
+      const sideSize = statSync(side).size;
+      const sideSha = hashFile(side);
+      if (!sidecarAgrees(side, e.file, e.sha256)) return fail("local", `${rel(e.sidecar)} changed while it was copied for the upload`);
+      paths.push(side);
+      files.push({ name: `${e.file}.sha256`, kind: "sha256 file", size: sideSize, sha256: sideSha });
     }
   }
   const manifest = join(dir, "release.json");
   writeFileSync(manifest, candidateBytes);
   if (hashFile(manifest) !== sha256) return fail("invalid", "the release.json copied for the upload is not the generated one");
   paths.push(manifest);
+  files.push({ name: "release.json", kind: "manifest", size: candidateBytes.length, sha256 });
+  try {
+    writeFileSync(join(dir, STAGE_RECEIPT), `${JSON.stringify({
+      schema: 1, run_id: runId, manifest_sha256: sha256, version, platform, staged_at: new Date().toISOString(), files,
+    }, null, 2)}\n`);
+  } catch (e) {
+    // The upload is not affected; a pending attachment of this run will say its .sha256 files cannot be confirmed.
+    console.error(`    ⚠️ the stage receipt could not be written (${e.message}): if the GitHub Release attachment stays pending, its .sha256 files cannot be confirmed later.`);
+  }
   return { ok: true, paths };
 }
 
@@ -532,7 +562,10 @@ function publishGuard(argv, opt) {
     }
     const local = verifyLocalArtifacts(check.candidate, thisPlatform);
     if (!local.ok) return refuse(local);
-    const staged = stageForPublish({ entries: local.entries, candidateBytes: bytes, sha256: receipt.sha256, stageDir });
+    const staged = stageForPublish({
+      entries: local.entries, candidateBytes: bytes, sha256: receipt.sha256, stageDir,
+      runId, version: check.candidate.version, platform: thisPlatform,
+    });
     if (!staged.ok) {
       // Partial copies are never left where a later step could pick them up.
       if (resolve(stageDir).startsWith(TARGET + sep)) rmSync(resolve(stageDir), { recursive: true, force: true });

@@ -1667,15 +1667,18 @@ guarda_anexo_pendente() {
   echo "       Keeping the $# file(s) that went to the server for it, one line each:" >&2
   # 1.46.20: the keeping and the record are one step, in scripts/attach-pending.mjs --record, which
   # gets EVERY path the publish sent ($@, PUBLICADOS) and records each one as kept and checked, kept
-  # without a trusted reference, incomplete (removed) or missing, with the reason. It takes the
-  # checked release.json and this run's generation receipt as the references for the sizes and
-  # sha256. Until 1.46.19 the shell moved and copied the files and recorded only those it managed
-  # to keep: a file whose copy failed vanished from pending.json, and the recovery could exit 0
-  # without it. A partial copy is never recorded as kept.
+  # without a trusted reference, incomplete (removed) or missing, with the reason. Its references:
+  # the checked release.json and this run's generation receipt for release.json and the artifacts,
+  # and this run's stage receipt (publish-impact.mjs --stage-publish, written before the scp) for the
+  # exact bytes of each .sha256 file as it was sent, in whatever format the check accepted (LF, CRLF).
+  # Until 1.46.19 the shell moved and copied the files and recorded only those it managed to keep: a
+  # file whose copy failed vanished from pending.json, and the recovery could exit 0 without it. A
+  # partial copy is never recorded as kept.
   if mkdir -p "$base" 2>/dev/null; then
     node scripts/attach-pending.mjs --record "$PWD/$pasta" --version "$versao" --repo "$repo" \
       --reason "$veredito" --run-id "${MANIFEST_RUN_ID:-}" --stage "$PWD/$PUBLISH_STAGE" \
       --manifest "$PWD/$PUBLISH_STAGE/release.json" --receipt "$PWD/src-tauri/target/release-manifest.receipt.json" \
+      --stage-receipt "$PWD/$PUBLISH_STAGE/.stage-receipt.json" \
       -- "$@" || rc=$?
   else
     rc=4

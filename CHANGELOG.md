@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.46.21 - Confirm each .sha256 file of a pending attachment by its own bytes as sent, recorded in a stage receipt of the run
+
+**Functional validation pending.** Implementation and static review only: no build, suite, simulator, scp or upload,
+and neither script was run. Scenarios 51 to 55 of `.continue/20261207-p1-publish-impact-preview.md` are for the test
+batch.
+
+The publish accepts a `.sha256` file with LF, CRLF or other spacing and sends its bytes as they are; what it checks is
+the installer's hash written inside (`sidecarAgrees`, the #290 flow). 1.46.20's `--record` rebuilt the reference of
+each `.sha256` as `<sha256>  <name>` plus LF. A valid CRLF copy therefore got another size and sha256. It was recorded
+`incomplete` and removed, and the recovery reported it NOT KEPT, though it was exactly what had been sent.
+
+- **The stage receipt.** `publish-impact.mjs --stage-publish` measures each staged `.sha256` copy (size and sha256)
+  before checking its content, so the bytes recorded are the bytes checked and the bytes the `scp` sends. After
+  `release.json` is staged, it writes `.stage-receipt.json` in the stage directory, before the upload: the size and
+  sha256 of every checked copy, bound to the run id and the manifest's sha256.
+  - It is not in the upload list, so it is never sent or attached.
+  - A receipt that cannot be written is a warning: the upload goes on, and a pending attachment of that run will say
+    its `.sha256` files cannot be confirmed.
+- **`attach-pending.mjs --record`** takes the `.sha256` references from that receipt, and only when it names this run
+  and the manifest the generation receipt proves.
+  - Otherwise `reference_limits` says why (missing, unreadable, another run, another manifest), and those files are
+    `kept-unreferenced`: UNVERIFIABLE in the recovery, never uploaded or confirmed.
+  - No reference is rebuilt, or derived from a copy found later.
+  - A `.sha256` that changes after the check no longer matches its reference: never sent, and pending.
+- **`guarda_anexo_pendente`** passes `--stage-receipt`.
+- **Unchanged:**
+  - the formats the publish accepts and the bytes it sends;
+  - the #290 check of the hash inside each `.sha256`;
+  - #292's final confirmation, the `release.json` rule, and the items without a reference;
+  - 1.46.19 records, whose `.sha256` hashes were measured on the kept copies.
+
 ## 1.46.20 - Record every file of a pending GitHub Release attachment, kept or not, and never let a missing one pass as done
 
 **Functional validation pending.** Implementation and static review only: no build, suite, simulator or upload, and
