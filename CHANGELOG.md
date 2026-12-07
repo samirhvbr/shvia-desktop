@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.46.14 - Show, before any upload, what a publish does to each platform's updates, and stop promising a merge when a new version starts the manifest over
+
+**Functional validation pending.** This round is implementation and static review only: no suite, ruler, simulator,
+installer build or publish was run. The scenarios for the test batch are in
+`.continue/20261207-p1-publish-impact-preview.md`.
+
+The Mac publish of 1.46.7 (05/12/2026) replaced a 1.46.2 manifest that had macOS and Linux with one that has macOS
+alone, because `release-manifest.mjs` starts the manifest over on a new version. From then on the server answered `204`
+to every Linux install, including those below 1.46.2, which had been offered 1.46.2. The publish log said «o manifesto
+novo mescla em cima disto». This is a preventive step for the queue card P1 «publicar-linux»: it does not bring Linux
+back, which still depends on the owner's publish decision.
+
+- **The impact, before any upload.** `scripts/publish-impact.mjs` (new) compares the manifest published before this
+  publish with the `release.json` about to go up. `build-local.sh --publish` runs it between the manifest and the
+  upload (`publish_impact_preview`).
+  - For each platform it prints the version offered today and after the upload, and whether the platform is added,
+    updated, preserved, removed or was already absent. A platform with several formats gets one line per format: Linux
+    `AppImage`, `deb` and `rpm`; Windows `-setup.exe` and `.msi`.
+  - Every update offered today that would not be offered after is listed with 🔴: a platform removed, a format removed,
+    or an older version. A platform that was already absent is said not to be a loss.
+  - It follows the server's rule (`DesktopUpdateController` in shvia-web): the platform's `version` when the entry has
+    one, else the manifest's; the suffix each channel is served; an artifact without `signature` does not count.
+- **The published manifest is kept for the comparison.** `fetch_remote_manifest` copies it to
+  `src-tauri/target/release.published.json` before the merge overwrites `release.json`. With nothing published (`404`)
+  the preview treats every platform as new. With `SHVIA_PUBLISH_SEM_MESCLAR=1` the manifest is still downloaded, for the
+  preview only, and the preview says it is replaced, not merged. If it cannot be read, the preview says the impact on
+  the other platforms is unknown.
+- **Messages that promised a merge.**
+  - The line after the download now says whether this build is the same version (merged, the others kept) or a new
+    one (started over, nothing of the published version kept).
+  - `release-manifest.mjs` names the platforms it drops when it starts over.
+  - The comments in `build-local.sh`, `docs/build.md` and `docs/arquitetura.md` that called the manifest merged without
+    the version condition now state it.
+- **Unchanged:**
+  - the publish policy: nothing is blocked or asked, and refusing a partial publish is a separate decision;
+  - a failed read of the published manifest still aborts the publish before the preview (1.6.20);
+  - `release.json`: its format, signatures and checksums, and the merge rule (same version merges by file, a new
+    version starts over). Nothing of two versions is mixed under one;
+  - `build-local.ps1`, which builds the Windows manifest and does not publish.
+
 ## 1.46.13 - Land the dependency updates Dependabot proposed on 07/12/2026, except `rustls` 0.23.48 and Tauri's npm packages
 
 Dependabot opened four PRs on 07/12/2026. Their changes land here as one versioned commit, never as a merge of the PRs (the
