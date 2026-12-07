@@ -196,7 +196,13 @@ if (existsSync(MANIFEST)) {
     if (anterior?.version === version && anterior?.platforms) {
       manifesto = anterior;
     } else if (anterior?.version) {
-      console.log(`[release-manifest] release.json era da ${anterior.version}; recomeçando para a ${version}.`);
+      // 1.46.14: say what starting over drops. Until then this line only said "starting over",
+      // and the publish log above it promised a merge: the Mac publish of 1.46.7 dropped Linux.
+      const plats = Object.keys(anterior.platforms ?? {}).join(", ") || "no platform";
+      console.log(
+        `[release-manifest] release.json was ${anterior.version} [${plats}]: starting over for ${version}. ` +
+          `Nothing of ${anterior.version} is kept; the manifest holds only this build's platform (${PLATAFORMA}).`,
+      );
     }
   } catch {
     console.warn("[release-manifest] release.json ilegível — recomeçando.");

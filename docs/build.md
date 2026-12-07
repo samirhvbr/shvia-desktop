@@ -657,6 +657,37 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    responde, e só os usuários de Windows param de receber update. Isso substitui o
    passo manual de "copiar o `release.json` de uma máquina para a outra".
 
+   **Since 1.46.14 the publish says when it does NOT merge, and shows the impact before the upload.**
+   The download merges only when the published manifest is the same version as this build. A new
+   version starts the manifest over with this platform alone, and every other platform is offered
+   nothing until it publishes that version too. The Mac publish of 1.46.7 replaced a 1.46.2
+   manifest that had macOS and Linux. From then on the server answered `204` to every Linux
+   install, including those below 1.46.2, which had been offered 1.46.2. The log had said
+   "o manifesto novo mescla em cima disto".
+   - The line after the download now says which of the two happens: same version, merged; or a
+     new version, starting over with nothing of the published one kept. `release-manifest.mjs`
+     names the platforms it drops when it starts over.
+   - Between the manifest and the upload, `scripts/publish-impact.mjs` compares the published
+     manifest, as `fetch_remote_manifest` kept it (`src-tauri/target/release.published.json`),
+     with the `release.json` about to go up. It uses the server's own rule
+     (`DesktopUpdateController` in shvia-web): the platform's `version` when the entry has one,
+     else the manifest's; macOS served the `.app.tar.gz`; Linux the `.AppImage`, `.deb` or `.rpm`
+     by `?bundle=`; Windows the `-setup.exe` or `.msi`, each falling back to the other; an
+     artifact without `signature` does not count.
+   - For each platform it prints the version offered today and after the upload, and whether the
+     platform is added, updated, preserved, removed or was already absent. Where a platform has
+     several formats it prints each one. Then it lists every update offered today that would not
+     be offered after: a platform removed, a format removed, or an older version. A platform that
+     was already absent is not a loss.
+   - With nothing published (`404`, the first publish) every platform is added or absent. With
+     `SHVIA_PUBLISH_SEM_MESCLAR=1` the published manifest is still downloaded, for the preview
+     only. When it cannot be read, the preview says the impact on the other platforms is unknown.
+     A failed read without that variable still aborts the publish, before the preview, as since
+     1.6.20.
+   - The preview never stops the publish and never changes `release.json`: the format,
+     signatures, checksums and the merge rule are the same. Refusing a partial publish is a
+     separate decision.
+
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
    (`verify_macos_anna`, next to the `lipo` check). The reuse path passes through it too. It is the second line

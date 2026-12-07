@@ -91,10 +91,15 @@
 #     digitar nada, `ssh-copy-id b3sys@HOST` uma vez e o scp passa a usar a chave.
 #   - O `.sig` NÃO sobe, e é de propósito: o conteúdo dele já está embutido no
 #     release.json (campo `signature`), que é de onde o servidor lê.
-#   - ANTES de gerar o manifesto, o script BAIXA o release.json publicado para a
-#     raiz do repo. É o que faz a mescla de plataformas acontecer sozinha: sem
-#     isso, publicar do macOS apagaria a entrada do Windows do servidor e os
-#     usuários de Windows paravam de receber update SEM NENHUM SINTOMA no build.
+#   - BEFORE generating the manifest, the script DOWNLOADS the published release.json to
+#     the repository root. Within the same version this is what merges the platforms: without
+#     it, a macOS publish would drop the Windows entry from the server and Windows users would
+#     stop getting updates with NO SYMPTOM in the build. A NEW version does not merge: the
+#     manifest starts over with this platform alone (release-manifest.mjs), and every other
+#     platform is offered nothing until it publishes that version too.
+#   - BEFORE the upload, the impact on each platform's updates is printed (1.46.14,
+#     scripts/publish-impact.mjs): the version offered today and after, per platform and
+#     format, and every update that would be lost. It informs; it does not block.
 #   - DEPOIS de subir, confere o sha256 do artefato de updater **pela URL
 #     pública**. É o passo que pega o erro real de 28/07/2026: o `.app.tar.gz`
 #     ficou de fora do upload e o endpoint continuou devolvendo 200 (o manifesto
@@ -150,9 +155,10 @@
 # Saída: src-tauri/target/release/bundle/ (+ um .sha256 ao lado de cada instalador)
 #        release.json na raiz — o manifesto que o auto-update (D1) vai ler.
 #
-# O release.json é MESCLADO, não sobrescrito: cada SO é empacotado numa máquina
-# diferente e nenhuma vê os artefatos das outras, então o build do Windows não pode
-# apagar a entrada do macOS. O script avisa quais plataformas ainda faltam.
+# Within one version, release.json is MERGED, not overwritten: each OS is packaged on a
+# different machine and none sees the others' artifacts, so the Windows build must not drop
+# the macOS entry. A new version starts it over with this platform alone. The script says
+# which platforms are still missing, and a --publish shows what each platform loses.
 #
 # Obs.: o 1º build compila o Rust inteiro (~minutos); os próximos são incrementais.
 set -euo pipefail
@@ -1245,9 +1251,14 @@ can_reuse_build() {
 # pergunta, ou você instala a chave com ssh-copy-id.
 PUBLISH_DEST="${SHVIA_PUBLISH_DEST:-b3sys@100.64.100.242:/srv/shvia/storage/app/public/desktop/}"
 PUBLIC_BASE="${SHVIA_PUBLIC_BASE:-https://ai.shvia.org}"
+# What fetch_remote_manifest learned about the published manifest, for the impact preview:
+# read, none or unknown. The copy's path is set there (PUBLISHED_MANIFEST_COPY).
+PUBLISHED_MANIFEST_STATE="unknown"
 
-# Baixa o release.json JÁ PUBLICADO para a raiz, para o release-manifest.mjs
-# mesclar a plataforma desta máquina em cima dele em vez de recomeçar.
+# Downloads the ALREADY PUBLISHED release.json to the root, so release-manifest.mjs merges this
+# machine's platform on top of it when both are the same version. With a new version it is
+# discarded there, and the manifest starts over with this platform alone; the copy kept here
+# is what publish_impact_preview compares against.
 #
 # Sem este passo, o fluxo "cada SO numa máquina" perde entradas: o macOS publica
 # um manifesto só-macOS, e a entrada do Windows que estava no servidor desaparece.
@@ -1272,8 +1283,31 @@ veredito_do_manifesto_remoto() {
 
 fetch_remote_manifest() {
   local url="$PUBLIC_BASE/storage/desktop/release.json"
+  # 1.46.14: what was published before this publish, kept apart for publish_impact_preview. The
+  # merge below overwrites release.json, so without this copy nothing is left to compare the
+  # candidate with. State: read (the copy exists), none (404, first publish) or unknown.
+  # The copy lives under target/, which git ignores and the bundle scan does not reach. The
+  # default is set here, not at the top, because scripts/prova-manifesto-remoto.mjs runs this
+  # function cut out of the script, under `set -u`.
+  : "${PUBLISHED_MANIFEST_COPY:=src-tauri/target/release.published.json}"
+  PUBLISHED_MANIFEST_STATE="unknown"
+  rm -f "$PUBLISHED_MANIFEST_COPY"
   if [ "${SHVIA_PUBLISH_SEM_MESCLAR:-0}" = "1" ]; then
     echo "    ⚠️ SHVIA_PUBLISH_SEM_MESCLAR=1 — o manifesto publicado será SUBSTITUÍDO, sem mesclar"
+    # Read anyway, for the preview only: replacing is when a platform is most likely to be lost.
+    # Nothing here can stop the publish, and the copy never becomes release.json.
+    local copia http_sm rc_sm=0; copia="$(mktemp)"
+    http_sm="$(curl -sS --max-time 20 -o "$copia" -w '%{http_code}' "$url" 2>/dev/null)" || rc_sm=$?
+    case "$(veredito_do_manifesto_remoto "$rc_sm" "$http_sm")" in
+      mesclar)
+        if node -e 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"))' "$copia" 2>/dev/null; then
+          mkdir -p "$(dirname "$PUBLISHED_MANIFEST_COPY")"
+          mv "$copia" "$PUBLISHED_MANIFEST_COPY"
+          PUBLISHED_MANIFEST_STATE="read"
+        fi ;;
+      recomecar) PUBLISHED_MANIFEST_STATE="none" ;;
+    esac
+    rm -f "$copia"
     return 0
   fi
   local tmp; tmp="$(mktemp)"
@@ -1283,6 +1317,7 @@ fetch_remote_manifest() {
     mesclar) ;;
     recomecar)
       echo "    (nenhum manifesto publicado em $url — primeira publicação, nada a mesclar)"
+      PUBLISHED_MANIFEST_STATE="none"
       rm -f "$tmp"; return 0 ;;
     *)
       echo "" >&2
@@ -1298,13 +1333,43 @@ fetch_remote_manifest() {
     echo "    ele descreve. Confira o servidor, ou use SHVIA_PUBLISH_SEM_MESCLAR=1." >&2
     rm -f "$tmp"; return 1
   fi
+  mkdir -p "$(dirname "$PUBLISHED_MANIFEST_COPY")"
+  cp "$tmp" "$PUBLISHED_MANIFEST_COPY"
+  PUBLISHED_MANIFEST_STATE="read"
+  # 1.46.14: the sentence says what release-manifest.mjs will do with this file. Until then it
+  # always said "the new manifest merges on top of this", also when the version changed and the
+  # manifest started over with this platform alone (the Mac publish of 1.46.7, which dropped Linux).
+  local versao_local=""
+  if [ -f version.md ]; then versao_local="$(tr -d '[:space:]' < version.md)"; fi
   # shellcheck disable=SC2016  # `${...}` aqui é template literal de JS, não de bash
-  local plats; plats="$(node -e '
+  local resumo; resumo="$(node -e '
     const m = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
-    process.stdout.write(`${m.version} [${Object.keys(m.platforms||{}).join(", ")}]`);
-  ' "$tmp")"
+    const v = process.argv[2] || "";
+    const head = `published today: ${m.version} [${Object.keys(m.platforms || {}).join(", ") || "no platform"}]`;
+    if (!v) process.stdout.write(head);
+    else if (m.version === v && m.platforms) process.stdout.write(`${head}. Same version as this build: its platform is merged on top, and the others are kept.`);
+    else process.stdout.write(`${head}. This build is ${v}: the manifest STARTS OVER with this platform alone, and nothing of ${m.version} is kept. The impact on each platform is shown before the upload.`);
+  ' "$tmp" "$versao_local")"
   mv "$tmp" release.json
-  echo "    publicado hoje: $plats — o manifesto novo mescla em cima disto"
+  echo "    $resumo"
+}
+
+# 1.46.14: before any upload, what this publish does to the update each platform is offered:
+# the version offered today and after, and whether the platform is added, updated, preserved,
+# removed or was already absent, format by format where a platform has several. A platform that
+# loses an update it is offered today is called out. It compares the copy fetch_remote_manifest
+# kept with the release.json about to go up (scripts/publish-impact.mjs). It never stops the
+# publish: the policy is unchanged, and refusing a partial publish is a separate decision.
+publish_impact_preview() {
+  local args=()
+  case "${PUBLISHED_MANIFEST_STATE:-unknown}" in
+    read) args=(--published "$PUBLISHED_MANIFEST_COPY") ;;
+    none) args=(--nothing-published) ;;
+    *) args=(--published-unknown) ;;
+  esac
+  if [ "${SHVIA_PUBLISH_SEM_MESCLAR:-0}" = "1" ]; then args+=(--replacing); fi
+  node scripts/publish-impact.mjs "${args[@]}" --candidate release.json \
+    || echo "    ⚠️ the impact preview failed: what this upload does to each platform is unknown." >&2
 }
 
 # The decision alone, measured by scripts/prova-chave-das-assinaturas.mjs (1.6.21).
@@ -2131,6 +2196,8 @@ node scripts/release-manifest.mjs || echo "  (manifesto não gerado — build se
 # ── Publicação (item D1) ─────────────────────────────────────────────────────
 # Depois do manifesto de propósito: é ele que diz o que subir.
 if [ "$PUBLISH" -eq 1 ]; then
+  step "[D1] impact of this publish on each platform's updates (before any upload)"
+  publish_impact_preview
   step "[D1] publica no servidor (scp)"
   publish_release
   step "[f121] anexa os instaladores à Release do GitHub"
