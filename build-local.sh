@@ -100,6 +100,10 @@
 #   - BEFORE the upload, the impact on each platform's updates is printed (1.46.14,
 #     scripts/publish-impact.mjs): the version offered today and after, per platform and
 #     format, and every update that would be lost. It informs; it does not block.
+#   - 🔴 BEFORE the upload, the candidate's integrity is MANDATORY (1.46.17): release.json must
+#     be the manifest this run generated (its receipt: run id, status, files, sha256), with
+#     version.md's version, and every file of this platform must match it in size and sha256.
+#     The checked copies are what goes up. Otherwise the publish is refused and nothing is sent.
 #   - DEPOIS de subir, confere o sha256 do artefato de updater **pela URL
 #     pública**. É o passo que pega o erro real de 28/07/2026: o `.app.tar.gz`
 #     ficou de fora do upload e o endpoint continuou devolvendo 200 (o manifesto
@@ -1254,6 +1258,9 @@ PUBLIC_BASE="${SHVIA_PUBLIC_BASE:-https://ai.shvia.org}"
 # What fetch_remote_manifest learned about the published manifest, for the impact preview:
 # read, none or unknown. The copy's path is set there (PUBLISHED_MANIFEST_COPY).
 PUBLISHED_MANIFEST_STATE="unknown"
+# 1.46.17: where publish_release puts the checked copies that go up (publish-impact.mjs
+# --stage-publish). Under target/: ignored by git, outside the bundle scan. Emptied by each publish.
+PUBLISH_STAGE="src-tauri/target/publish-stage"
 
 # Downloads the ALREADY PUBLISHED release.json to the root, so release-manifest.mjs merges this
 # machine's platform on top of it when both are the same version. With a new version it is
@@ -1487,32 +1494,21 @@ publish_release() {
     return 1
   fi
 
-  # A lista sai do PRÓPRIO manifesto: garante que sobe exatamente o que ele
-  # declara. Um arquivo declarado e não encontrado no disco é ERRO, não aviso —
-  # publicar um manifesto que aponta para arquivo ausente é justamente o 404 que
-  # só aparece quando o app tenta baixar.
-  local arquivos=() faltando=() nome caminho
-  while IFS= read -r nome; do
-    [ -z "$nome" ] && continue
-    caminho="$(find src-tauri/target/release/bundle -maxdepth 3 -type f -name "$nome" -print -quit 2>/dev/null || true)"
-    if [ -z "$caminho" ]; then faltando+=("$nome"); continue; fi
-    arquivos+=("$caminho")
-    [ -f "$caminho.sha256" ] && arquivos+=("$caminho.sha256")
-  done < <(node -e '
-    const m = JSON.parse(require("fs").readFileSync("release.json","utf8"));
-    const p = {darwin:"macos", linux:"linux", win32:"windows"}[process.platform];
-    for (const a of (m.platforms?.[p]?.artifacts ?? [])) console.log(a.file);
-  ')
-
-  if [ "${#faltando[@]}" -gt 0 ]; then
-    echo "  ✗ declarados no release.json e AUSENTES no bundle: ${faltando[*]}" >&2
-    echo "    (rode o build antes de publicar — não vou publicar manifesto quebrado)" >&2
+  # 🔴 1.46.17: the integrity of the candidate is MANDATORY, and checked before anything else
+  # (owner's decision, 07/12/2026). release.json must be the manifest THIS run generated: the
+  # generator exited 0, its receipt carries this run's id, status ok, a non-empty list of this
+  # build's files and this platform, the sha256 of release.json is the receipt's, and the version is
+  # version.md's (scripts/publish-impact.mjs --check-publish, the same checkCandidate the preview
+  # uses). A leftover, the published copy left by a failed generation, or a file changed after the
+  # generation is refused here, with the reason and what to do, before any other check and before
+  # any upload. SHVIA_PUBLISH_SEM_MESCLAR=1 does not waive it. A partial publish with a valid
+  # manifest still goes through: the loss of a platform stays information (the preview above).
+  if ! node scripts/publish-impact.mjs --check-publish --candidate release.json \
+       --run-id "${MANIFEST_RUN_ID:-none}" --generation-exit "${MANIFEST_GEN_STATUS:-unknown}"; then
+    echo "    (refused by the integrity check: nothing was sent)" >&2
     return 1
   fi
-  if [ "${#arquivos[@]}" -eq 0 ]; then
-    echo "  ⚠️ o manifesto não lista artefato desta plataforma — nada a publicar." >&2
-    return 1
-  fi
+  local arquivos=() nome linha lista
 
   # ── Banco do repositório pacman ────────────────────────────────────────────
   # Entra FORA da lista do manifesto de propósito: o release.json descreve
@@ -1525,26 +1521,46 @@ publish_release() {
   # `if` e não `[ … ] && …`: sob `set -e`, um `&&` que dá falso como ÚLTIMO comando
   # do corpo do laço derruba o script. Aqui o falso é o caso NORMAL — no macOS não
   # existe pasta pacman/ nenhuma —, então isso abortaria a publicação do Mac.
+  confere_fatias_do_mac || return 1
+  verify_macos_anna || return 1
+  confere_assinatura_apple || return 1
+  confere_chaves_do_manifesto || return 1
+
+  # 🔴 1.46.17: what goes up is what was checked. Every artifact release.json lists for THIS
+  # platform is found once in the bundle, its size and sha256 compared with release.json (and its
+  # .sha256 file), copied into $PUBLISH_STAGE and hashed again there; release.json is written there
+  # from the bytes that were checked. The list below is those copies, so nothing can change between
+  # the check and the scp, nor before the GitHub Release attachment. A missing file, a wrong size or
+  # checksum, or a file that is not the one declared refuses the publish here, before any upload.
+  # Other platforms' entries (a same-version merge) are not looked for: they do not go up from here.
+  # Until 1.46.15 the list came from a `find` by name, and the files were sent as they were.
+  if ! lista="$(node scripts/publish-impact.mjs --stage-publish "$PUBLISH_STAGE" --candidate release.json \
+       --run-id "${MANIFEST_RUN_ID:-none}" --generation-exit "${MANIFEST_GEN_STATUS:-unknown}")"; then
+    echo "    (refused by the integrity check: nothing was sent)" >&2
+    return 1
+  fi
+  while IFS= read -r linha; do
+    if [ -n "$linha" ]; then arquivos+=("$linha"); fi
+  done <<< "$lista"
+  if [ "${#arquivos[@]}" -eq 0 ]; then
+    echo "  ✗ the integrity check returned no file to send: nothing was sent." >&2
+    return 1
+  fi
+
   local _nome_db _achado_db
   for _nome_db in shvia.db shvia.db.tar.gz shvia.files shvia.files.tar.gz; do
     _achado_db="$(find src-tauri/target/release/bundle/pacman -maxdepth 1 -name "$_nome_db" -print -quit 2>/dev/null || true)"
     if [ -n "$_achado_db" ]; then arquivos+=("$_achado_db"); fi
   done
 
-  confere_fatias_do_mac || return 1
-  verify_macos_anna || return 1
-  confere_assinatura_apple || return 1
-  confere_chaves_do_manifesto || return 1
-
   echo "    destino: $PUBLISH_DEST"
   for f in "${arquivos[@]}"; do echo "      $(basename "$f")"; done
-  echo "      release.json"
   echo "    (uma senha só — é um scp com todos os arquivos)"
 
-  # UM scp: uma conexão, um prompt de senha.
-  scp "${arquivos[@]}" release.json "$PUBLISH_DEST"
+  # UM scp: uma conexão, um prompt de senha. release.json is the last of the checked copies.
+  scp "${arquivos[@]}" "$PUBLISH_DEST"
   # What reached the server, for anexa_na_release_do_github (f121) to attach afterwards.
-  PUBLICADOS=("${arquivos[@]}" release.json)
+  PUBLICADOS=("${arquivos[@]}")
 
   # ── Verificação PELA URL PÚBLICA ────────────────────────────────────────────
   # Não basta o arquivo estar no diretório: tem de ser servido, e chegar inteiro.
@@ -2233,6 +2249,8 @@ if [ "$PUBLISH" -eq 1 ]; then
   publish_release
   step "[f121] anexa os instaladores à Release do GitHub"
   anexa_na_release_do_github "$(tr -d '[:space:]' < version.md)" "${PUBLICADOS[@]}" >/dev/null
+  # The checked copies were needed until the GitHub Release attachment; the next publish empties it too.
+  rm -rf "$PUBLISH_STAGE" 2>/dev/null || true
 fi
 
 _summary

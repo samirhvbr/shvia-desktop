@@ -698,6 +698,35 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      nothing: a failed generation, one that found no artifact, a leftover `release.json` or the
      published copy left by the merge never read as «every platform preserved». A failure to keep
      the published copy only makes the preview say the published side was not read.
+   - **Since 1.46.17 a publish is REFUSED when that cannot be proved** (the owner's decision of
+     07/12/2026). `publish_release` runs the same rules as a mandatory check, separate from the
+     preview, twice and before any upload:
+     - first thing, `publish-impact.mjs --check-publish`. The generator must have exited 0, and
+       its receipt must carry this run's id, status `ok`, a non-empty list of this build's files and
+       this platform. The sha256 of `release.json` must be the receipt's, and its version
+       `version.md`'s. So a leftover `release.json`, the published copy left by a failed or empty
+       generation, a file changed after the generation, or another version is refused before the
+       Mac, Apple-signature and key checks even run;
+     - right before the `scp`, `--stage-publish src-tauri/target/publish-stage`. Every artifact
+       `release.json` lists for this platform must be in the bundle exactly once (it used to be the
+       first `find` match), with the size and sha256 `release.json` declares, and its `.sha256` file
+       stating the same. It is copied into the stage directory and hashed again there, and
+       `release.json` is written there from the bytes that were checked. Those copies are the `scp`
+       list and the GitHub Release attachments, so nothing can change between the check and the
+       upload. The stage directory is emptied by each publish and removed after the attachment.
+
+     A refusal prints `PUBLISH REFUSED`, the reason, what to do (run the publish again so the
+     manifest is regenerated, or rebuild the package with `--force`) and «Nothing was sent». It
+     returns before the `scp` and before the GitHub Release step. `SHVIA_PUBLISH_SEM_MESCLAR=1` changes
+     only the merge, never this check. Unchanged:
+     - a partial publish with a valid manifest goes through, and the loss of a platform stays
+       information;
+     - other platforms' entries kept by a same-version merge are only checked for completeness,
+       since their files are not on this machine;
+     - local builds without `--publish` and the reuse path (it regenerates `release.json` in the same
+       run) work as before;
+     - a same-platform entry kept from another machine must still be in this bundle, as before, and
+       now with the declared bytes.
 
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
