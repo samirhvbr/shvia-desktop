@@ -8,7 +8,7 @@ and the sixth ([below](#sixth-round-07122026-exit-0-only-when-the-final-read-con
 with #292 (merge `1653928`). The seventh
 ([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not)) landed as 1.46.20 with #293 (merge
 `b962a45`). The eighth ([below](#eighth-round-07122026-the-sha256-files-are-confirmed-by-their-own-bytes-as-sent),
-1.46.21) is a draft successor of #293 from `fix/sha256-stage-receipt`, without `land`. Every round was implementation and review
+1.46.21) is draft pull request **#294**, the successor of #293, from `fix/sha256-stage-receipt`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
