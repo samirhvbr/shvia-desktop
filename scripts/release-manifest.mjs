@@ -49,6 +49,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
@@ -58,6 +59,33 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLE = join(ROOT, "src-tauri/target/release/bundle");
 const MANIFEST = join(ROOT, "release.json");
+
+// ── Generation receipt (1.46.15, for scripts/publish-impact.mjs) ─────────────
+// `release.json` is overwritten in place, and `build-local.sh --publish` downloads the published
+// manifest into it before this runs. So when this script fails, or finds no artifact and exits 0
+// without writing, `release.json` still holds the published copy or a leftover of an earlier build,
+// and nothing in the file says so. The receipt is the proof of THIS generation: removed first thing,
+// written last, with the run's id (`SHVIA_MANIFEST_RUN_ID`, from build-local.sh), the status and the
+// sha256 of the exact bytes written. The impact preview accepts `release.json` as this run's
+// candidate only when all three match; it never relies on the exit code or the file's date alone.
+// The same path is RECEIPT in publish-impact.mjs. Under target/: ignored by git, outside the bundle.
+const RECEIPT = join(ROOT, "src-tauri/target/release-manifest.receipt.json");
+const RUN_ID = process.env.SHVIA_MANIFEST_RUN_ID || null;
+try {
+  rmSync(RECEIPT, { force: true });
+} catch (e) {
+  // A receipt that cannot be removed can still not vouch for this run: its run_id is another one.
+  console.warn(`[release-manifest] could not remove the previous receipt (${e.message}).`);
+}
+function writeReceipt(receipt) {
+  try {
+    mkdirSync(dirname(RECEIPT), { recursive: true });
+    writeFileSync(RECEIPT, `${JSON.stringify({ run_id: RUN_ID, ...receipt }, null, 2)}\n`);
+  } catch (e) {
+    // The manifest is not affected; the preview will say it cannot confirm this generation.
+    console.warn(`[release-manifest] could not write the generation receipt (${e.message}): the impact preview will not confirm this manifest.`);
+  }
+}
 
 const args = process.argv.slice(2);
 const flag = (n) => args.includes(n);
@@ -147,6 +175,8 @@ if (artefatos.length === 0) {
   // porque o manifesto não achou artefato transformaria um problema de
   // empacotamento num problema de manifesto.
   console.warn(`[release-manifest] nenhum artefato ${EXTENSOES.join("/")} em ${BUNDLE} — nada a fazer.`);
+  console.warn("[release-manifest] release.json was NOT written: what it holds is not a manifest of this build.");
+  writeReceipt({ status: "no-artifacts", version, platform: PLATAFORMA, ignored: descartados.map((p) => basename(p)) });
   process.exit(0);
 }
 
@@ -241,7 +271,17 @@ if (flag("--print")) {
   process.exit(0);
 }
 
-writeFileSync(MANIFEST, `${JSON.stringify(manifesto, null, 2)}\n`);
+const texto = `${JSON.stringify(manifesto, null, 2)}\n`;
+writeFileSync(MANIFEST, texto);
+// Last thing that can fail: the receipt says this run wrote exactly these bytes, and which files are this build's.
+writeReceipt({
+  status: "ok",
+  version,
+  platform: PLATAFORMA,
+  generated_at: manifesto.generated_at,
+  sha256: createHash("sha256").update(texto).digest("hex"),
+  files: entradas.map((e) => e.file),
+});
 
 const faltando = ["macos", "windows", "linux"].filter((p) => !manifesto.platforms[p]);
 

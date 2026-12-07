@@ -688,6 +688,16 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    - The preview never stops the publish and never changes `release.json`: the format,
      signatures, checksums and the merge rule are the same. Refusing a partial publish is a
      separate decision.
+   - **Since 1.46.15 only a manifest this run generated is compared.** `release-manifest.mjs`
+     writes a receipt as its last step (`src-tauri/target/release-manifest.receipt.json`): the
+     run's id that `build-local.sh` sets, a status (`ok`, or `no-artifacts` when it wrote nothing)
+     and the sha256 of the bytes it wrote. The preview accepts `release.json` only when the
+     generator exited 0, the receipt has this run's id and that sha256, the version is
+     `version.md`'s, this platform has this build's artifacts and every entry has file, size and
+     sha256. Otherwise it says the impact could not be determined, and why, and compares
+     nothing: a failed generation, one that found no artifact, a leftover `release.json` or the
+     published copy left by the merge never read as «every platform preserved». A failure to keep
+     the published copy only makes the preview say the published side was not read.
 
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`

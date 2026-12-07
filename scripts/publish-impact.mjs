@@ -24,20 +24,43 @@
 //   - an artifact without `signature` does not exist for the updater (the `.dmg` and the Arch
 //     `.pkg.tar.zst` are downloads, never updates).
 //
+// ── Only a candidate THIS run generated (1.46.15) ─────────────────────────────
+// `release.json` is overwritten in place, and it is also what the merge downloads into. When the
+// generator fails, or finds no artifact and exits 0 without writing, `release.json` still holds
+// the published copy or a leftover of an earlier build, and comparing it would report every
+// platform "preserved". So the candidate is accepted only with the receipt `release-manifest.mjs`
+// writes as its last step (`src-tauri/target/release-manifest.receipt.json`):
+//   - the receipt's `run_id` is the one `build-local.sh` gave this run, so a receipt left by an
+//     earlier run never vouches for this one;
+//   - its `sha256` is the hash of the exact bytes it wrote, so a `release.json` that is not those
+//     bytes (a leftover, or a later change) is refused whatever its date;
+//   - its `status` tells a generation that found no artifact (`no-artifacts`) from one that wrote
+//     a manifest (`ok`); no receipt at all means the generation failed or did not finish;
+// and then the manifest itself must be complete: valid JSON, the version of `version.md`, a
+// platforms object, every artifact with file, size and sha256, and this build's artifacts under
+// the platform being built. A generator exit code other than 0 is a failure too, but never the
+// only test, and the file's date is never used. Anything short of that prints that the impact
+// could NOT be determined, and why, with no comparison and no reassuring line.
+//
 // It only reads. It never changes `release.json`, never blocks the publish and always exits 0
 // unless called wrongly: the publish policy is unchanged, and refusing a partial publish is a
 // separate decision.
 //
-// USAGE:
-//   node scripts/publish-impact.mjs --published <file> [--candidate release.json]
-//   node scripts/publish-impact.mjs --nothing-published   # first publish: the server had no manifest
-//   node scripts/publish-impact.mjs --published-unknown   # the published manifest could not be read
+// USAGE (build-local.sh passes the run's id and the generator's exit code):
+//   node scripts/publish-impact.mjs --published <file> --run-id <id> [--generation-exit <code>]
+//   node scripts/publish-impact.mjs --nothing-published ...   # first publish: the server had no manifest
+//   node scripts/publish-impact.mjs --published-unknown ...   # the published manifest could not be read
 //   add --replacing when SHVIA_PUBLISH_SEM_MESCLAR=1: the published manifest is replaced, never merged
+//   --candidate <file> (default release.json), --receipt <file> (default the generator's)
+//   --unverified-candidate instead of --run-id compares any two files by hand, and says so
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// Written by scripts/release-manifest.mjs (its RECEIPT): the same path in both files.
+const RECEIPT = join(ROOT, "src-tauri/target/release-manifest.receipt.json");
 
 export const PLATFORMS = ["macos", "linux", "windows"];
 
@@ -94,6 +117,120 @@ function platformVersion(versions) {
   return versions.find(Boolean) ?? null;
 }
 
+const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** A manifest's shape, as release-manifest.mjs writes it: a semver `version` and a `platforms` object. */
+export function isManifest(m) {
+  return isObject(m) && typeof m.version === "string" && SEMVER.test(m.version) && isObject(m.platforms);
+}
+
+/** Every artifact entry the server could read, with file, size and sha256. Returns what is wrong, or []. */
+function incompleteEntries(m) {
+  const wrong = [];
+  for (const [platform, release] of Object.entries(m.platforms)) {
+    if (!isObject(release) || !Array.isArray(release.artifacts)) {
+      wrong.push(`${platform}: no artifacts list`);
+      continue;
+    }
+    for (const a of release.artifacts) {
+      const ok = isObject(a) && typeof a.file === "string" && a.file !== ""
+        && Number.isFinite(a.size) && typeof a.sha256 === "string" && /^[0-9a-f]{64}$/.test(a.sha256);
+      if (!ok) wrong.push(`${platform}: ${isObject(a) && a.file ? a.file : "an entry"} without file, size or sha256`);
+    }
+  }
+  return wrong;
+}
+
+const fail = (kind, reason) => ({ ok: false, kind, reason });
+
+/**
+ * Whether `bytes` (release.json as it is now) is a candidate this run generated, and complete.
+ * `kind` on failure: `failed` (the generator failed or did not finish), `no-artifacts` (it found
+ * nothing to put in a manifest and wrote none), `invalid` (release.json is not that manifest, or
+ * not a complete one). With `verify: false` (a comparison by hand) the receipt is not consulted.
+ */
+export function checkCandidate({ bytes, receipt, runId, generationExit, expectedVersion, thisPlatform, verify = true }) {
+  if (generationExit !== null && generationExit !== undefined && String(generationExit) !== "0") {
+    return fail("failed", `the manifest generator (scripts/release-manifest.mjs) exited with ${generationExit}`);
+  }
+  if (verify) {
+    if (!isObject(receipt)) {
+      return fail("failed", "the manifest generator left no receipt: it failed or did not finish");
+    }
+    if (!runId || receipt.run_id !== runId) {
+      return fail("failed", "the generation receipt is not from this run, so this run generated nothing that can be confirmed");
+    }
+    if (receipt.status === "no-artifacts") {
+      const of = receipt.version ? `${receipt.version} ` : "";
+      return fail("no-artifacts", `the manifest generator found no ${of}artifact for ${receipt.platform ?? "this platform"} and wrote no manifest`);
+    }
+    if (receipt.status !== "ok") {
+      return fail("failed", `the generation receipt says "${receipt.status}"`);
+    }
+  }
+  if (!bytes) return fail("invalid", "release.json could not be read");
+  if (verify && createHash("sha256").update(bytes).digest("hex") !== receipt.sha256) {
+    return fail("invalid", "release.json is not the file this run generated (its sha256 is not the receipt's): a leftover or a later change");
+  }
+  let candidate;
+  try {
+    candidate = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    return fail("invalid", "release.json is not valid JSON");
+  }
+  if (!isManifest(candidate)) return fail("invalid", "release.json has no semver version or no platforms object");
+  if (!expectedVersion) return fail("invalid", "version.md could not be read, so the candidate's version cannot be checked");
+  if (candidate.version !== expectedVersion) {
+    return fail("invalid", `release.json is version ${candidate.version}, and version.md says ${expectedVersion}`);
+  }
+  if (!thisPlatform) return fail("invalid", `this OS (${process.platform}) is not one the manifest knows`);
+  const mine = candidate.platforms[thisPlatform]?.artifacts;
+  if (!Array.isArray(mine) || mine.length === 0) {
+    return fail("invalid", `release.json has no artifact for ${thisPlatform}, the platform being built`);
+  }
+  const wrong = incompleteEntries(candidate);
+  if (wrong.length > 0) return fail("invalid", `release.json is incomplete: ${wrong.join("; ")}`);
+  if (verify) {
+    const missing = (Array.isArray(receipt.files) ? receipt.files : []).filter((f) => !mine.some((a) => a.file === f));
+    if (missing.length > 0) return fail("invalid", `this build's artifacts are not in it: ${missing.join(", ")}`);
+  }
+  return { ok: true, candidate };
+}
+
+/** The published side's state after a look at its shape: a copy that is not a manifest compares nothing. */
+export function checkPublished(state, published) {
+  if (state !== "read") return { state, reason: null };
+  if (isManifest(published)) return { state, reason: null };
+  return { state: "unknown", reason: "the copy of the published manifest has no semver version or no platforms object" };
+}
+
+const platformsOf = (m) => Object.keys(isObject(m?.platforms) ? m.platforms : {}).join(", ") || "no platform";
+
+function publishedLine(state, published) {
+  if (state === "none") return "nothing was published before (first publish)";
+  if (state !== "read") return "not read";
+  return `${published.version} [${platformsOf(published)}]`;
+}
+
+/** The lines printed when no candidate of this run can be confirmed: why, and nothing reassuring. */
+export function renderUndetermined(check, context) {
+  const { published, state } = context;
+  const out = [];
+  out.push(`    ⚠️ The impact of this upload could NOT be determined: ${check.reason}.`);
+  if (check.kind === "no-artifacts") {
+    out.push("       This run wrote no manifest. release.json still holds what was there before: the published");
+    out.push("       copy downloaded for the merge, or a leftover of an earlier build.");
+  } else if (check.kind === "failed") {
+    out.push("       No manifest of this run can be confirmed. release.json may still hold what was there before:");
+    out.push("       the published copy downloaded for the merge, or a leftover of an earlier build.");
+  } else {
+    out.push("       release.json is not a complete manifest generated by this run, so it is not compared.");
+  }
+  out.push(`       Published before this publish: ${publishedLine(state, published)}.`);
+  out.push("       No comparison is shown. This preview does not stop the publish: the publish policy is unchanged.");
+  return out;
+}
+
 function statusOf(before, after) {
   if (!before && !after) return "absent";
   if (!before) return "added";
@@ -143,23 +280,27 @@ export function render(rows, context) {
   const out = [];
   const pubVersion = published?.version ?? null;
   const candVersion = candidate?.version ?? "?";
+  const pub = `published before this publish: ${pubVersion ?? "?"} [${platformsOf(published)}]`;
+  const cand = `candidate generated by this run: ${candVersion} [${platformsOf(candidate)}]`;
 
   if (state === "unknown") {
-    out.push("    ⚠️ The published manifest was NOT read, so this preview cannot say what the other");
-    out.push("       platforms lose. The upload REPLACES the server's release.json with the candidate below.");
+    out.push(`    ⚠️ The published manifest was NOT read${context.publishedReason ? ` (${context.publishedReason})` : ""}, so this`);
+    out.push("       preview cannot say what the other platforms lose. The upload REPLACES the server's release.json");
+    out.push(`       with the ${cand}.`);
   } else if (state === "none") {
-    out.push(`    No manifest was published before: this is the first publish. Candidate: ${candVersion}.`);
+    out.push(`    No manifest was published before: this is the first publish. The ${cand}.`);
   } else if (replacing) {
-    out.push(`    Published: ${pubVersion ?? "?"} · candidate: ${candVersion}. SHVIA_PUBLISH_SEM_MESCLAR=1: the published`);
-    out.push("    manifest is REPLACED by the candidate, not merged, whatever the versions.");
+    out.push(`    The ${pub}; the ${cand}.`);
+    out.push("    SHVIA_PUBLISH_SEM_MESCLAR=1: the published manifest is REPLACED by the candidate, not merged.");
   } else if (pubVersion === candVersion) {
-    out.push(`    Published: ${pubVersion} · candidate: ${candVersion}. Same version: this build's platform was`);
-    out.push("    merged into the published manifest, and the other platforms are kept.");
+    out.push(`    The ${pub}; the ${cand}.`);
+    out.push("    Same version: this build's platform was merged into the published manifest, and the others are kept.");
   } else {
-    out.push(`    Published: ${pubVersion ?? "?"} · candidate: ${candVersion}. A new version STARTS THE MANIFEST OVER:`);
-    out.push(`    nothing of ${pubVersion ?? "the published version"} is kept, and only the platforms below with ${candVersion}`);
-    out.push("    stay on offer.");
+    out.push(`    The ${pub}; the ${cand}.`);
+    out.push(`    A new version STARTS THE MANIFEST OVER: nothing of ${pubVersion ?? "the published version"} is kept, and only the`);
+    out.push(`    platforms below with ${candVersion} stay on offer.`);
   }
+  if (context.unverified) out.push("    (Compared by hand: the candidate was not checked against a generation receipt.)");
   out.push("");
 
   const fmt = (v) => v ?? "none";
@@ -176,7 +317,11 @@ export function render(rows, context) {
     }
   }
 
-  if (state === "unknown") return out;
+  if (state === "unknown") {
+    out.push("");
+    out.push("    No loss can be listed without the published manifest. This preview does not stop the publish.");
+    return out;
+  }
 
   const losses = rows.flatMap((r) => r.losses.map((l) => ({ ...l, platform: r.platform })));
   out.push("");
@@ -204,6 +349,15 @@ function readJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+function readOrNull(path, parse) {
+  try {
+    const bytes = readFileSync(path);
+    return parse ? JSON.parse(bytes.toString("utf8")) : bytes;
+  } catch {
+    return null;
+  }
+}
+
 function main(argv) {
   const opt = (n) => {
     const i = argv.indexOf(n);
@@ -211,38 +365,52 @@ function main(argv) {
   };
   const publishedPath = opt("--published");
   const state = argv.includes("--nothing-published") ? "none" : argv.includes("--published-unknown") ? "unknown" : publishedPath ? "read" : null;
-  if (!state) {
-    console.error("usage: publish-impact.mjs (--published <file> | --nothing-published | --published-unknown) [--candidate <file>]");
+  const runId = opt("--run-id");
+  const unverified = argv.includes("--unverified-candidate");
+  if (!state || (!runId && !unverified)) {
+    console.error("usage: publish-impact.mjs (--published <file> | --nothing-published | --published-unknown)");
+    console.error("       (--run-id <id> [--generation-exit <code>] [--receipt <file>] | --unverified-candidate)");
+    console.error("       [--candidate <file>] [--replacing]");
     return 2;
   }
 
   // Both paths are read from the current directory (build-local.sh runs from the repository root);
   // the candidate defaults to the repository's release.json.
   const candidatePath = opt("--candidate") ? resolve(process.cwd(), opt("--candidate")) : join(ROOT, "release.json");
-  let candidate;
-  try {
-    candidate = readJson(candidatePath);
-  } catch (e) {
-    console.log(`    ⚠️ Could not read the candidate manifest (${candidatePath}): ${e.message}`);
-    console.log("       The impact of this upload on each platform is unknown.");
-    return 0;
-  }
+  const receiptPath = opt("--receipt") ? resolve(process.cwd(), opt("--receipt")) : RECEIPT;
+  const thisPlatform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform] ?? null;
+  const expectedVersion = (readOrNull(join(ROOT, "version.md"), false)?.toString("utf8") ?? "").trim() || null;
 
   let published = null;
-  let effective = state;
+  let pubState = state;
+  let publishedReason = null;
   if (state === "read") {
     try {
       published = readJson(resolve(process.cwd(), publishedPath));
     } catch (e) {
-      console.log(`    ⚠️ Could not read the copy of the published manifest (${publishedPath}): ${e.message}`);
-      effective = "unknown";
+      pubState = "unknown";
+      publishedReason = `its copy could not be read: ${e.message}`;
     }
+    if (pubState === "read") ({ state: pubState, reason: publishedReason } = checkPublished(pubState, published));
+    if (pubState !== "read") published = null;
   }
 
-  const thisPlatform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform] ?? null;
-  const rows = impact(published, candidate);
-  const replacing = argv.includes("--replacing");
-  for (const line of render(rows, { published, candidate, state: effective, thisPlatform, replacing })) console.log(line);
+  const check = checkCandidate({
+    bytes: readOrNull(candidatePath, false),
+    receipt: unverified ? null : readOrNull(receiptPath, true),
+    runId,
+    generationExit: opt("--generation-exit"),
+    expectedVersion,
+    thisPlatform,
+    verify: !unverified,
+  });
+  const context = { published, state: pubState, publishedReason, thisPlatform, replacing: argv.includes("--replacing"), unverified };
+  if (!check.ok) {
+    for (const line of renderUndetermined(check, context)) console.log(line);
+    return 0;
+  }
+  const rows = impact(published, check.candidate);
+  for (const line of render(rows, { ...context, candidate: check.candidate })) console.log(line);
   return 0;
 }
 
