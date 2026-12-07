@@ -3,7 +3,7 @@
 **Status: open.** The first round (1.46.14) landed with #287 (merge `97f7722`, 07/12/2026 12:14 UTC). The second
 round (1.46.15, [below](#second-round-07122026-only-a-candidate-this-run-generated)) landed with #288 (merge
 `e527326`, 12:29 UTC). The third (1.46.17, [below](#third-round-07122026-a-publish-refuses-what-it-cannot-prove)) is
-a draft successor pull request from `feat/publish-integrity-guard`, without `land`. Both rounds were
+draft pull request **#290**, the successor of #288, from `feat/publish-integrity-guard`, without `land`. Both rounds were
 implementation and static review only. The scenarios wait for the test batch, and this file leaves the queue in the
 commit that records that run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card
 P1 «publicar-linux»), which this change does not make.
@@ -724,11 +724,11 @@ The scenarios are detailed in *Script for the test batch* above.
 | 2nd round | same branch | `884af66` | 1.46.15 | #288, draft |
 | 2nd round, record | same branch | `80f6329` | 1.46.15 | #288 |
 | 2nd round lands | — | merge `e527326` | 1.46.15 | #288 merged at 12:29:20 UTC, while the third round was being written; Release 1.46.15 at 12:29:42 UTC; the branch was deleted on GitHub |
-| 3rd round | `feat/publish-integrity-guard`, cut from master `e527326` (the same tree as `80f6329`) | this round's commit | 1.46.17 (1.46.16 is held by #289, `fix/folder-grant-persistence`, opened at 12:26 UTC) | draft successor of #288, no `land` |
+| 3rd round | `feat/publish-integrity-guard`, cut from master `e527326` (the same tree as `80f6329`) | `83dd73d`, then the commit that names #290 here | 1.46.17 (1.46.16 is held by #289, `fix/folder-grant-persistence`, opened at 12:26 UTC) | **#290**, draft successor of #288, no `land` |
 
 ### Suggested text for the panel card (third round, in Portuguese)
 
-> **Prévia e trava do publish: 1.46.14 (#287) e 1.46.15 (#288) no master; 1.46.17 em rascunho (sucessor do #288), validação pendente.**
+> **Prévia e trava do publish: 1.46.14 (#287) e 1.46.15 (#288) no master; 1.46.17 no #290, em rascunho, validação pendente.**
 > Antes de qualquer upload, o `./build-local.sh --publish` mostra, por plataforma e por formato, o que cada uma perde.
 > Desde a 1.46.17 ele RECUSA o publish quando não consegue provar que o `release.json` é o desta geração ou quando os
 > arquivos a enviar não batem com ele em tamanho e sha256. Nesse caso nada vai para o servidor nem para a Release do
