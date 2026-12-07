@@ -159,6 +159,10 @@ jobs:
       # Every tracked package.json and Cargo.toml has a Dependabot entry, and no entry is stale (1.6.35).
       - name: Dependabot watches every manifest
         run: npm run prova:dependabot
+      # `tauri build` refuses to start when @tauri-apps/api and the tauri crate differ in major.minor.
+      # #285 moved the npm side alone and CI stayed green, since nothing here runs `tauri build` (1.46.24).
+      - name: The Tauri npm package and crate share a minor version
+        run: npm run prova:tauri-par
       # `src-tauri/binaries/` is gitignored on purpose: the `anna` sidecar depends on the
       # build machine (ADR-021), so it is staged by `scripts/stage-anna.mjs` and never
       # committed. But `externalBin` in `tauri.conf.json` makes the Tauri build script
