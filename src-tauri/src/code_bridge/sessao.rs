@@ -721,17 +721,24 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     // A cerca (F-12) vale para o agente também: o `projectDir` é onde ele vai LER e ESCREVER
     // por horas. Deixar a página escolher a raiz do agente seria a mesma porta do `readFile`,
     // com muito mais alcance — o gate do próprio `anna` confina na raiz que recebe daqui.
-    if !pasta_autorizada(window, &dir) {
-        return reply(
-            window,
-            req,
-            false,
-            // `codigo` (1.45.1): the page offers "Autorizar esta pasta" on it instead of matching the sentence.
-            serde_json::json!({
-                "error": "pasta não autorizada — escolha a pasta do projeto pelo botão do app",
-                "codigo": "pasta_nao_autorizada",
-            }),
-        );
+    match pasta_autorizada(window, &dir) {
+        Ok(true) => {}
+        Ok(false) => {
+            return reply(
+                window,
+                req,
+                false,
+                // `codigo` (1.45.1): the page offers "Autorizar esta pasta" on it instead of matching the sentence.
+                serde_json::json!({
+                    "error": "pasta não autorizada — escolha a pasta do projeto pelo botão do app",
+                    "codigo": "pasta_nao_autorizada",
+                }),
+            );
+        }
+        // The list of authorized folders could not be read (1.46.16): nothing starts, and the reply says
+        // why. A blank or malformed list keeps `pasta_nao_autorizada` (with `motivo`), so the same button
+        // starts the list over; an unreadable one has its own `codigo`.
+        Err(falha) => return reply(window, req, false, falha.recusa_da_cerca("error")),
     }
     // Motor: "gateway" (anna, default) ou "claude" (claude-runner — Claude Code
     // com a ASSINATURA do usuário, FORA do gateway). Ambos falam o mesmo NDJSON

@@ -1858,6 +1858,48 @@ antes desta versão; daí em diante, só o diálogo acrescenta. O resíduo é es
 escrito: uma instalação **já comprometida antes desta versão** mantém o que gravou. Trocamos
 isso por não quebrar quem nunca foi atacado.
 
+### Persistence: what is on disk is what the page is told (1.46.16, 2026-12-07, F07/D22)
+
+Until 1.46.16 both files were written with `std::fs::write` and the result was dropped: `pickFolder` and `setBinding`
+answered success when nothing had been saved. Reading folded every problem into one case: a list that was missing,
+blank, malformed or unreadable went down the migration above, which rewrote it from the bindings. So a damaged list
+brought back every folder the bindings named, and it was overwritten without a copy. Shvia-web's review recorded this
+as D22 (`docs/ECOSYSTEM-REVIEW-20261203.md`), and F07 asks for the fix.
+
+The rules now (`code_bridge/cerca/persistencia.rs`):
+
+- **Six read outcomes, each with its own path:** missing, blank, valid, malformed, permission denied, other read
+  error. Only "valid" is used as a list. A missing list is empty, or the legacy seed (next rule). Anything else
+  authorizes nothing: the fence refuses, and the reply says why.
+- **The migration needs evidence.** It runs only when the list is missing (not blank, malformed or unreadable), the
+  bindings file parses, and the marker `pastas-autorizadas.migrada` is absent. The marker is written with the first
+  list and on the first valid read of a list from before 1.46.16. So the migration runs once, and a list that is later
+  removed or damaged does not reopen it. A marker whose presence cannot be ruled out counts as present.
+- **Writes replace the whole file:** a new hidden file in the same folder, written and flushed, closed, then renamed
+  over the target (`rename(2)` on macOS and Linux, a replacing rename on Windows). On Unix the folder is flushed too.
+  A reader sees the old file or the new one. On a failure the temporary file is removed and the target is untouched. A
+  target the person made read-only is refused, not replaced around their choice. A symbolic link is written through,
+  as before.
+- **One lock for every read-modify-write**, in the process. The app is single-instance, so two windows that authorize
+  folders at once both land.
+- **Nothing that could not be read is written over.** An unreadable file stops the change. A malformed one is copied
+  beside the original (`<name>.unreadable-<seconds>`, the naming `contas-claude.json` uses since 1.39.2) before a write
+  the person asked for starts it over. The new list holds only the folder just picked: neither the malformed list nor
+  the bindings come back. A blank file has nothing to keep and is replaced directly.
+- **Failures are answers.** `pickFolder` resolves with the folder only once it is in the list on disk. Otherwise it
+  rejects with `{error, codigo}`: `autorizacoes_sem_permissao`, `autorizacoes_ilegiveis`,
+  `autorizacoes_sem_permissao_de_gravacao`, `autorizacoes_nao_gravadas` or `pasta_inacessivel`. A cancel still resolves
+  `{path: null}`, now with `canceled: true`. `setBinding` is `ok` only once the binding is on disk; `getBinding` no
+  longer reads a broken file as "no binding" (`vinculos_*` codes). The fence's refusal for a blank or malformed list keeps
+  `codigo: pasta_nao_autorizada` and adds `motivo`, because picking the folder again is the way out, and that is the
+  button the page already shows. An unreadable list has a `codigo` of its own. No reply carries a path or an OS error
+  text.
+- **A retry adds no second entry.** A folder already in the list (as written, or by its real path) is not added again.
+
+What did not change: the gesture is still the only way in, the comparison is still canonical and per component, the
+file formats are the ones every earlier version reads, and the scope is still this device. Who owns a grant across
+accounts belongs to F02.
+
 ### Prova
 
 `tests_cerca` em `src-tauri/src/code_bridge.rs` — cinco casos, incluindo o vizinho de nome

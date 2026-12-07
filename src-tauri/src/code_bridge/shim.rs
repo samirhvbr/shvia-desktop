@@ -180,6 +180,10 @@ pub const BRIDGE_JS: &str = r#"(function () {
     onEvent: function (cb) { if (typeof cb === 'function') listeners.push(cb); },
     // pasta / vínculo
     // `inicio` (1.45.1): the folder the dialog opens at. Only a string is passed on; picking still needs the person.
+    // -> {path} once the folder is in the authorized list on disk | {path:null, canceled:true} when the person cancels.
+    // Rejects with {error, codigo} when the list could not be read or written (1.46.16): nothing was authorized and the
+    // list on disk is as it was. `codigo`: autorizacoes_sem_permissao, autorizacoes_ilegiveis,
+    // autorizacoes_sem_permissao_de_gravacao, autorizacoes_nao_gravadas, pasta_inacessivel.
     pickFolder: function (inicio) { return post('pickFolder', typeof inicio === 'string' && inicio ? { inicio: inicio } : null); },
     // Escolhe arquivos com o diálogo NATIVO, que abre na última pasta usada
     // (o <input type="file"> do WebView não deixa escolher a pasta inicial e
@@ -222,8 +226,16 @@ pub const BRIDGE_JS: &str = r#"(function () {
     // `client` só aceita 'continue' | 'claude-code' | 'env' — os outros do gerador da web
     // não produzem arquivo.
     writeCliConfig: function (o) { return post('writeCliConfig', o || {}); },
+    // -> {path|null}. Rejects with {erro, codigo} (vinculos_sem_permissao, vinculos_ilegiveis, vinculos_corrompidos) when the
+    // bindings file cannot be read: that is not "no binding" (1.46.16).
     getBinding: function (pid) { return post('getBinding', { projectId: pid }); },
+    // -> {ok:true} once the binding is on disk. Rejects with {erro, codigo}: pasta_nao_autorizada (outside the fence),
+    // projeto_invalido (no pid), vinculos_sem_permissao_de_gravacao / vinculos_nao_gravados (nothing changed on disk).
     setBinding: function (pid, path) { return post('setBinding', { projectId: pid, path: path }); },
+    // The folder panel's four actions and spawn refuse a folder outside the fence with codigo 'pasta_nao_autorizada'. Since
+    // 1.46.16 a blank or malformed authorized list refuses with that same codigo plus motivo 'autorizacoes_vazias' /
+    // 'autorizacoes_corrompidas' (picking the folder again starts the list over), and an unreadable list with
+    // codigo 'autorizacoes_sem_permissao' / 'autorizacoes_ilegiveis'.
     // painel da pasta (read-only, pelo app)
     gitStatus: function (path) { return post('gitStatus', { path: path }); },
     listTree: function (path) { return post('listTree', { path: path }); },

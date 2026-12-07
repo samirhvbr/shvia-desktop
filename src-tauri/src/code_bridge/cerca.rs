@@ -1,105 +1,98 @@
 //! The Code mode fence (F-12, ADR-031): the folders the PERSON picked in a native dialog, and
 //! nothing else. Every arm of `handle_message` that reads the disk or starts a process asks
 //! `pasta_autorizada` first. Also the device-local project→folder bindings. Split out of
-//! `code_bridge.rs` in 1.6.41.
+//! `code_bridge.rs` in 1.6.41. How both files are read and written (and what a failure answers)
+//! is in `cerca/persistencia.rs` (F07/D22, 1.46.16).
 
 use super::*;
 
+mod persistencia;
+use persistencia::{Arquivo, Falha, Locais, Problema};
+
+// 🔴 **Finding F-12 of the 01/09/2026 review.** The bridge's file actions (`listTree`,
+// `readFile`, `gitStatus`, `gitDiff`, `spawn`) confined their target inside a `path` the page
+// itself sent in the message. `read_file` required the file to be inside `path`, and `path`
+// came from whoever was asking, so `readFile('/', '/etc/passwd')` passed, and so did `listTree('/')`.
 //
-// 🔴 **Achado F-12 da revisão de 01/09/2026.** As ações de arquivo do bridge
-// (`listTree`, `readFile`, `gitStatus`, `gitDiff`, `spawn`) confinavam o alvo dentro de um
-// `path` que a **própria página** mandava na mensagem. `read_file` exigia que o arquivo
-// estivesse dentro do `path` — e o `path` vinha de quem estava pedindo, então
-// `readFile('/', '/etc/passwd')` passava, e `listTree('/')` também.
+// The capability token closes an **iframe**, not the page: an XSS in SHVIA-WEB (whose CSP starts
+// off) or a compromised third-party asset runs IN the origin that holds the token. `spawn`
+// itself recognizes that actor and validates the `url` for it; the same message, in the same
+// handler, read any file on disk and returned its content in `_reply`.
 //
-// O token de capacidade fecha **iframe**, não a página: um XSS no SHVIA-WEB (cuja CSP nasce
-// desligada) ou um asset de terceiro comprometido roda NA origem que tem o token. O próprio
-// `spawn` reconhece esse ator e por isso valida a `url` — a mesma mensagem, no mesmo handler,
-// lia qualquer arquivo do disco e devolvia o conteúdo em `_reply`.
+// The fence now comes from a **gesture**: only the native dialog (`pick_folder`) authorizes a
+// folder. The page can ask for anything; if it is not on the list, it does not open.
 //
-// A cerca passa a vir de um **gesto**: só o diálogo nativo (`pick_folder`) autoriza uma
-// pasta. A página pode pedir o que quiser; se não estiver na lista, não abre.
-//
-// ⚠️ **Migração, e o que ela custa:** instalações existentes já têm pastas vinculadas em
-// `modo-code-bindings.json`, escrito pela página em resposta a um `pickFolder` real. Sem
-// semear a lista com elas, todo mundo perderia o vínculo e teria de escolher a pasta de
-// novo. A semeadura acontece **uma vez**, e o que ela herda é o que já estava lá antes desta
-// versão — daí em diante, só o diálogo acrescenta. Isso é aceitar um resíduo estreito (uma
-// instalação já comprometida antes desta versão continua com o que gravou) em troca de não
-// quebrar quem nunca foi atacado.
-pub(super) fn pastas_autorizadas_path(window: &WebviewWindow) -> Option<PathBuf> {
+// ⚠️ **Migration, and what it costs:** installations from before the fence already had folders
+// bound in `modo-code-bindings.json`, written by the page in answer to a real `pickFolder`.
+// Without seeding the list from them, everyone would lose the binding and pick the folder again.
+// The seeding happens **once**, and what it inherits is what was there before the fence. After
+// that, only the dialog adds. The residue is narrow and written down: an installation already
+// compromised before the fence keeps what it wrote, in exchange for not breaking those who were
+// never attacked. Since 1.46.16 "once" is enforced on evidence: the list must be MISSING (not
+// blank, malformed or unreadable), the bindings must parse, and a marker written beside the list
+// closes the migration for good (`persistencia::semente_se_elegivel`).
+
+/// The three files, in the app's configuration folder. `None` when the OS gives no such folder.
+fn locais(window: &WebviewWindow) -> Option<Locais> {
     let dir = window.app_handle().path().app_config_dir().ok()?;
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir.join("pastas-autorizadas.json"))
+    Some(Locais::em(&dir))
 }
 
-/// Lista de pastas autorizadas, semeada uma única vez a partir dos vínculos antigos.
-pub(super) fn pastas_autorizadas(window: &WebviewWindow) -> Vec<PathBuf> {
-    let Some(p) = pastas_autorizadas_path(window) else {
-        return Vec::new();
-    };
-    if let Ok(s) = std::fs::read_to_string(&p) {
-        if let Ok(v) = serde_json::from_str::<Vec<String>>(&s) {
-            return v.into_iter().map(PathBuf::from).collect();
-        }
-    }
-    // Primeira execução desta versão: herda os vínculos que a página já tinha gravado.
-    let semente: Vec<String> = load_bindings(window)
-        .values()
-        .filter_map(|x| x.as_str())
-        .filter(|s| !s.is_empty() && PathBuf::from(s).is_dir())
-        .map(String::from)
-        .collect();
-    if let Ok(s) = serde_json::to_string_pretty(&semente) {
-        let _ = std::fs::write(&p, s);
-    }
-    semente.into_iter().map(PathBuf::from).collect()
+/// The authorized folders. A list that cannot be read is a [`Falha`], never an empty list and never
+/// the legacy seed: the caller refuses and says why.
+pub(super) fn pastas_autorizadas(window: &WebviewWindow) -> Result<Vec<PathBuf>, Falha> {
+    let locais = locais(window).ok_or(Falha::new(Arquivo::Pastas, Problema::LeituraFalhou))?;
+    persistencia::lista(&locais)
 }
 
-/// Acrescenta uma pasta à cerca. **Só o diálogo nativo chama isto** — é o gesto.
-pub(super) fn autorizar_pasta(window: &WebviewWindow, dir: &std::path::Path) {
-    let Ok(canon) = std::fs::canonicalize(dir) else {
-        return;
-    };
-    let mut lista = pastas_autorizadas(window);
-    if lista.iter().any(|p| p == &canon) {
-        return;
-    }
-    lista.push(canon);
-    let como_texto: Vec<String> = lista.iter().map(|p| p.to_string_lossy().to_string()).collect();
-    if let (Some(p), Ok(s)) = (pastas_autorizadas_path(window), serde_json::to_string_pretty(&como_texto)) {
-        let _ = std::fs::write(p, s);
-    }
+/// Adds a folder to the fence. **Only the native dialog calls this**: it is the gesture. `Ok` only
+/// once the folder is in the list on disk; a failure leaves the list as it was.
+pub(super) fn autorizar_pasta(window: &WebviewWindow, dir: &std::path::Path) -> Result<(), Falha> {
+    let locais = locais(window).ok_or(Falha::new(Arquivo::Pastas, Problema::GravacaoFalhou))?;
+    persistencia::autorizar(&locais, dir)
 }
 
-/// A decisão, separada do IO para poder ser provada sem uma janela: o alvo é a própria base
-/// ou está **dentro** dela.
+/// The decision, kept apart from IO so it can be proved without a window: the target is the
+/// base itself or is **inside** it.
 ///
-/// `starts_with` de `Path` compara **componentes**, não texto — então `/x/projeto2` não cai
-/// dentro de `/x/projeto`, que seria o furo de uma comparação por prefixo de string.
+/// `Path::starts_with` compares **components**, not text, so `/x/projeto2` does not fall inside
+/// `/x/projeto`, which is the hole a string-prefix comparison would have.
 pub(super) fn dentro_de_alguma(alvo: &std::path::Path, bases: &[PathBuf]) -> bool {
     bases.iter().any(|base| alvo == base || alvo.starts_with(base))
 }
 
-/// A pasta pedida está dentro de alguma autorizada? Compara caminhos **canônicos**, então
-/// symlink e `..` não contornam.
-pub(super) fn pasta_autorizada(window: &WebviewWindow, path: &str) -> bool {
+/// Is the requested folder inside an authorized one? Compares **canonical** paths, so a symlink or
+/// `..` does not get around it.
+///
+/// The list is read before the target is resolved: with a list that cannot be read, every target
+/// gets the same failure, whether it exists or not, so the answer is no file-system oracle.
+pub(super) fn pasta_autorizada(window: &WebviewWindow, path: &str) -> Result<bool, Falha> {
     if path.is_empty() {
-        return false;
+        return Ok(false);
     }
-    let Ok(alvo) = std::fs::canonicalize(path) else {
-        return false;
-    };
-    let bases: Vec<PathBuf> = pastas_autorizadas(window)
+    let bases: Vec<PathBuf> = pastas_autorizadas(window)?
         .into_iter()
         .filter_map(|p| std::fs::canonicalize(p).ok())
         .collect();
-    dentro_de_alguma(&alvo, &bases)
+    let Ok(alvo) = std::fs::canonicalize(path) else {
+        return Ok(false);
+    };
+    Ok(dentro_de_alguma(&alvo, &bases))
 }
 
-/// Resposta única para pedido fora da cerca. Não diz se o caminho existe — a página não
-/// precisa saber, e responder diferente para "não existe" e "não autorizado" seria um
-/// oráculo de sistema de arquivos para quem já está pedindo o que não devia.
+/// The fence check of the folder panel's arms, as the reply body they send on refusal: outside the
+/// list → [`fora_da_cerca`]; the list could not be read → that failure (`Falha::recusa_da_cerca`).
+pub(super) fn cercar(window: &WebviewWindow, path: &str) -> Result<(), serde_json::Value> {
+    match pasta_autorizada(window, path) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(fora_da_cerca()),
+        Err(falha) => Err(falha.recusa_da_cerca("erro")),
+    }
+}
+
+/// The one answer for a request outside the fence. It does not say whether the path exists: the
+/// page does not need to know, and answering "does not exist" differently from "not authorized"
+/// would be a file-system oracle for whoever is already asking for what it should not.
 pub(super) fn fora_da_cerca() -> serde_json::Value {
     serde_json::json!({
         "ok": false,
@@ -108,32 +101,19 @@ pub(super) fn fora_da_cerca() -> serde_json::Value {
     })
 }
 
-// ── vínculo projeto→pasta (config local do dispositivo) ─────────────────────
+// ── project→folder binding (this device's config) ───────────────────────────
 
-pub(super) fn bindings_path(window: &WebviewWindow) -> Option<PathBuf> {
-    let dir = window.app_handle().path().app_config_dir().ok()?;
-    let _ = std::fs::create_dir_all(&dir);
-    Some(dir.join("modo-code-bindings.json"))
+/// One project's binding. A file that cannot be read is a [`Falha`], not "no binding".
+pub(super) fn vinculo(window: &WebviewWindow, projeto: &str) -> Result<Option<String>, Falha> {
+    let locais = locais(window).ok_or(Falha::new(Arquivo::Vinculos, Problema::LeituraFalhou))?;
+    persistencia::vinculo(&locais, projeto)
 }
 
-pub(super) fn load_bindings(window: &WebviewWindow) -> serde_json::Map<String, serde_json::Value> {
-    bindings_path(window)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
-}
-
-pub(super) fn set_binding(window: &WebviewWindow, v: &serde_json::Value) {
-    let pid = v.get("projectId").and_then(|x| x.as_str()).unwrap_or_default();
-    let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
-    if pid.is_empty() {
-        return;
-    }
-    let mut map = load_bindings(window);
-    map.insert(pid.to_string(), serde_json::json!(path));
-    if let (Some(p), Ok(s)) = (bindings_path(window), serde_json::to_string_pretty(&map)) {
-        let _ = std::fs::write(p, s);
-    }
+/// Records `projeto → pasta`. The caller has checked the fence for a non-empty `pasta`. `Ok` only
+/// once the binding is on disk.
+pub(super) fn vincular(window: &WebviewWindow, projeto: &str, pasta: &str) -> Result<(), Falha> {
+    let locais = locais(window).ok_or(Falha::new(Arquivo::Vinculos, Problema::GravacaoFalhou))?;
+    persistencia::vincular(&locais, projeto, pasta)
 }
 
 

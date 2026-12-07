@@ -1,5 +1,55 @@
 # Changelog
 
+## 1.46.16 - Code mode's authorized folders and project bindings are saved for real: a failed write is reported, and a damaged list no longer brings back the old bindings
+
+**Functional validation pending.** This round is implementation and static review only: no suite, simulator, app build
+or install was run, and no real authorization file was read or changed. The new module and `cerca.rs` passed Clippy
+(`-D warnings`) in an isolated crate with a stub window, for Linux, macOS and Windows. The test batch's scenarios are in
+`.continue/20261207-f07-folder-grant-persistence.md`. F07/D22 of shvia-web's ecosystem plan. F07's overall acceptance
+stays open.
+
+Until now `pastas-autorizadas.json` and `modo-code-bindings.json` were written with `std::fs::write` and the result was
+dropped. So `pickFolder` and `setBinding` could answer success with nothing saved. Any list that could not be read
+(missing, blank, malformed or unreadable) went down ADR-031's one-time legacy migration and was rewritten from the
+bindings. A damaged list therefore brought back every folder the bindings named, and nothing kept a copy of it.
+
+- **`code_bridge/cerca/persistencia.rs` (new), with no window, so the batch can drive it in a temporary folder.**
+  - **Six read outcomes:** missing, blank, valid, malformed, permission denied and other read error. Only a valid list
+    authorizes anything; a missing one is empty, or the legacy seed under the next rule.
+  - **The migration needs evidence.** It runs only when the list is missing (not blank, malformed or unreadable), the
+    bindings parse, and the new marker `pastas-autorizadas.migrada` is absent. The marker is written with the first list,
+    and on the first valid read of a list from an earlier version. A list removed or damaged later never reopens the
+    migration.
+  - **Writes replace the whole file:** a hidden temporary in the same folder, flushed, closed, then renamed over the target.
+    On Unix the folder is flushed too. On failure the temporary is removed and the target is untouched. A read-only
+    target is refused; a symbolic link is written through as before; on Unix the permission bits are kept.
+  - **One lock** for every read-modify-write of both files: two windows authorizing at once both land (the app is
+    single-instance).
+  - **Nothing unreadable is written over.** An unreadable file stops the change. A malformed one is copied to
+    `<name>.unreadable-<seconds>` before a write the person asked for starts it over, with only the new entry.
+  - **A retry adds nothing twice:** a folder already listed, as written or by its real path, is not added again.
+- **The bridge answers what happened (`cerca.rs`, `dialogos.rs`, `code_bridge.rs`, `sessao.rs`).**
+  - `pickFolder` resolves with the folder only once it is in the list on disk. Otherwise it rejects with
+    `{error, codigo}`: `autorizacoes_sem_permissao`, `autorizacoes_ilegiveis`, `autorizacoes_sem_permissao_de_gravacao`,
+    `autorizacoes_nao_gravadas` or `pasta_inacessivel`. A cancel still resolves `{path: null}`, now with `canceled: true`.
+  - `setBinding` is `ok` only once the binding is on disk. A request without a project is refused (`projeto_invalido`)
+    instead of being answered `ok`. `getBinding` answers a broken file with its failure (`vinculos_*`), not as
+    "no binding".
+  - The four panel actions and `spawn` refuse when the list cannot be read. A blank or malformed list keeps
+    `codigo: pasta_nao_autorizada` and adds `motivo` (`autorizacoes_vazias` / `autorizacoes_corrompidas`), so the page's
+    «Autorizar esta pasta» starts the list over. An unreadable list has its own `codigo`. The list is read before the
+    target path is resolved, so a broken list gives every path the same answer.
+  - Sentences for the person, in Portuguese like the bridge's other errors, with no path and no OS error text.
+- **Docs:** ADR-031 "Persistence", the module and local-persistence rows in `docs/arquitetura.md`, the fence entry in
+  `docs/funcionalidades.md`, and the reply contract in the shim's comments.
+- **Unchanged:** the dialog is still the only way to authorize a folder. The comparison is still of canonical paths, per
+  component. The two file formats are the ones every earlier version reads. The scope is still this device: ownership
+  across accounts belongs to F02. `ultimas-pastas.json` (where the dialogs open) keeps its best-effort write: it
+  authorizes nothing.
+- **For shvia-web (recorded separately, not done here):** `pickFolder()` in `code-mode.js` catches every rejection as a
+  cancel. A failed authorization therefore still shows nothing. The page should show the reply's sentence and map the
+  new codes.
+
 ## 1.46.15 - Compare only a manifest this run generated: say the impact could not be determined when the generator failed, found nothing, or left an invalid release.json
 
 **Functional validation pending.** Implementation and static review only, as for 1.46.14: no suite, ruler, simulator,

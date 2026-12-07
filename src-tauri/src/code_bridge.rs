@@ -330,37 +330,57 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
             reply(window, &req, ok, dados);
         }
         "saveFile" => save_file(window, req, &v),
+        // A bindings file that cannot be read answers its failure (1.46.16), not `path: null`: the
+        // page must not take a file it could not read for a project with no folder.
         "getBinding" => {
             let pid = v.get("projectId").and_then(|p| p.as_str()).unwrap_or_default();
-            let path = load_bindings(window).get(pid).and_then(|x| x.as_str()).map(String::from);
-            reply(window, &req, true, serde_json::json!({ "path": path }));
-        }
-        // O vínculo projeto→pasta deixa de ser um caminho livre: ele só pode apontar para
-        // uma pasta já autorizada pelo diálogo. Sem isto, a página reabriria a cerca por
-        // fora — bastava gravar o binding e pedir a leitura em seguida.
-        "setBinding" => {
-            let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
-            if !path.is_empty() && !pasta_autorizada(window, path) {
-                return reply(window, &req, false, fora_da_cerca());
+            match vinculo(window, pid) {
+                Ok(path) => reply(window, &req, true, serde_json::json!({ "path": path })),
+                Err(falha) => reply(window, &req, false, falha.json("erro")),
             }
-            set_binding(window, &v);
-            reply(window, &req, true, serde_json::json!({ "ok": true }));
         }
-        // 🔴 A CERCA (F-12): as quatro ações de arquivo só abrem dentro de uma pasta que o
-        // usuário escolheu no diálogo nativo. Antes, o confinamento era relativo ao `path`
-        // que a própria página mandava — quem pede escolhia a cerca. Ver `pasta_autorizada`.
+        // The project→folder binding is not a free path: it can only point at a folder the
+        // dialog already authorized. Without this, the page would reopen the fence from the
+        // outside: write the binding, then ask for the read. Since 1.46.16 `ok: true` comes only
+        // once the binding is on disk, and a request without a project is refused instead of
+        // answered with a success that saved nothing.
+        "setBinding" => {
+            let pid = v.get("projectId").and_then(|x| x.as_str()).unwrap_or_default();
+            let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
+            if pid.is_empty() {
+                return reply(
+                    window,
+                    &req,
+                    false,
+                    serde_json::json!({ "ok": false, "erro": "projeto inválido", "codigo": "projeto_invalido" }),
+                );
+            }
+            if !path.is_empty() {
+                if let Err(recusa) = cercar(window, path) {
+                    return reply(window, &req, false, recusa);
+                }
+            }
+            match vincular(window, pid, path) {
+                Ok(()) => reply(window, &req, true, serde_json::json!({ "ok": true })),
+                Err(falha) => reply(window, &req, false, falha.json("erro")),
+            }
+        }
+        // 🔴 THE FENCE (F-12): the four file actions open only inside a folder the person picked
+        // in the native dialog. Before, the confinement was relative to the `path` the page itself
+        // sent: whoever asked chose the fence. See `pasta_autorizada`. A list that cannot be read
+        // refuses too, with its own reason (`cercar`, 1.46.16).
         "gitStatus" => {
             let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
-            if !pasta_autorizada(window, path) {
-                return reply(window, &req, false, fora_da_cerca());
+            if let Err(recusa) = cercar(window, path) {
+                return reply(window, &req, false, recusa);
             }
             let path = path.to_string();
             fora_da_ui(window, &req, move |_| (true, git_status(&path)));
         }
         "listTree" => {
             let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
-            if !pasta_autorizada(window, path) {
-                return reply(window, &req, false, fora_da_cerca());
+            if let Err(recusa) = cercar(window, path) {
+                return reply(window, &req, false, recusa);
             }
             let path = path.to_string();
             fora_da_ui(window, &req, move |_| (true, list_tree(&path)));
@@ -368,8 +388,8 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
         "gitDiff" => {
             let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
             let file = v.get("file").and_then(|x| x.as_str()).unwrap_or_default();
-            if !pasta_autorizada(window, path) {
-                return reply(window, &req, false, fora_da_cerca());
+            if let Err(recusa) = cercar(window, path) {
+                return reply(window, &req, false, recusa);
             }
             let (path, file) = (path.to_string(), file.to_string());
             fora_da_ui(window, &req, move |_| (true, git_diff(&path, &file)));
@@ -377,8 +397,8 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
         "readFile" => {
             let path = v.get("path").and_then(|x| x.as_str()).unwrap_or_default();
             let file = v.get("file").and_then(|x| x.as_str()).unwrap_or_default();
-            if !pasta_autorizada(window, path) {
-                return reply(window, &req, false, fora_da_cerca());
+            if let Err(recusa) = cercar(window, path) {
+                return reply(window, &req, false, recusa);
             }
             let (path, file) = (path.to_string(), file.to_string());
             fora_da_ui(window, &req, move |_| (true, read_file(&path, &file)));

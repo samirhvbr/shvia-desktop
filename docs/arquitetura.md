@@ -253,7 +253,7 @@ path used from outside (`code_bridge::handle_message`, `::reply`, `::Sidecars`, 
 | `code_bridge/login.rs` | the Claude Code login driven from the screen, and its native confirmation |
 | `code_bridge/assinatura.rs`, `code_bridge/assinatura/` | connecting a Claude subscription to the configured server; native consent, Unix PTY, bounded screen parser and private token delivery |
 | `code_bridge/atualizacao.rs` | installing missing runners and updating installed runners from bundled sources |
-| `code_bridge/cerca.rs` | the fence (ADR-031) and the project→folder bindings |
+| `code_bridge/cerca.rs`, `code_bridge/cerca/persistencia.rs` | the fence (ADR-031) and the project→folder bindings; since 1.46.16 how both files are read, migrated and replaced, and what a failure answers (F07/D22) |
 | `code_bridge/painel.rs` | the folder panel: `git status`, tree, diff, file read |
 | `code_bridge/dialogos.rs` | the native pick/save dialogs |
 | `contas_claude.rs` | local account registry, alias/function discovery, child environment and isolated usage cache |
@@ -408,7 +408,7 @@ be reported as a confirmed compatible server.
 | Window size/position | `tauri-plugin-window-state` | Quick window is excluded from normal window-state restore |
 | Quick-window shortcut and dismissed update | App config `janela-rapida.json`, `updater.json` | Native preferences, not account settings on the server |
 | Web session cookie, panel token and cached assets | WebView origin storage | Web authentication; not a native keychain token vault |
-| Authorized folder roots and project bindings | App config `pastas-autorizadas.json`, `modo-code-bindings.json` | A server project ID maps to a path on this computer only |
+| Authorized folder roots and project bindings | App config `pastas-autorizadas.json`, `modo-code-bindings.json`; `pastas-autorizadas.migrada` closes the one-time legacy migration (1.46.16) | A server project ID maps to a path on this computer only. Replaced whole (temporary file, flush, rename) under one process lock; a file that cannot be read authorizes nothing and is never written over, and a malformed one is kept as `<name>.unreadable-<seconds>` before a requested write starts it over (ADR-031, 1.46.16) |
 | Claude profile registry | App config `contas-claude.json` | IDs, labels, directories and variable names; no provider credential in this registry |
 | Official-client credentials/history | Claude/Codex client's own storage | Local engine authentication and context; ownership remains with those clients |
 | Credential-profile usage cache | App cache `uso-claude/<account id>` | Isolates the usage read; it does not move the person's configuration home |
