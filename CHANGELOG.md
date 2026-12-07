@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.46.23 - The hand generation of release.json takes the checkout lock too, and the lock has one implementation for bash and Node
+
+**Functional validation pending.** Implementation and review by reading only: no build, real generator, suite,
+simulator, scp, SSH or upload. Scenarios 62 to 69 of `.continue/20261207-p1-publish-impact-preview.md` are for the
+test batch.
+
+1.46.22's `release-manifest.mjs` only looked for another holder of the lock, and never took it. So `npm run
+release:manifest` could find the checkout free and start rewriting `release.json` and the generation receipt, and a
+`build-local.sh --publish` started meanwhile took the lock under it. Two hand generations never excluded each other.
+The lock rules were also written twice (bash and Node), and the bash side had two weak points:
+- an owner file that failed to be written left a lock that ran unprotected;
+- a run's release removed a lock with no owner file, which could be another run's.
+
+- **One implementation: `scripts/checkout-lock.mjs` (new).** `build-local.sh` calls `acquire` and `release` with its
+  run id and its shell's pid. `release-manifest.mjs` imports it. The bash functions `veredito_da_trava` and the lock
+  loop are gone.
+- **The hand generation takes the lock** (mode `release-manifest`) before touching anything, and releases it on exit,
+  Ctrl-C, `kill` or a closed terminal. Whoever starts first keeps the checkout until it ends. Two hand generations
+  exclude each other. The refused side writes nothing: `build-local.sh` exits 2, the generation exits 1.
+- **The D9 generation runs under its parent's lock.** The owner is the run of `SHVIA_MANIFEST_RUN_ID`, and its pid is
+  the generator's parent pid. It neither takes nor releases the lock. Passing that run id from elsewhere does not get
+  past the lock.
+- **An atomic owner, or no lock.** The owner is written to a temporary file in the lock, renamed into place and read
+  back. On any failure the lock just created is removed and the run stops.
+- **A fresh lock without a readable, complete owner** (pid, host, run id) counts as held for a minute, then as left
+  behind. 1.46.22's `key=value` owners are still read.
+- **Release only by the owner.** The lock is removed only when its owner names the releasing run id and pid. It is
+  moved aside first, and a lock found replaced by another run's is left as it is.
+- **Kept:**
+  - an interrupted run's lock is cleared by the next run, and another host's lock is refused with the `rm -rf` to run;
+  - the per-run staging, the receipts, the `.sha256` files, the pending attachments and the earlier rounds'
+    protections;
+  - `build-local.ps1`, the Linux distribution and the publish policy are unchanged.
+
 ## 1.46.22 - One build-local.sh run per checkout: a lock for the whole run, and a staging directory of each run's own
 
 **Functional validation pending.** Implementation and review by reading only: no build, suite, simulator, scp, SSH or

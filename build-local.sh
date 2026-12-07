@@ -181,105 +181,41 @@ cd "$(dirname "$0")"
 # MANIFEST_RUN_ID is this run's id, set once here. It names the generation receipt's run, this run's
 # staging directory (src-tauri/target/publish-stage/<id>, so no run ever empties another's) and any
 # pending-attachment folder.
+# Since 1.46.23 the lock has ONE implementation, scripts/checkout-lock.mjs, used here through its
+# command line and by release-manifest.mjs by import. A hand generation (npm run release:manifest)
+# now takes the same lock for its whole length, so either side that starts first keeps the checkout
+# until it ends, and two hand generations exclude each other. The D9 generation below works under
+# this run's lock: it is this shell's child and names this run's id. See that file for the rules: an
+# owner written atomically or not at all, a fresh lock without a readable owner never taken as
+# free, and a release only by the run id and pid that own the lock.
 MANIFEST_RUN_ID="$(date +%s)-$$-${RANDOM}"
-BUILD_LOCK_DIR="src-tauri/target/.build-local.lock"
 BUILD_LOCK_HELD=0
 
-# The decision on a lock found taken, alone, so the batch can measure it. $1 = the owner's host, $2 =
-# its pid, $3 = this host, $4 = 1 when the owner file exists, $5 = 1 when the lock is over a minute
-# old. Prints free (left by an interrupted run: clear it), held, or foreign (another host).
-veredito_da_trava() {
-  local host="${1:-}" pid="${2:-}" aqui="${3:-}" tem_dono="${4:-0}" velho="${5:-0}" cmd
-  if [ "$tem_dono" != 1 ]; then
-    # Being taken right now (the owner file is written just after the mkdir), or a run killed in between.
-    if [ "$velho" = 1 ]; then echo free; else echo held; fi
-    return 0
-  fi
-  if [ -n "$host" ] && [ "$host" != "$aqui" ]; then echo foreign; return 0; fi
-  if [ -z "$pid" ]; then echo free; return 0; fi
-  cmd="$(ps -p "$pid" -o command= 2>/dev/null || true)"
-  case "$cmd" in
-    *build-local*) echo held ;;
-    *) echo free ;;   # gone, or the pid now belongs to something else
-  esac
-}
-
+# Takes the checkout lock for this run, through scripts/checkout-lock.mjs (1.46.23): the lock is owned by
+# this shell's pid ($$) and run id, and judged left behind only when this shell is gone or no longer runs
+# build-local. That script prints the refusal (who holds it, why, how to go on) and exits 3; it fails
+# instead of leaving a lock without a complete owner. Before 1.46.23 these rules were written here in
+# bash and a second time in release-manifest.mjs.
 trava_o_checkout() {
-  local modo="${1:-build}" aqui tentativa dono tem_dono velho pid host rid desde dmodo lixo pid2 rid2
-  aqui="$(hostname 2>/dev/null || uname -n 2>/dev/null || echo unknown)"
-  if ! mkdir -p "$(dirname "$BUILD_LOCK_DIR")" 2>/dev/null; then
-    echo "  ✗ $(dirname "$BUILD_LOCK_DIR") cannot be created for the checkout lock: nothing was done." >&2
+  local modo="${1:-build}"
+  if ! command -v node >/dev/null 2>&1; then
+    echo "  ✗ node is needed to take the checkout lock (scripts/checkout-lock.mjs), and it is not on PATH." >&2
+    echo "    Nothing was done." >&2
     return 1
   fi
-  dono="$BUILD_LOCK_DIR/owner"
-  for tentativa in 1 2 3; do
-    if mkdir "$BUILD_LOCK_DIR" 2>/dev/null; then
-      BUILD_LOCK_HELD=1
-      if ! printf 'pid=%s\nhost=%s\nrun_id=%s\nstarted=%s\nmode=%s\n' "$$" "$aqui" "$MANIFEST_RUN_ID" \
-           "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$modo" > "$dono" 2>/dev/null; then
-        echo "    ⚠️ the checkout lock's owner file could not be written: another run treats it as taken for a" >&2
-        echo "       minute, then as left behind." >&2
-      fi
-      return 0
-    fi
-    tem_dono=0
-    if [ -f "$dono" ]; then tem_dono=1; fi
-    pid="$(sed -n 's/^pid=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-    host="$(sed -n 's/^host=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-    rid="$(sed -n 's/^run_id=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-    desde="$(sed -n 's/^started=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-    dmodo="$(sed -n 's/^mode=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-    velho=0
-    if [ -n "$(find "$BUILD_LOCK_DIR" -maxdepth 0 -mmin +1 2>/dev/null || true)" ]; then velho=1; fi
-    case "$(veredito_da_trava "$host" "$pid" "$aqui" "$tem_dono" "$velho")" in
-      free)
-        # Read again just before moving it aside: if another run took the lock meanwhile, it is not ours to clear.
-        pid2="$(sed -n 's/^pid=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-        rid2="$(sed -n 's/^run_id=//p' "$dono" 2>/dev/null | head -n 1 || true)"
-        if [ "$pid2" != "$pid" ] || [ "$rid2" != "$rid" ]; then continue; fi
-        # A lock without an owner file may be one another run created a moment ago: it must still be old.
-        if [ "$tem_dono" != 1 ] && [ -z "$(find "$BUILD_LOCK_DIR" -maxdepth 0 -mmin +1 2>/dev/null || true)" ]; then continue; fi
-        lixo="$BUILD_LOCK_DIR.stale-$$-$RANDOM"
-        if mv "$BUILD_LOCK_DIR" "$lixo" 2>/dev/null; then
-          rm -rf "$lixo" 2>/dev/null || true
-          echo "    ⚠️ Cleared a checkout lock left by an interrupted run (pid ${pid:-?}, run ${rid:-?}, ${dmodo:-?}, since ${desde:-?})." >&2
-          if [ -n "$rid" ] && [ -d "src-tauri/target/publish-stage/$rid" ]; then
-            echo "       Its staged copies stay in $PWD/src-tauri/target/publish-stage/$rid, since no run removes another's." >&2
-            echo "       If that run reached the scp without keeping a pending attachment, they are what it sent." >&2
-            echo "       Remove that folder by hand once it is not needed." >&2
-          fi
-        fi
-        continue ;;
-      foreign)
-        echo "" >&2
-        echo "  ✗ This checkout is locked by a run on another machine ($host: pid ${pid:-?}, run ${rid:-?}, ${dmodo:-?}," >&2
-        echo "    since ${desde:-?}). This machine cannot tell whether it is still running. Nothing was done." >&2
-        echo "    If no run is active there, remove the lock by hand: rm -rf $(printf '%q' "$PWD/$BUILD_LOCK_DIR")" >&2
-        return 1 ;;
-      *)
-        echo "" >&2
-        echo "  ✗ Another run of build-local.sh is using this checkout: pid ${pid:-?}, run ${rid:-?}, ${dmodo:-?}, since ${desde:-?}." >&2
-        echo "    Two runs in one checkout share the checkout, the bundle, the root release.json, the manifest" >&2
-        echo "    receipts and the copy of the published manifest, so this run would change what that one checks," >&2
-        echo "    sends or keeps for a pending attachment. Nothing was done." >&2
-        echo "    Wait for that run to end, or stop it: a lock left by an interrupted run is cleared by the next run." >&2
-        echo "    To build or publish in parallel, use another checkout (git worktree add …)." >&2
-        return 1 ;;
-    esac
-  done
-  echo "  ✗ The checkout lock could not be taken: it changed while it was being checked, three times." >&2
-  echo "    Another run is probably starting right now. Nothing was done; run again in a moment." >&2
+  if node scripts/checkout-lock.mjs acquire --mode "$modo" --run-id "$MANIFEST_RUN_ID" --pid "$$" --marker build-local; then
+    BUILD_LOCK_HELD=1
+    return 0
+  fi
   return 1
 }
 
-# Releases the lock when this run ends, and only if it is this run's (its owner file names this run).
+# Releases the lock when this run ends: checkout-lock.mjs removes it only when its owner is this run id
+# and this pid, so a lock that now belongs to another run is never removed (it says so instead).
 libera_a_trava() {
   if [ "${BUILD_LOCK_HELD:-0}" != 1 ]; then return 0; fi
   BUILD_LOCK_HELD=0
-  if [ ! -f "$BUILD_LOCK_DIR/owner" ] \
-     || [ "$(sed -n 's/^run_id=//p' "$BUILD_LOCK_DIR/owner" 2>/dev/null | head -n 1 || true)" = "$MANIFEST_RUN_ID" ]; then
-    rm -rf "$BUILD_LOCK_DIR" 2>/dev/null || true
-  fi
+  node scripts/checkout-lock.mjs release --run-id "$MANIFEST_RUN_ID" --pid "$$" || true
   return 0
 }
 
