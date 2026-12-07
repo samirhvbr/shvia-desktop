@@ -6,8 +6,9 @@ with #290 (merge `330203e`), the fourth
 `50acbcc`). The fifth ([below](#fifth-round-07122026-the-recovery-never-overwrites-what-the-release-already-has))
 and the sixth ([below](#sixth-round-07122026-exit-0-only-when-the-final-read-confirms-every-file)) landed as 1.46.19
 with #292 (merge `1653928`). The seventh
-([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not), 1.46.20) is draft pull request
-**#293**, the successor of #292, from `fix/pending-attach-record`, without `land`. Every round was implementation and review
+([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not)) landed as 1.46.20 with #293 (merge
+`b962a45`). The eighth ([below](#eighth-round-07122026-the-sha256-files-are-confirmed-by-their-own-bytes-as-sent),
+1.46.21) is a draft successor of #293 from `fix/sha256-stage-receipt`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
@@ -1426,5 +1427,172 @@ the `gh` stand-in of 33 to 44. Every case also checks that no `--clobber`, delet
 
 - The batch: scenarios 1 to 50. 45 to 50 belong to 1.46.20.
 - `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run.
+- **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
+
+## Eighth round (07/12/2026): the .sha256 files are confirmed by their own bytes, as sent
+
+### Request (07/12/2026, from the owner, translated from Portuguese)
+
+> Continue #293, branch `fix/pending-attach-record`. Check the remote head and read «Seventh round»; the reference is
+> `cfa39b87`, version 1.46.20.
+>
+> Fix the divergence between the publish and the recovery of the `.sha256` files next to the installers. The case:
+> `X.dmg.sha256` holds the right hash of `X.dmg` and ends in CRLF. The publish checks the content, copies those bytes
+> to the staging and sends them. If the GitHub attachment stays pending, the recovery must recognise, keep and confirm
+> exactly that copy. Today it rebuilds a line ending in LF, computes another hash, and can remove the valid copy.
+>
+> - Keep the formats the publish already accepts, and the bytes it sends.
+> - Before the scp, record the size and SHA-256 of the `.sha256` file itself, from the checked copy in the staging.
+>   Bind that reference to the matching run and manifest.
+> - The installer's hash written inside the `.sha256` is still checked by the #290 flow. It serves another purpose
+>   and does not prove the bytes of the text file that holds it.
+> - When the folder is prepared and when it is recovered, use that run's reference. If the `.sha256` changes after
+>   the check, keep the item pending and do not send it.
+> - If the reference is missing or belongs to another run, explain what could not be confirmed. Do not derive a new
+>   reference from a copy found days later.
+> - Keep earlier records readable, and keep #292's final confirmation, the more complete release.json rule and the
+>   handling of items without a reference. The pacman indexes and the Linux distribution decision stay outside this
+>   round.
+>
+> Implementation and static review; tests for the batch, with no build, suite, simulator, scp or upload. Add scenarios
+> from 51: the usual LF format, CRLF, already-accepted spacing, a file changed after the staging, and a reference from
+> another run. For each, the bytes expected in the folder and on the Release, the message and the exit code. Keep
+> scenarios 1 to 50 and the pending `bash -n`, `shellcheck` and `prova:anexa`. Save the request and the full response
+> here and update the index. English (US). Check the state before the push, and use #293 if it is still open, a draft
+> and without `land`; if it was merged, do not recreate the deleted branch. No merge, tag, release, deploy or artifact
+> change.
+
+### Checked before changing anything
+
+- **#293:** open, a draft, without labels, at `cfa39b8`, the same as the remote branch. No other session's commit.
+  Master is still `1653928`.
+- **What the publish accepts.** `publish-impact.mjs`'s `sidecarAgrees` reads the `.sha256` file and runs
+  `trim().split(/\s+/)`. It accepts any whitespace between the hash and the name, around them, and at the end: LF,
+  CRLF, tabs, several spaces. `stageForPublish` copies the file's bytes as they are and checks the copy the same way,
+  and those bytes are what the `scp` sends.
+- **What the seventh round's `--record` did.** `references()` rebuilt each `.sha256` reference as the bytes
+  `<sha256>  <name>` with a final LF. A CRLF copy, or any other accepted spacing, therefore had another size and
+  sha256. It was recorded `incomplete` and removed, then reported NOT KEPT, though it was exactly what had been sent.
+
+### What changed (1.46.21; written as 1.46.20 on #293, see *Delivery* below)
+
+- **The stage receipt: `publish-impact.mjs`, `stageForPublish`.**
+  - After copying each `.sha256` into the stage, it measures the private copy (size and sha256), then checks its
+    content with `sidecarAgrees` as before. The bytes recorded are therefore the bytes checked, and the bytes the
+    `scp` sends.
+  - After `release.json` is written and checked, it writes `.stage-receipt.json` in the stage directory. That file
+    holds schema 1, `run_id`, `manifest_sha256` (the generation receipt's), version, platform, date, and `files`
+    (name, kind, size and sha256 of every staged copy: artifacts, `.sha256` files and `release.json`).
+  - The receipt is not in the printed paths, so it is never sent or attached. It is written before `publish_release`
+    reaches the `scp`.
+  - A receipt that cannot be written is a warning. The upload is not affected, and that run's `.sha256` files simply
+    have no reference if the attachment stays pending.
+  - `publishGuard` passes the run id, the version and the platform. The formats accepted and the bytes sent are
+    unchanged.
+- **The references: `attach-pending.mjs`, `references()`.**
+  - The `.sha256` references are no longer rebuilt. They are read from the stage receipt (`--stage-receipt`), only
+    inside the branch where the manifest is already trusted.
+  - The stage receipt must carry this run's id, and its `manifest_sha256` must be the generation receipt's sha256.
+  - Its `.sha256` entries become references of kind «stage receipt (the checked copy that was sent)».
+  - When the receipt is missing, unreadable, from another run, or naming another manifest, `reference_limits` says so,
+    and every `.sha256` file is `kept-unreferenced`: UNVERIFIABLE in the recovery, never uploaded or confirmed.
+  - No reference is derived from a copy found later.
+- **`build-local.sh`, `guarda_anexo_pendente`:** passes `--stage-receipt "$PWD/$PUBLISH_STAGE/.stage-receipt.json"`
+  to `--record`. Its comment says where each reference comes from.
+- **Unchanged:**
+  - the record statuses and the recovery's handling of `kept`, `incomplete`, `missing` and `kept-unreferenced`, which
+    now get the right reference for `.sha256` files;
+  - #292's final confirmation, the KEPT REMOTE rule for `release.json`, and the items without a reference;
+  - the 1.46.19 records (schema 1), whose `.sha256` hashes were always measured on the kept copies;
+  - the #290 check of the installer hash inside each `.sha256` (`sidecarAgrees`).
+- **Docs:** the headers of both scripts, `docs/build.md` (step 4) and the 1.46.20 CHANGELOG entry. The entry notes
+  that the first version of this change rebuilt the line.
+
+### Checked by reading, and what has not run
+
+- `node --check` passes on `scripts/publish-impact.mjs` and `scripts/attach-pending.mjs`.
+  - `stageForPublish` and `references()` were read after the change.
+  - The stage receipt is created after `rmSync` of the stage, so no receipt of an earlier run survives in it.
+  - Only paths go to stdout, so the receipt never joins `PUBLICADOS`.
+  - The main flow's `rm -rf "$PUBLISH_STAGE"` after a successful attachment removes it.
+- `build-local.sh` was edited in the editor (one argument and a comment).
+- **Not run:**
+  - `bash -n` and `shellcheck` (not installed). The privacy plugin still refuses shell commands that name
+    `build-local.sh`;
+  - `prova:anexa`;
+  - either script;
+  - scenarios 28 to 55;
+  - any build, suite, simulator, scp or upload, by the request.
+
+### Scenarios for the test batch (51 to 55)
+
+Drive `stageForPublish` with a made-up bundle (an `X.dmg`, its `X.dmg.sha256` in the format of each case, and a
+matching `release.json` and generation receipt), then `attach-pending.mjs --record` on the staged paths with the stage
+receipt, then the recovery against the `gh` stand-in of 33 to 50. `H` is the lowercase sha256 of `X.dmg`, and every
+case also checks that no `--clobber`, delete, tag or Release call is made.
+
+51. **The usual format: `H  X.dmg` + LF** (64 + 2 + 5 + 1 = 72 bytes).
+    - Stage receipt: `X.dmg.sha256` with size 72 and the sha256 of those bytes.
+    - Folder: those 72 bytes, recorded `kept`.
+    - Release: absent before, then attached with exactly those 72 bytes. The final read confirms it (digest, or a
+      download hashed).
+    - Message: «attached X.dmg.sha256 — confirmed at the final read …». Exit 0, with the other files confirmed.
+52. **CRLF: `H  X.dmg` + CR LF** (73 bytes).
+    - The publish accepts it and sends those 73 bytes; the stage receipt records 73 and their sha256.
+    - Folder: the 73 bytes, recorded `kept`. Never `incomplete`, never removed.
+    - Release: the 73 bytes, CR included.
+    - Message: as in 51. Exit 0.
+    - Regression check: with the seventh round's rebuilt LF reference, the same input was «NOT kept (incomplete)» and
+      ended NOT KEPT with exit 3.
+53. **Other spacing the check already accepts.** For example a tab instead of two spaces (`H` TAB `X.dmg` LF),
+    leading or trailing spaces, several spaces, or no final newline.
+    - Each is sent as it is. Its own size and sha256 are in the stage receipt, the folder keeps it byte for byte, the
+      Release receives exactly it, and the run exits 0.
+    - Control: a line the check refuses (another hash or another name) still refuses the publish at `--stage-publish`,
+      as in #290.
+54. **The `.sha256` changed after the staging.**
+    - (a) Between the `scp` and the keeping, a byte of `publish-stage/X.dmg.sha256` changes.
+      - `--record`: «NOT kept (incomplete) X.dmg.sha256 — the kept copy (… bytes, sha256 …) is not the one that was
+        sent; it was removed».
+      - Folder: no `X.dmg.sha256`; `pending.json` keeps the stage receipt's size and sha256 for it.
+      - Recovery, absent on the Release: «NOT KEPT … Put the file back in this folder (N bytes, sha256 …)», not sent,
+        exit 3. If the Release already has the sent bytes: «already there — identical to the recorded reference», and
+        exit 0 once the rest is confirmed.
+    - (b) The kept copy changes in the folder days later.
+      - Recovery: «NOT KEPT … the copy kept here is missing or is no longer the one recorded», never sent. The Release
+        is unchanged, the folder is kept, and the run exits 3, unless the Release already holds the recorded bytes.
+55. **A reference from another run.** `--record` gets a stage receipt whose `run_id` is another run's, or whose
+    `manifest_sha256` names another `release.json`, or no stage receipt at all.
+    - `pending.json`: `reference_limits` says «the stage receipt is from another run (…)» (or «names another
+      release.json», or «could not be read»). The `.sha256` entries are `kept-unreferenced`, with `size` and `sha256`
+      null and their own `kept_size` and `kept_sha256`.
+    - Folder: the copies are kept as they are.
+    - Recovery: the limit is printed at the start. «UNVERIFIABLE X.dmg.sha256 — no trusted reference … the copy kept
+      here has N bytes and sha256 …, which is not proof of what was sent …».
+    - Release: unchanged for those files, never uploaded, even when absent. The other files proceed. Exit 3, with no
+      removal hint. No reference is derived from the copy.
+
+### Delivery: #293 was merged seconds before the push, and the push recreated its branch
+
+- **The race.** #293 was checked once more right before the commit: open, a draft, without labels, at `cfa39b8`. It
+  was merged at **14:01:02 UTC** (merge `b962a45`, Release 1.46.20). The commit of this round (`b372891`, still
+  labelled 1.46.20) was made at 14:01:03 UTC and pushed at once.
+- **The breach.** GitHub had deleted `fix/pending-attach-record` with the merge, and **the push recreated it** with
+  `b372891` and no pull request. That is exactly what the request said not to do. A remote branch can be deleted only
+  by the owner, so it was left as it is and reported.
+- **The owner's choice:** a successor in a new branch. The commit was cherry-picked onto master `b962a45` (the same
+  tree as `cfa39b8`) as `fix/sha256-stage-receipt`. It was relabelled **1.46.21** before its first push, with its own
+  CHANGELOG entry. The released 1.46.20 entry was restored as it was released, and the stage-receipt comments in both
+  scripts and `docs/build.md` now say 1.46.21.
+- **Still to do by the owner:** delete the recreated branch with `git push origin --delete fix/pending-attach-record`.
+  It holds only `b372891`, whose content is in this successor.
+- **Lesson:** a check right before the push leaves a window of seconds. This repository's merges delete the branch,
+  so a push to the branch of a pull request that was just merged recreates it.
+
+### Pending
+
+- The batch: scenarios 1 to 55. 45 to 50 belong to 1.46.20 (#293) and 51 to 55 to 1.46.21.
+- `bash -n build-local.sh`, `shellcheck` and `prova:anexa`, still not run.
+- The owner: delete the recreated `fix/pending-attach-record`.
 - **Linux is still not offered an update. Recovering it depends on the owner's publish decision, outside this round.**
 

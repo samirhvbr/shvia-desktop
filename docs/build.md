@@ -797,8 +797,16 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
      `PUBLICADOS` list and records each file in `pending.json` (`schema: 2`, `expected`):
      - **`kept`**: the copy matches its trusted reference in size and sha256. The references come
        from the checked `release.json`, trusted only when its sha256 is the one in this run's
-       generation receipt. That gives the artifacts of this platform, their `.sha256` files (whose
-       exact bytes the manifest implies), and `release.json` itself;
+       generation receipt, for `release.json` itself and the artifacts of this platform. Since
+       1.46.21, for the `.sha256` files they come from the **stage receipt**
+       (`src-tauri/target/publish-stage/.stage-receipt.json`); 1.46.20 rebuilt them as
+       `<sha256>  <name>` plus LF and called a valid CRLF copy incomplete. `--stage-publish` writes it before
+       the `scp`, with the size and sha256 of each checked copy, bound to the run id and the
+       manifest's sha256. A `.sha256` file is sent in whatever format the check accepts (LF, CRLF,
+       other spacing), so its bytes are recorded as sent, never rebuilt. The installer's hash
+       written inside it is still checked by the #290 flow, and says nothing about the text file's
+       own bytes. A stage receipt that is missing, or names another run or another manifest, leaves
+       the `.sha256` files without a reference, and `reference_limits` says why;
      - **`incomplete`**: a copy that does not match its reference. It is removed and never taken as
        valid;
      - **`missing`**: a copy that failed, with the reason; any partial file is removed;

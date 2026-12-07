@@ -15,8 +15,9 @@
 // ── What it does ─────────────────────────────────────────────────────────────
 // Reads the folder's pending.json. Since 1.46.20 (schema 2) it lists EVERY file the publish sent,
 // kept or not, each with its status (kept, kept-unreferenced, incomplete, missing) and, when a
-// trusted reference exists (the checked release.json, proved by the generation receipt), the size
-// and sha256 of what was sent. A 1.46.19 record (schema 1) lists only the files that were kept and
+// trusted reference exists, the size and sha256 of what was sent: the checked release.json, proved
+// by the generation receipt, for itself and the artifacts; this run's stage receipt for the bytes
+// of each `.sha256` file as it was sent. A 1.46.19 record (schema 1) lists only the files that were kept and
 // is still read, with that limit said: names it omitted cannot be rebuilt from it. It checks the
 // repository and the tag on GitHub, then file by file:
 //   - no trusted reference: never uploaded or confirmed (a same-named asset proves nothing), left
@@ -86,11 +87,18 @@ const isSha = (v) => typeof v === "string" && /^[0-9a-f]{64}$/.test(v);
 /**
  * The trusted references for what went to the server (1.46.20). The checked release.json is trusted
  * only when its sha256 is the one in this run's generation receipt: those are the bytes the publish
- * verified and sent. From it come each artifact of this platform (size and sha256 as declared) and
- * each artifact's `.sha256` file, whose exact bytes are `<sha256>  <name>` and a newline. Nothing
- * else has a reference (the pacman database files are sent as found); every gap goes to `limits`.
+ * verified and sent. From it come each artifact of this platform (size and sha256 as declared).
+ *
+ * Since 1.46.21 the `.sha256` files come from the STAGE RECEIPT that publish-impact.mjs --stage-publish wrote
+ * before the scp: the size and sha256 of each checked copy, the bytes that were sent, trusted only
+ * when it names this run and this manifest. Their bytes are not rebuilt: the check accepts the line
+ * with LF, CRLF or other spacing and sends it as it is, so a rebuilt `<sha256>  <name>` + LF would
+ * call a valid CRLF copy incomplete (as 1.46.20 did). Without that receipt, a
+ * `.sha256` file has no reference, and no reference is ever derived from a copy found later.
+ * Nothing else has a reference (the pacman database files are sent as found); every gap goes to
+ * `limits`.
  */
-function references({ manifestPath, receiptPath, runId, platform }) {
+function references({ manifestPath, receiptPath, stageReceiptPath, runId, platform }) {
   const refs = new Map();
   const limits = [];
   let bytes = null;
@@ -117,11 +125,28 @@ function references({ manifestPath, receiptPath, runId, platform }) {
         for (const a of m?.platforms?.[platform]?.artifacts ?? []) {
           if (typeof a?.file !== "string" || !Number.isFinite(a.size) || !isSha(a.sha256)) continue;
           refs.set(a.file, { kind: "release.json", size: a.size, sha256: a.sha256 });
-          const side = Buffer.from(`${a.sha256}  ${a.file}\n`);
-          refs.set(`${a.file}.sha256`, { kind: "release.json (the .sha256 file it implies)", size: side.length, sha256: sha256Of(side) });
         }
       } catch (e) {
         limits.push(`the checked release.json could not be parsed (${e.message})`);
+      }
+      // The .sha256 files: their own bytes, as staged and sent, from this run's stage receipt.
+      let stage = null;
+      try {
+        stage = JSON.parse(readFileSync(stageReceiptPath, "utf8"));
+      } catch (e) {
+        limits.push(`the stage receipt could not be read (${e.message}), so the .sha256 files have no reference`);
+      }
+      if (stage) {
+        if (!runId || stage.run_id !== runId) {
+          limits.push(`the stage receipt is from another run (${stage.run_id ?? "none"}), so the .sha256 files have no reference`);
+        } else if (stage.manifest_sha256 !== receipt.sha256) {
+          limits.push("the stage receipt names another release.json, so the .sha256 files have no reference");
+        } else {
+          for (const f of Array.isArray(stage.files) ? stage.files : []) {
+            if (typeof f?.name !== "string" || !f.name.endsWith(".sha256") || !Number.isFinite(f.size) || !isSha(f.sha256)) continue;
+            refs.set(f.name, { kind: "stage receipt (the checked copy that was sent)", size: f.size, sha256: f.sha256 });
+          }
+        }
       }
     }
   }
@@ -151,7 +176,8 @@ function record(folder, argv) {
   const version = opt("--version");
   if (!version || sources.length === 0) {
     console.error("usage: attach-pending.mjs --record <folder> --version V [--repo owner/name] [--reason R] [--run-id ID]");
-    console.error("       [--stage <dir>] [--manifest <checked release.json>] [--receipt <generation receipt>] -- <paths sent…>");
+    console.error("       [--stage <dir>] [--manifest <checked release.json>] [--receipt <generation receipt>]");
+    console.error("       [--stage-receipt <the stage receipt of this run>] -- <paths sent…>");
     return 2;
   }
   const platform = { darwin: "macos", win32: "windows", linux: "linux" }[process.platform] ?? process.platform;
@@ -160,6 +186,7 @@ function record(folder, argv) {
   const { refs, limits } = references({
     manifestPath: opt("--manifest") ? resolve(opt("--manifest")) : "",
     receiptPath: opt("--receipt") ? resolve(opt("--receipt")) : "",
+    stageReceiptPath: opt("--stage-receipt") ? resolve(opt("--stage-receipt")) : "",
     runId,
     platform,
   });
