@@ -51,6 +51,12 @@ updates:
       # hyper-util already resolve it (0.6.5), so it moves when they do. It is listed because every
       # crate in a per-OS section has to be, and `prova:dependabot` failed without it.
       - dependency-name: socket2
+      # 1.46.24: the `tauri` crate's minor moves by hand, together with @tauri-apps/api and
+      # @tauri-apps/cli (the npm entry below) and the plugins: `tauri build` refuses to start when the
+      # crate and @tauri-apps/api differ in major.minor. Patches still come in the group.
+      # `npm run prova:tauri-par` fails when the two sides diverge.
+      - dependency-name: tauri
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # The packet-capture sidecar (Network "Traffic" tool). A separate crate on purpose: it is
   # the only thing allowed to link libpcap/Npcap, and `src-tauri` above must never resolve it.
@@ -76,6 +82,17 @@ updates:
     groups:
       npm-root-patch-minor:
         update-types: [patch, minor]
+    ignore:
+      # 1.46.24: the Tauri pair. This group moved @tauri-apps/api and @tauri-apps/cli to 2.13.0 alone
+      # on 07/12/2026 (#285); the `tauri` crate stayed at 2.12.7, because 2.13 needs gtk 0.19 and
+      # tauri-plugin-dialog 2.8.4 does not resolve it yet. `tauri build` refuses mismatched minors,
+      # so every platform's build stopped while CI stayed green. Their minor moves by hand, with the
+      # crate (the cargo entry above) and its plugins, in one PR; patches still come here.
+      # `npm run prova:tauri-par` fails when the two sides diverge.
+      - dependency-name: "@tauri-apps/api"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
+      - dependency-name: "@tauri-apps/cli"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
 
   # The Claude engine's runner. It ships inside the installer, so an update here reaches users.
   - package-ecosystem: npm

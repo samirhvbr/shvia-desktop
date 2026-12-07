@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.46.24 - The build starts again: the Tauri npm pair goes back to the crate's 2.12, and CI fails when the two diverge
+
+Dependabot's npm group (#285, merged on 07/12/2026) moved `@tauri-apps/api` and `@tauri-apps/cli` to 2.13.0, while the
+`tauri` crate stayed at 2.12.7. `tauri build` refuses mismatched minors ("Found version mismatched Tauri packages"),
+so every platform's build stopped at its first step: seen on the Mac, and reproduced on Linux on a clean checkout of
+`e090a22`. CI stayed green because nothing in it runs `tauri build`.
+
+The crate cannot simply follow: `tauri` 2.13.0 needs gtk 0.19, and `tauri-plugin-dialog` 2.8.4 (through `rfd` 0.17)
+still resolves gtk 0.18, so `cargo update -p tauri --precise 2.13.0` fails. Moving to 2.13 means moving the crate and
+its plugins together, by hand.
+
+- **`package.json` / `package-lock.json`:** `@tauri-apps/api` `~2.12.5` and `@tauri-apps/cli` `~2.12.6`, the versions
+  the lockfile had before #285. Nothing else in the lockfile changes.
+- **`.github/dependabot.yml`:** the npm group no longer moves the minor of `@tauri-apps/api` and `@tauri-apps/cli`,
+  and the cargo group no longer moves the minor of `tauri`. Patches still come. The minor moves in one PR, with the
+  crate and its plugins.
+- **`npm run prova:tauri-par` (new, in CI):** reads both lockfiles and fails when `@tauri-apps/api` and the `tauri`
+  crate differ in major.minor. It passes here and fails on `e090a22`'s lockfile.
+
+Checked: on Linux, with this branch's lockfiles, `tauri build` passes the version check and goes on to its
+`beforeBuildCommand`; on `e090a22` it aborts with the same message as the Mac. `prova:dependabot`, `prova:bump`
+and `prova:doc` pass. No full build, bundle or publish was run here.
+
 ## 1.46.23 - The hand generation of release.json takes the checkout lock too, and the lock has one implementation for bash and Node
 
 **Functional validation pending.** Implementation and review by reading only: no build, real generator, suite,

@@ -1,7 +1,7 @@
 {
   "name": "shvia-desktop",
   "private": true,
-  "version": "1.46.23",
+  "version": "1.46.24",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -37,6 +37,7 @@
     "prova:guarda": "node scripts/prova-guarda-dos-portadores.mjs",
     "prova:arvore": "node scripts/prova-publica-o-commitado.mjs",
     "prova:dependabot": "node scripts/prova-dependabot-cobre-os-manifestos.mjs",
+    "prova:tauri-par": "node scripts/prova-par-do-tauri.mjs",
     "prova:notarizacao": "node scripts/prova-notarizacao-sem-senha.mjs",
     "prova:transicao": "node scripts/prova-transicao-de-chave.mjs",
     "prova:ps1": "node scripts/prova-build-local-ps1.mjs",
@@ -45,11 +46,11 @@
     "contas": "node scripts/contas-claude.mjs"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2",
+    "@tauri-apps/cli": "~2.12.6",
     "typescript": "~7.0.2",
     "vite": "^8.4.1"
   },
   "dependencies": {
-    "@tauri-apps/api": "^2.13.0"
+    "@tauri-apps/api": "~2.12.5"
   }
 }
