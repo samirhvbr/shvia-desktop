@@ -2,7 +2,7 @@
 
 **Status: open.** The first round (1.46.14) landed with #287, the second (1.46.15) with #288 and the third (1.46.17)
 with #290 (merge `330203e`). The fourth (1.46.18, [below](#fourth-round-07122026-a-pending-github-release-attachment-can-be-finished-later))
-is a draft pull request from `fix/release-attach-recovery`, without `land`. Every round was implementation and review
+is draft pull request **#291**, from `fix/release-attach-recovery`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
