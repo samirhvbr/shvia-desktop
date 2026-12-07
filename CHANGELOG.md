@@ -1,5 +1,54 @@
 # Changelog
 
+## 1.46.13 - Land the dependency updates Dependabot proposed on 07/12/2026, except `rustls` 0.23.48 and Tauri's npm packages
+
+Dependabot opened four PRs on 07/12/2026. Their changes land here as one versioned commit, never as a merge of the PRs (the
+rule from 1.6.35, `docs/build.md`, "Dependabot"): two whole, two in part. All four were cut from master 1.46.11, and no
+two touch the same file.
+
+- **`@anthropic-ai/claude-agent-sdk` 0.3.336 in the Claude runner (#279).** Its changelog (0.3.333 to 0.3.336) has one
+  breaking change, in 0.3.333, and it does not reach the runner. The `mcpServersDelivery` default became `initialize`,
+  which matters only to a host that passes `mcpServers` to a Claude Code older than 2.1.326. The runner passes no
+  `mcpServers` and starts the Claude Code the SDK bundles (parity 2.1.336). The other changes are additions, or touch
+  fields the runner does not read: Agent and Read `tool_use_result`, `startup_failure_reason`, the `Interrupt` hook. The
+  runner's translator keeps only the `init` system message and the `result`. Measured with 0.3.336 installed:
+  `prova:cd` (the real runner and SDK against a local stand-in for the API), `prova:politica` (152 passed),
+  `prova:runner` and `prova:runner-version`.
+  - The runner's lockfile comes from the PR's branch, whose own `version` had stayed at 1.45.5.
+    `scripts/sync-version.mjs` does not carry `claude-runner/package-lock.json`, so this commit sets it to 1.46.13 by hand.
+- **`actions/setup-node` 7.2.0 and `actions/download-artifact` 8.0.2 (#280)**, the pinned SHAs in `ci.yml`,
+  `plataformas.yml`, `windows-installer.yml` and `windows-updater-rehearsal.yml`.
+- **`sha2` 0.11.3 in the app (part of #282)**, in `src-tauri/Cargo.lock` only.
+- **`vite` 8.4.1 at the root (part of #281).** The range in `package.json` and the lock. `rolldown` 1.3.4 and `postcss`
+  8.5.34, which vite 8.4.1 asks for, were already in the lock. `npm run build`, `prova:bump` and `prova:dependabot` pass.
+- **Not landed: `rustls` 0.23.48 (the rest of #282).** It deprecates `rustls::crypto::ring::default_provider()`
+  ("no support for post-quantum algorithms"). The app installs that provider in four places:
+  - `code_bridge/assinatura/servidor.rs`;
+  - `code_bridge/pentest/engine.rs`;
+  - `code_bridge/pentest/sync.rs`;
+  - `code_bridge/resume_owner.rs`.
+  With `-D warnings`, Clippy failed on #282 on macOS, Windows cross-compiled and Windows MSVC. Moving on needs a choice:
+  another provider (`aws-lc-rs`, with its build tools on Windows), or keeping `ring` knowingly. `rustls` stays at 0.23.46.
+- **Not landed: `@tauri-apps/api` 2.13.0 and `@tauri-apps/cli` 2.13.0 (the rest of #281).** They go with the `tauri` crate,
+  the same minor (1.12.2, 1.43.2). The app still resolves `tauri` 2.12.7. `tauri` 2.13.0 is on crates.io since
+  28/11/2026, but Dependabot's cargo group did not propose it. Its WebView crates move by hand, with tauri and wry
+  (`.github/dependabot.yml`).
+- #281 and #282 stay open for what they still propose.
+
+## 1.46.12 - `serde_json` 1.0.157 in the app and the capture sidecar, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+
+Two RustSec advisories against `serde_json` 1.0.154 were published on 06/12/2026, and the `cargo deny` step of the
+"Provas" job failed on master's lockfile because of them, on every PR (Dependabot's #279 was the first to show it). Both are fixed in
+1.0.157, out on 07/12/2026.
+
+- **RUSTSEC-2026-0649:** deserializing a `RawValue` from a `Map` skipped JSON validation.
+- **RUSTSEC-2026-0650:** parsing a `Value` from untrusted input could overflow the stack.
+- `cargo update -p serde_json --precise 1.0.157` in `src-tauri/Cargo.lock` and `src-tauri/traffic-capture/Cargo.lock`,
+  the two manifests `ci.yml` runs `cargo deny` on. No other dependency moved in either lockfile.
+- `cargo deny check advisories` passes locally on both after the update.
+- The yanked-crate lines in the same output (`pin-project-lite` and others under `zbus`) are warnings, not the failure, and
+  are left for the next dependency round.
+
 ## 1.46.11 - A files.pick that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page
 
 Asked on 05/12/2026 (queue item J5). The agent's `files.pick` checked its deadline once, when the person confirmed the
