@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.46.13 - `serde_json` 1.0.157 in the app and the capture sidecar, for RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+
+Two RustSec advisories against `serde_json` 1.0.154 were published on 06/12/2026, and the `cargo deny` step of the
+"Provas" job failed on master's lockfile because of them, on every PR (#279 was the first to show it). Both are fixed in
+1.0.157, out on 07/12/2026.
+
+- **RUSTSEC-2026-0649:** deserializing a `RawValue` from a `Map` skipped JSON validation.
+- **RUSTSEC-2026-0650:** parsing a `Value` from untrusted input could overflow the stack.
+- `cargo update -p serde_json --precise 1.0.157` in `src-tauri/Cargo.lock` and `src-tauri/traffic-capture/Cargo.lock`,
+  the two manifests `ci.yml` runs `cargo deny` on. No other dependency moved in either lockfile.
+- `cargo deny check advisories` passes locally on both after the update.
+- The yanked-crate lines in the same output (`pin-project-lite` and others under `zbus`) are warnings, not the failure, and
+  are left for the next dependency round.
+
 ## 1.46.12 - Land the dependency updates Dependabot proposed on 07/12/2026, except Tauri's npm packages
 
 Dependabot opened four PRs on 07/12/2026. Three land here whole and one in part, as one versioned commit, never as a merge
