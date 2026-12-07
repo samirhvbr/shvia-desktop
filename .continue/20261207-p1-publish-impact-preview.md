@@ -11,7 +11,7 @@ with #292 (merge `1653928`). The seventh
 landed as 1.46.21 with #294 (merge `881da0a`). The ninth
 ([below](#ninth-round-07122026-one-build-localsh-run-per-checkout)) landed as 1.46.22 with #295 (merge `daf9895`).
 The tenth ([below](#tenth-round-07122026-the-hand-generation-takes-the-lock-and-the-lock-has-one-implementation),
-1.46.23) is a draft successor from `fix/manifest-lock-mutex`, without `land`. Every round was implementation and review
+1.46.23) is draft pull request **#296**, the successor of #295, from `fix/manifest-lock-mutex`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
