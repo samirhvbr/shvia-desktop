@@ -1607,18 +1607,21 @@ publish_release() {
 # on stdout is the verdict the ruler reads: anexado | sem-gh | sem-release | falhou.
 # `--clobber` because release.json is re-uploaded by each platform's publish, merged.
 # Measured by scripts/prova-anexa-na-release.mjs (npm run prova:anexa).
+#
+# 1.46.18: the command to finish by hand is no longer printed here. It named the files where they
+# were (relative paths into publish-stage, unquoted), and the main flow removed that folder right
+# after, so the command pointed at nothing. The caller now keeps the files for a pending
+# attachment and prints the command with their kept paths (guarda_anexo_pendente, just below).
 anexa_na_release_do_github() {
   local versao="$1"; shift
   local gh="${GH_BIN:-gh}"
   if ! command -v "$gh" >/dev/null 2>&1; then
     echo "    ⚠️ gh não encontrado — os instaladores NÃO foram anexados à Release $versao." >&2
-    echo "       Para completar: gh release upload $versao $* --clobber" >&2
     echo "sem-gh"; return 0
   fi
   if ! "$gh" release view "$versao" >/dev/null 2>&1; then
     echo "    ⚠️ a Release $versao ainda não existe no GitHub (o release.yml a cria quando o" >&2
-    echo "       version.md chega ao master). Nada foi anexado. Depois que ela existir:" >&2
-    echo "       gh release upload $versao $* --clobber" >&2
+    echo "       version.md chega ao master). Nada foi anexado." >&2
     echo "sem-release"; return 0
   fi
   if "$gh" release upload "$versao" "$@" --clobber >/dev/null 2>&1; then
@@ -1626,9 +1629,77 @@ anexa_na_release_do_github() {
     echo "anexado"
   else
     echo "    ⚠️ falhou anexar à Release $versao (a publicação no servidor já valeu)." >&2
-    echo "       Para completar: gh release upload $versao $* --clobber" >&2
     echo "falhou"
   fi
+  return 0
+}
+
+# 1.46.18: a GitHub Release attachment that did not happen (no gh, no Release yet, a failed upload)
+# can be finished later with the same files, without a build or another scp. The files that went
+# to the server ($@, the PUBLICADOS list: the checked copies in publish-stage, then the pacman
+# database files from the bundle) move to a folder of THIS run, release-attach-pending/<version>-<run
+# id>. Nothing else writes there: publish-impact.mjs --stage-publish empties only publish-stage, and
+# each run's id is new, so a later publish neither removes nor replaces them. Then it prints, and
+# keeps for the end of the run, what is pending and the exact command: absolute paths, quoted for
+# the shell, and --repo, so it works from any directory and does nothing but the attachment. Every
+# step is a tested condition: under `set -euo pipefail` a problem here is said, never an abort, and
+# the server publish has already succeeded by then.
+ANEXO_PENDENTE=""
+guarda_anexo_pendente() {
+  local versao="$1" veredito="$2"; shift 2
+  local base="src-tauri/target/release-attach-pending" motivo pasta f destino repo url comando
+  case "$veredito" in
+    sem-gh)      motivo="gh is not installed on this machine" ;;
+    sem-release) motivo="the Release $versao does not exist on GitHub yet" ;;
+    falhou)      motivo="the upload to the Release failed" ;;
+    *)           motivo="the attachment step reported no result" ;;
+  esac
+  pasta="$base/$versao-${MANIFEST_RUN_ID:-$(date +%s)-$$-${RANDOM}}"
+  if [ -e "$pasta" ]; then pasta="$pasta-$RANDOM"; fi
+  local guardados=() faltam=()
+  if mkdir -p "$base" 2>/dev/null && mv "$PUBLISH_STAGE" "$pasta" 2>/dev/null; then
+    # The checked copies moved as they were; what came from elsewhere (the pacman database) is copied.
+    for f in "$@"; do
+      destino="$pasta/$(basename "$f")"
+      if [ ! -e "$destino" ] && ! cp -p "$f" "$destino" 2>/dev/null; then faltam+=("$(basename "$f")"); continue; fi
+      guardados+=("$PWD/$destino")
+    done
+  else
+    pasta=""
+  fi
+  echo "" >&2
+  echo "    ⚠️ The server publish of $versao is COMPLETE. Only the GitHub Release attachment is PENDING:" >&2
+  echo "       $motivo." >&2
+  if [ -z "$pasta" ]; then
+    echo "       The files could NOT be kept apart: they are still in $PWD/$PUBLISH_STAGE," >&2
+    echo "       which the next publish empties. Copy them elsewhere before publishing again." >&2
+    ANEXO_PENDENTE="$versao (files not kept: $PWD/$PUBLISH_STAGE)"
+    return 0
+  fi
+  echo "       The ${#guardados[@]} file(s) that went to the server are kept for it, unchanged, in:" >&2
+  echo "         $PWD/$pasta" >&2
+  echo "       No later build or publish empties or replaces that folder." >&2
+  if [ "${#faltam[@]}" -gt 0 ]; then
+    echo "       ✗ NOT kept (attach them by hand if needed): ${faltam[*]}" >&2
+  fi
+  url="$(git remote get-url origin 2>/dev/null || true)"
+  repo="$(printf '%s' "$url" | sed -nE 's#^(git@github\.com:|ssh://git@github\.com/|https://github\.com/)([^/]+/[^/]+)$#\2#p' | sed 's/\.git$//')"
+  if [ "${#guardados[@]}" -gt 0 ]; then
+    if [ -n "$repo" ]; then
+      comando="$(printf '%q ' gh release upload "$versao" "${guardados[@]}" --clobber --repo "$repo")"
+    else
+      comando="$(printf '%q ' gh release upload "$versao" "${guardados[@]}" --clobber)"
+    fi
+    local onde=""
+    if [ -n "$repo" ]; then onde=", from any directory"; fi
+    echo "       To finish the attachment only (no build, nothing sent to the server)$onde:" >&2
+    echo "         ${comando% }" >&2
+    if [ -z "$repo" ]; then echo "       (origin is not a GitHub URL: run it inside the repository.)" >&2; fi
+    if [ "$veredito" = sem-release ]; then echo "       Run it once the Release $versao exists." >&2; fi
+    if [ "$veredito" = sem-gh ]; then echo "       Install gh and log in first (gh auth login)." >&2; fi
+    echo "       Once it succeeds, the folder can go: rm -rf $(printf '%q' "$PWD/$pasta")" >&2
+  fi
+  ANEXO_PENDENTE="$versao ($PWD/$pasta)"
   return 0
 }
 
@@ -2248,9 +2319,23 @@ if [ "$PUBLISH" -eq 1 ]; then
   step "[D1] publica no servidor (scp)"
   publish_release
   step "[f121] anexa os instaladores à Release do GitHub"
-  anexa_na_release_do_github "$(tr -d '[:space:]' < version.md)" "${PUBLICADOS[@]}" >/dev/null
-  # The checked copies were needed until the GitHub Release attachment; the next publish empties it too.
-  rm -rf "$PUBLISH_STAGE" 2>/dev/null || true
+  # 1.46.18: the verdict decides what happens to the checked copies. Attached: they are released.
+  # Anything else: they are kept for that attachment alone (guarda_anexo_pendente). Until 1.46.17 the
+  # verdict went to /dev/null and the copies were removed either way, so the command printed to
+  # finish by hand named files that no longer existed.
+  _versao_publicada="$(tr -d '[:space:]' < version.md)"
+  _veredito_anexo="$(anexa_na_release_do_github "$_versao_publicada" "${PUBLICADOS[@]}" | tail -n 1)" || _veredito_anexo=""
+  if [ "$_veredito_anexo" = anexado ]; then
+    rm -rf "$PUBLISH_STAGE" 2>/dev/null || true
+  else
+    guarda_anexo_pendente "$_versao_publicada" "$_veredito_anexo" "${PUBLICADOS[@]}" || true
+  fi
 fi
 
 _summary
+# The last lines of the run: a pending attachment is not buried above the timing table.
+if [ -n "$ANEXO_PENDENTE" ]; then
+  echo ""
+  echo "⚠️  Server publish complete; GitHub Release attachment PENDING for $ANEXO_PENDENTE."
+  echo "    The command to finish it is printed above, under [f121]."
+fi

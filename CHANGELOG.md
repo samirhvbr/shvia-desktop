@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.46.18 - Keep the files of a GitHub Release attachment that did not happen, and print the exact command to finish it later
+
+**Functional validation pending.** Implementation and review by reading only: no build, suite, ruler or publish was
+run. Scenarios 28 to 32 of `.continue/20261207-p1-publish-impact-preview.md` are for the test batch.
+
+When the server publish succeeded but the attachment to the GitHub Release did not (no `gh`, no Release yet, or a
+failed upload), the run printed a `gh release upload` command naming the checked copies in
+`src-tauri/target/publish-stage` by relative, unquoted paths, and then removed that folder. The command pointed at
+nothing, and finishing the attachment meant another build or another `scp`.
+
+- **The verdict is used.** The main flow reads the verdict of `anexa_na_release_do_github` (it went to `/dev/null`).
+  - **Attached:** `publish-stage` is released, as before.
+  - **Anything else:** the new `guarda_anexo_pendente` moves `publish-stage` to
+    `src-tauri/target/release-attach-pending/<version>-<run id>/` and copies the pacman database files there.
+- **The kept files are safe from later runs.** Nothing else writes in that folder: `--stage-publish` empties only
+  `publish-stage`, a build removes only `bundle` folders, and every run has its own id. A later publish neither removes
+  nor replaces them.
+- **What it prints.** The server publish is complete; only the attachment is pending, and why. Then the folder, and the
+  command `gh release upload <version> <files> --clobber --repo <owner/repo>`:
+  - the paths are absolute and quoted with `printf %q`;
+  - `--repo` comes from `origin`;
+  - it works from any directory, with spaces in the paths, and does nothing but the attachment.
+
+  The notice is repeated after the timing table.
+- **`anexa_na_release_do_github`** keeps its verdicts and calls (`npm run prova:anexa`). It no longer prints its own
+  hand command, which named the files before they moved.
+- **Failures here are reported and never abort.** Every step of the new function is a tested condition under
+  `set -euo pipefail`. If the folder cannot be kept, the run says where the files still are and that the next publish
+  empties that place.
+- **Unchanged:** the 1.46.17 integrity checks, partial publishes, the exit status (0 once the server publish succeeded),
+  and the server and GitHub Release uploads themselves.
+
 ## 1.46.17 - Refuse a publish whose release.json cannot be proved to be this run's manifest, or whose files do not match it, before anything is sent
 
 **Functional validation pending.** Implementation and static review only: no suite, ruler, simulator, installer build

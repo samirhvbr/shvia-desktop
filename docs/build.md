@@ -713,7 +713,9 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
        stating the same. It is copied into the stage directory and hashed again there, and
        `release.json` is written there from the bytes that were checked. Those copies are the `scp`
        list and the GitHub Release attachments, so nothing can change between the check and the
-       upload. The stage directory is emptied by each publish and removed after the attachment.
+       upload. The stage directory is emptied by each publish and released after a successful
+       attachment; when the attachment is pending, its files move to a folder of their own
+       (step 4 below).
 
      A refusal prints `PUBLISH REFUSED`, the reason, what to do (run the publish again so the
      manifest is regenerated, or rebuild the package with `--force`) and «Nothing was sent». It
@@ -770,8 +772,27 @@ O `.sig` **não** sobe: o conteúdo dele já está embutido no `release.json`.
 4. **Then the same files go to the GitHub Release** of the version (see *Distribution*). This
    step **never fails the build**: the server copy is what users download, the Release copy is
    the record. With no `gh`, no Release yet (it is created by `release.yml` when `version.md`
-   reaches `master`), or a failed upload, it warns and prints the `gh release upload` command
-   to finish by hand. Proven by `npm run prova:anexa`, also in CI.
+   reaches `master`), or a failed upload, it warns and the attachment stays pending. Proven by
+   `npm run prova:anexa`, also in CI.
+
+   **Since 1.46.18 a pending attachment can be finished later with the same files, with no build
+   and no second `scp`.** Until then the run printed a `gh release upload` command naming the
+   checked copies in `src-tauri/target/publish-stage`, by relative and unquoted paths, and removed
+   that folder right after, so the command pointed at nothing.
+   - **Attached:** the copies in `publish-stage` are released, as before.
+   - **No `gh`, no Release yet, or a failed upload:** `guarda_anexo_pendente` moves `publish-stage`
+     to `src-tauri/target/release-attach-pending/<version>-<run id>/` and copies the pacman
+     database files there. Nothing else writes in that folder. `--stage-publish` empties only
+     `publish-stage`, a build removes only `bundle` folders, and each run has a new id. So a
+     later publish, even one that fails its attachment too, neither removes nor replaces it.
+   - It prints that the server publish is complete and the attachment is pending, and why. It
+     also prints the folder, and the exact command to run: `gh release upload <version> <files>
+     --clobber --repo <owner/repo>`, with absolute paths quoted for the shell (`printf %q`) and
+     `--repo` read from `origin`. The command works from any directory and only attaches.
+   - The same notice is repeated after the timing table. Once the command succeeds, the folder
+     can be removed (`rm -rf`, printed with it).
+   - The run still ends with status 0: the server publish succeeded, and the attachment is the
+     record. The integrity checks of 1.46.17 and partial publishes are unchanged.
 
 ### `signing.env`: opcional (as credenciais já são resolvidas sozinhas)
 

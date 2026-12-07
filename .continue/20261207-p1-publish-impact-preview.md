@@ -1,12 +1,11 @@
 # P1: what a publish does to each platform's updates, shown before any upload
 
-**Status: open.** The first round (1.46.14) landed with #287 (merge `97f7722`, 07/12/2026 12:14 UTC). The second
-round (1.46.15, [below](#second-round-07122026-only-a-candidate-this-run-generated)) landed with #288 (merge
-`e527326`, 12:29 UTC). The third (1.46.17, [below](#third-round-07122026-a-publish-refuses-what-it-cannot-prove)) is
-draft pull request **#290**, the successor of #288, from `feat/publish-integrity-guard`, without `land`. Both rounds were
-implementation and static review only. The scenarios wait for the test batch, and this file leaves the queue in the
-commit that records that run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card
-P1 «publicar-linux»), which this change does not make.
+**Status: open.** The first round (1.46.14) landed with #287, the second (1.46.15) with #288 and the third (1.46.17)
+with #290 (merge `330203e`). The fourth (1.46.18, [below](#fourth-round-07122026-a-pending-github-release-attachment-can-be-finished-later))
+is draft pull request **#291**, from `fix/release-attach-recovery`, without `land`. Every round was implementation and review
+by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
+run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
+«publicar-linux»), which none of these changes makes.
 
 ## Request (07/12/2026, from the owner, translated from Portuguese)
 
@@ -734,4 +733,145 @@ The scenarios are detailed in *Script for the test batch* above.
 > arquivos a enviar não batem com ele em tamanho e sha256. Nesse caso nada vai para o servidor nem para a Release do
 > GitHub. Publicação parcial com manifesto válido continua permitida, com o alerta em 🔴. **O Linux continua sem
 > atualização: a recuperação depende da sua decisão de publicação neste cartão.**
+
+## Fourth round (07/12/2026): a pending GitHub Release attachment can be finished later
+
+**Request (07/12/2026, from the owner, translated from Portuguese):**
+
+> Fix the recovery of the installers' attachment to the GitHub Release. If the upload to the server succeeded and only
+> the attachment failed, I want to finish that step later, with the same files, without rebuilding or repeating the scp.
+> #290 is in master at 330203e8. Read this record, check master and the open PRs so as not to duplicate work, and
+> follow PUBLICADOS from `publish_release` to `anexa_na_release_do_github` and the final cleanup in `build-local.sh`.
+>
+> Implement the smallest fix for these cases:
+> - when the attachment succeeds, release that run's temporary copies;
+> - when gh is missing, the Release does not exist yet, or the upload fails, keep the needed files in a folder of that
+>   run's own, which another publish attempt cannot remove or replace;
+> - show which version is pending, where the files are, and the exact command to attach them. It must work from another
+>   directory and with spaces in the paths, and resume only the GitHub attachment;
+> - keep the result honest for the operator (the server upload is done, the attachment is pending), the integrity
+>   checks of #290, and partial publishes. The Linux recovery stays outside this front.
+>
+> Tests are left for the batch: add the success case, the three failures, and a second run while the first is still
+> pending. No build, suite or real publish this round. Draft PR, no land, merge, tag, release or deploy. Save the
+> response in the same P1 record, with the previous and the new behaviour, what was checked by reading and what is left
+> for the batch. English (US) in the repository and on GitHub.
+
+### Checked before changing anything
+
+- **Master and PRs:** master is `330203e` (#290 merged, 1.46.17). The only open PRs are Dependabot's #285 and #286.
+  Nothing else touches the attachment.
+- **The path of `PUBLICADOS`, by reading `build-local.sh`:**
+  - `publish_release` sets it to the paths `publish-impact.mjs --stage-publish` printed (the checked copies in
+    `src-tauri/target/publish-stage`, `release.json` last), plus the pacman database files from the bundle, then
+    `scp`s them;
+  - the main flow calls `anexa_na_release_do_github "$version" "${PUBLICADOS[@]}" >/dev/null`;
+  - then it runs `rm -rf "$PUBLISH_STAGE"` whatever happened.
+- **`anexa_na_release_do_github`:** returns 0 always and prints its verdict as the last stdout line (`anexado`,
+  `sem-gh`, `sem-release`, `falhou`). On the three failures it printed `gh release upload $versao $* --clobber`.
+- **`scripts/prova-anexa-na-release.mjs`:** cuts the function out and checks the verdicts and the `gh` calls (upload
+  arguments; no upload without a Release), not the messages.
+
+### Behaviour before (1.46.17)
+
+- **The verdict was thrown away** (`>/dev/null`), so the flow could not tell success from failure.
+- **The copies were removed either way.** The printed hand command named relative, unquoted paths inside
+  `publish-stage`, removed a line later.
+  - It pointed at files that no longer existed.
+  - It worked only from the repository root and broke on spaces.
+  - Without `--repo`, it also needed the repository as the current directory.
+- **The next publish empties `publish-stage` anyway** (`stageForPublish`). Finishing the attachment meant another build
+  and another `scp`.
+
+### Behaviour now (1.46.18)
+
+- The main flow keeps the verdict (`… | tail -n 1`, empty if the call failed).
+- **`anexado`:** `rm -rf "$PUBLISH_STAGE"`, as before.
+- **Anything else:** `guarda_anexo_pendente "$version" "$verdict" "${PUBLICADOS[@]}"`.
+  - **Where the files go.** It moves `publish-stage` to
+    `src-tauri/target/release-attach-pending/<version>-<MANIFEST_RUN_ID>/` (one rename; a suffix if the name exists) and
+    copies the pacman database files there.
+  - **What it prints:**
+    - that the server publish is complete and only the attachment is pending, with the reason (no `gh`, no Release yet,
+      failed upload, or no result);
+    - the folder, and the number of files kept, plus any file it could not keep;
+    - the command, built with `printf %q`: `gh release upload <version> <absolute paths> --clobber --repo <owner/repo>`,
+      with the repository parsed from `origin` (`git@github.com:`, `ssh://git@github.com/` or `https://github.com/`).
+      When `origin` is not a GitHub URL, the command has no `--repo` and the notice says to run it in the repository;
+    - a note for «no Release yet» (run it once the Release exists) and for «no gh» (install and log in);
+    - the `rm -rf` of the folder for after success.
+  - **If the folder cannot be made or the move fails,** it says the files are still in `publish-stage`, that the next
+    publish empties it, and to copy them elsewhere.
+  - It sets `ANEXO_PENDENTE`. After the timing table the run prints «Server publish complete; GitHub Release attachment
+    PENDING for <version> (<folder>)», pointing at the command above.
+- **`anexa_na_release_do_github`:** the same verdicts and `gh` calls. It no longer prints its own hand command, since
+  the files move.
+
+### Why nothing else removes or replaces the kept folder
+
+- `publish-impact.mjs --stage-publish` removes only its own directory, `publish-stage`.
+- `build-local.sh` removes only `src-tauri/target/release/bundle` and `src-tauri/target/<target>/release/bundle`. This
+  was checked by a search for `rm -rf … target`, `rmSync(… target` and `cargo clean` in `*.sh`, `*.mjs` and `*.ps1`.
+- `MANIFEST_RUN_ID` (seconds, PID, `$RANDOM`) is new for each run. A second run whose attachment also fails gets a
+  folder of its own, and the first stays.
+- Only a manual `cargo clean` or `rm` removes it. The notice prints the `rm -rf` to run once attached.
+
+### Checked by reading, and what was not run
+
+- **The ruler's contract is kept.** `anexa_na_release_do_github` keeps its verdicts, its `gh release view` before any
+  upload, and the upload arguments `release upload <version> <files…> --clobber`. The new function comes after it, so
+  the block `prova-anexa-na-release.mjs` cuts out (from the function to its first lone `}`) still holds only the
+  function.
+- **`set -euo pipefail`.**
+  - Every command in `guarda_anexo_pendente` is an `if`/`&&` condition, an assignment ending in `|| true`, or an
+    `echo`.
+  - Arrays are expanded only when non-empty, since bash 3.2 on macOS treats `"${arr[@]}"` of an empty array as unbound
+    under `set -u`.
+  - The verdict capture ends in `|| _veredito_anexo=""`.
+- **Honesty.** The function runs only after `publish_release` returned 0, so after the `scp` and the public-URL check.
+  «The server publish is COMPLETE» is therefore true when it prints. The exit status stays 0.
+- **Unchanged:** the 1.46.17 integrity checks (`--check-publish`, `--stage-publish`, the staged `scp` list) and partial
+  publishes.
+- **Not run:**
+  - `bash -n build-local.sh`, `shellcheck` and `prova:anexa`. A privacy plugin of this session refused every shell
+    command that names `build-local.sh`, so the file was read and edited with the editor only;
+  - no build, suite, ruler or publish, by the request.
+
+### Scenarios for the test batch (28 to 32)
+
+Drive the end of the main flow, with `publish_release` replaced by a stand-in that fills `publish-stage` and
+`PUBLICADOS`, or the whole `--publish` with `scp` and `gh` stand-ins, under `set -euo pipefail`.
+
+28. **Attached.** `gh` stand-in: `release view` 0, `release upload` 0.
+    - Expected: the verdict `anexado`; `publish-stage` removed; no `release-attach-pending/` entry for this run; no
+      pending notice after the timing table; exit 0.
+29. **No `gh`.** `GH_BIN` pointing at nothing.
+    - Expected: the verdict `sem-gh`; `publish-stage` gone; `release-attach-pending/<version>-<run id>/` holds every
+      staged file (artifacts, `.sha256`, `release.json`) plus the pacman database files, byte for byte.
+    - Expected: the notice says the server publish is complete and «gh is not installed», with «Install gh and log in
+      first». The command lists those absolute paths and `--repo samirhvbr/shvia-desktop`.
+    - Run that command with a `gh` stand-in from `/tmp`, and with the repository moved to a path with spaces: it must
+      attach exactly those files and nothing else. Exit 0, and the reminder after the timing table.
+30. **No Release yet.** `release view` 1.
+    - Expected: the verdict `sem-release`; no `release upload` call; files kept as in 29; the notice says «Run it once
+      the Release <version> exists».
+31. **The upload fails.** `release upload` 1.
+    - Expected: the verdict `falhou`; one upload call; files kept as in 29; «the upload to the Release failed»; the
+      command, run later with `release upload` 0, succeeds with the same files.
+32. **A second run while the first is still pending.** Run 29, then a second publish (a new run id) whose attachment
+    also fails, then a third whose attachment succeeds.
+    - Expected: the second run's `--stage-publish` empties only `publish-stage`, and the first pending folder is
+      untouched, byte for byte. The second failure creates its own folder.
+    - Expected: the third success removes only its own `publish-stage`, and both pending folders remain.
+    - Each notice names its own folder and command.
+    - Variants: a pending folder that cannot be made (`src-tauri/target/release-attach-pending` read-only) prints that
+      the files are still in `publish-stage` and that the next publish empties it, with exit 0; a pacman database file
+      that cannot be copied is listed as NOT kept.
+
+### Pending
+
+- The batch: scenarios 1 to 32.
+- `bash -n`, `shellcheck` (not installed here) and `prova:anexa` on this version.
+- **Linux is still not offered an update; recovering it depends on the owner's publish decision.** It is outside this
+  front.
 
