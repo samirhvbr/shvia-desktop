@@ -53,6 +53,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -71,6 +72,40 @@ const MANIFEST = join(ROOT, "release.json");
 // The same path is RECEIPT in publish-impact.mjs. Under target/: ignored by git, outside the bundle.
 const RECEIPT = join(ROOT, "src-tauri/target/release-manifest.receipt.json");
 const RUN_ID = process.env.SHVIA_MANIFEST_RUN_ID || null;
+
+// ── The checkout lock (1.46.22) ─────────────────────────────────────────────
+// A run of build-local.sh holds src-tauri/target/.build-local.lock for its whole length. This script
+// rewrites release.json and the generation receipt that run relies on, so when it is run by hand
+// (npm run release:manifest) while ANOTHER live run holds the lock, it refuses before touching
+// anything. build-local.sh's own call passes its run id, which is the lock's. A lock whose process is
+// gone (same host) is left for build-local.sh to clear and does not stop this script.
+const LOCK_OWNER = join(ROOT, "src-tauri/target/.build-local.lock/owner");
+if (existsSync(LOCK_OWNER)) {
+  const owner = {};
+  try {
+    for (const line of readFileSync(LOCK_OWNER, "utf8").split("\n")) {
+      const i = line.indexOf("=");
+      if (i > 0) owner[line.slice(0, i)] = line.slice(i + 1);
+    }
+  } catch {}
+  if (owner.run_id && owner.run_id !== RUN_ID) {
+    let alive = true;
+    if (owner.host === hostname() && /^\d+$/.test(owner.pid ?? "")) {
+      try {
+        process.kill(Number(owner.pid), 0);
+      } catch (e) {
+        alive = e.code === "EPERM";
+      }
+    }
+    if (alive) {
+      console.error(`[release-manifest] ✗ another run of build-local.sh holds this checkout (pid ${owner.pid ?? "?"} on ${owner.host ?? "?"}, run ${owner.run_id}, ${owner.mode ?? "?"}, since ${owner.started ?? "?"}).`);
+      console.error("[release-manifest]   Writing release.json now would change the manifest that run checks and sends. Nothing was written.");
+      console.error("[release-manifest]   Run this once that run has ended, or use another checkout.");
+      process.exit(1);
+    }
+  }
+}
+
 try {
   rmSync(RECEIPT, { force: true });
 } catch (e) {
