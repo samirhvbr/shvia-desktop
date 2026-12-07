@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.46.12 - Land the dependency updates Dependabot proposed on 07/12/2026, except Tauri's npm packages
+
+Dependabot opened four PRs on 07/12/2026. Three land here whole and one in part, as one versioned commit, never as a merge
+of the PRs (the rule from 1.6.35, `docs/build.md`, "Dependabot"). All four were cut from master 1.46.11, and no two touch
+the same file.
+
+- **`@anthropic-ai/claude-agent-sdk` 0.3.336 in the Claude runner (#279).** Its changelog (0.3.333 to 0.3.336) has one
+  breaking change, in 0.3.333, and it does not reach the runner. The `mcpServersDelivery` default became `initialize`,
+  which matters only to a host that passes `mcpServers` to a Claude Code older than 2.1.326. The runner passes no
+  `mcpServers` and starts the Claude Code the SDK bundles (parity 2.1.336). The other changes are additions, or touch
+  fields the runner does not read: Agent and Read `tool_use_result`, `startup_failure_reason`, the `Interrupt` hook. The
+  runner's translator keeps only the `init` system message and the `result`. Measured with 0.3.336 installed:
+  `prova:cd` (the real runner and SDK against a local stand-in for the API), `prova:politica` (152 passed),
+  `prova:runner` and `prova:runner-version`.
+  - Dependabot regenerated the runner's lockfile, whose own `version` had stayed at 1.45.5. `scripts/sync-version.mjs`
+    does not carry `claude-runner/package-lock.json`, so this commit sets it to 1.46.12 by hand.
+- **`actions/setup-node` 7.2.0 and `actions/download-artifact` 8.0.2 (#280)**, the pinned SHAs in `ci.yml`,
+  `plataformas.yml`, `windows-installer.yml` and `windows-updater-rehearsal.yml`.
+- **`rustls` 0.23.48 and `sha2` 0.11.3 in the app (#282)**, in `src-tauri/Cargo.lock` only.
+- **`vite` 8.4.1 at the root (part of #281).** The range in `package.json` and the lock. `rolldown` 1.3.4 and `postcss`
+  8.5.34, which vite 8.4.1 asks for, were already in the lock. `npm run build`, `prova:bump` and `prova:dependabot` pass.
+- **Not landed: `@tauri-apps/api` 2.13.0 and `@tauri-apps/cli` 2.13.0 (the rest of #281).** They go with the `tauri` crate,
+  the same minor (1.12.2, 1.43.2). The app still resolves `tauri` 2.12.7. `tauri` 2.13.0 is on crates.io since
+  28/11/2026, but Dependabot's cargo group did not propose it. Its WebView crates move by hand, with tauri and wry
+  (`.github/dependabot.yml`). #281 stays open until that move; Dependabot will then narrow it or close it.
+
 ## 1.46.11 - A files.pick that runs out while the chosen files are prepared answers only `expirou`, and nothing of the selection reaches the page
 
 Asked on 05/12/2026 (queue item J5). The agent's `files.pick` checked its deadline once, when the person confirmed the
