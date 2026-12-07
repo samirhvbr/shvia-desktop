@@ -4,7 +4,7 @@
 with #290 (merge `330203e`), the fourth
 ([below](#fourth-round-07122026-a-pending-github-release-attachment-can-be-finished-later), 1.46.18) with #291 (merge
 `50acbcc`). The fifth ([below](#fifth-round-07122026-the-recovery-never-overwrites-what-the-release-already-has),
-1.46.19) is a draft successor of #291 from `fix/release-attach-no-clobber`, without `land`. Every round was implementation and review
+1.46.19) is draft pull request **#292**, the successor of #291, from `fix/release-attach-no-clobber`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
 «publicar-linux»), which none of these changes makes.
@@ -920,7 +920,7 @@ Drive the end of the main flow, with `publish_release` replaced by a stand-in th
 - **At the start, #291 was still open:** a draft at `ad5e116`, the same as the remote branch, with master at
   `330203e`. **It was merged at 13:14:50 UTC while this round was written** (merge `50acbcc`, Release 1.46.18 at
   13:15:03 UTC), and its branch was deleted. So this round could not go on #291. Following the owner's earlier choice
-  for this situation (a successor draft), it became **1.46.19** on `fix/release-attach-no-clobber`, cut from master
+  for this situation (a successor draft), it became **1.46.19** in draft **#292**, on `fix/release-attach-no-clobber`, cut from master
   `50acbcc` (the same tree as `ad5e116`). The released 1.46.18 CHANGELOG entry is left as it was released, and
   1.46.19 has its own.
 - **The fourth round's command could overwrite another platform's attachment.** It printed
