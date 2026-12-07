@@ -9,7 +9,7 @@ with #292 (merge `1653928`). The seventh
 ([below](#seventh-round-07122026-the-record-names-every-file-sent-kept-or-not)) landed as 1.46.20 with #293 (merge
 `b962a45`). The eighth ([below](#eighth-round-07122026-the-sha256-files-are-confirmed-by-their-own-bytes-as-sent))
 landed as 1.46.21 with #294 (merge `881da0a`). The ninth
-([below](#ninth-round-07122026-one-build-localsh-run-per-checkout), 1.46.22) is a draft pull request from
+([below](#ninth-round-07122026-one-build-localsh-run-per-checkout), 1.46.22) is draft pull request **#295**, from
 `fix/publish-run-isolation`, without `land`. Every round was implementation and review
 by reading only. The scenarios wait for the test batch, and this file leaves the queue in the commit that records that
 run. **Linux is still not offered an update:** bringing it back depends on the owner's publish decision (queue card P1
