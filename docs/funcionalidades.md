@@ -739,6 +739,10 @@ The same line from runner 1.8.2 or later stays `em_dia`.
 updated. Older runners' Homebrew lines with such a first reading are read the same way. A failed `brew upgrade` with no
 proven advance is still `falhou`.
 
+**1.46.30 — an old runner's "updated" needs a full final version.** A pre-1.8.2 runner's Homebrew `atualizado` whose
+final version is not full (`0.172`, `0.172.0-preview`) is recorded as `inconclusivo`, with no «Codex atualizado» and no
+final version. `0.171.0` → `0.172.0` stays `atualizado`.
+
 **1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
 wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
 `~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,

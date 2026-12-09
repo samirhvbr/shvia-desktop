@@ -2,7 +2,9 @@
 
 **Status: open.** Round 1 was merged as 1.46.27 (#300, merge `e0d58cb`, codex-runner 1.8.2), and round 2 as 1.46.28
 (#301, merge `747d0d6`). Round 3 (1.46.29, codex-runner 1.8.3, an incomplete first reading) is in a draft pull request;
-see "Round 3". The functional acceptance stays open until the test batch runs scenarios 1 to 30. This file leaves the queue in the commit that records
+see "Round 3". #302 was merged as 1.46.29 (merge `ee1199d`) with round 3 only. Round 4 (an old runner's `atualizado`
+with an incomplete final version) is in draft PR #303 as 1.46.30, on `fix/n5-old-runner-updated-incomplete`; see
+"Round 4". The functional acceptance stays open until the test batch runs scenarios 1 to 44. This file leaves the queue in the commit that records
 that run, not before. The earlier N5 record (`20261205-n5-codex-update-result.md`, 1.46.9/1.46.10, the npm registry
 case) stays as it is.
 
@@ -529,3 +531,228 @@ runs twice:
   - the commit after it: the PR link.
 - **PR:** https://github.com/samirhvbr/shvia-desktop/pull/302, a draft with no labels, land, merge, release or deploy.
 - The functional acceptance stays pending until the batch runs scenarios 1 to 30.
+
+## Round 4 (09/12/2026, same PR #302): an old runner's `atualizado` with an incomplete final version
+
+### Request (from the owner, translated from Portuguese)
+
+> Continue N5 on PR #302 of shvia-desktop, branch `fix/n5-brew-initial-version`. Fix in the Desktop the handling of an
+> `atualizado` answer from an old runner when the final version Homebrew reports is incomplete or has a suffix. Check
+> the head `cc506817` and the PR's state again before editing and before the push.
+>
+> **Main case.** Runner 1.8.1 with `atual: "0.171.0"`, `novo: "0.172"` and `metodo: "brew-cask"`. The Desktop must:
+> - keep `instalada: "0.171.0"`;
+> - record the attempt as inconclusive, with `obtida` absent;
+> - keep the deduplication of notices;
+> - not tell the person "Codex atualizado".
+>
+> That runner's line does not report Homebrew's exit code, so the record cannot claim the command failed either. Apply
+> the rule to `brew` and `brew-cask`, and check the new case `"0.172.0-preview"`.
+>
+> Reuse the inconclusive result if it already expresses this case. Keep:
+> - the proven update from `0.171.0` to `0.172.0`;
+> - #301's rule for `em_dia`;
+> - runner 1.8.3's behavior;
+> - the npm flow;
+> - the 20-hour cadence.
+>
+> Make the fix in the Desktop's reading of the answer, with no new version query and no other upgrade attempt.
+>
+> Add Round 4 to this record. Keep scenarios 1 to 30 and number the new ones from 31, giving the line received, the
+> record and the expected notice. Do only a static review, a formatting check of the Rust part and `git diff --check`.
+> Tests, simulators, builds and real use of Homebrew or the Desktop are for the batch.
+>
+> Publish by fast-forward on #302 itself while it is open and a draft. Keep the J5 worktree. US English in the
+> repository and on GitHub. Answer in Portuguese with the PR, the final SHA, the record's path and the checks made. No
+> land, merge, release or deploy. The functional acceptance stays pending.
+
+### Response
+
+**Starting point.**
+- **#302:** open, a draft, no labels, mergeable, head `cc5068177773d520d5ab793bd8ba7f378c46d172`, equal to the local
+  branch. The worktree was clean.
+- **Master:** still `747d0d6` (1.46.28) when the round started, so it was prepared on 1.46.29, as the same unmerged
+  delivery. Tag `1.46.29` did not exist.
+- **Changed before the push.** At the remote check that precedes the push, #302 was already merged:
+  - by the owner at 15:22:41Z on 09/12, as merge commit `ee1199d`, with head `cc506817` (round 3 only);
+  - Release 1.46.29 published at 15:22:54Z, the tag on `ee1199d`;
+  - its branch deleted on the remote.
+
+  The condition for publishing ("on #302 itself while it is open and a draft") no longer held. A push would have
+  recreated the deleted branch of a merged PR, so nothing was pushed.
+  - Round 4 was moved to a new local branch from the updated master, `fix/n5-old-runner-updated-incomplete`
+    (worktree `~/x/_wt/SHVIA-DESKTOP/20261209-n5-old-runner-updated-incomplete`), as a new delivery, 1.46.30.
+  - The two commits prepared for #302 (`0a3ffe7`, the fix; `cbf64ad`, this section) stay on the local
+    `fix/n5-brew-initial-version`.
+- **The J5 worktree** keeps its uncommitted note.
+
+**Where it came from.**
+- A runner before 1.8.2 (`atualizar.mjs` until 1.46.26) returned `atualizado` on the Homebrew path whenever
+  `novo && maisNova(novo, atual)`. `novo` is whatever `versao()` kept: any `digits.digits` answer.
+- `maisNova` reads `0.172` and `0.172.0-preview` as 0.172.0, both higher than `0.171.0`. So that runner sent
+  `{"resultado":"atualizado","atual":"0.171.0","novo":"0.172","metodo":"brew-cask"}`. It carries no exit code, since
+  the old runner checked `!r.ok` only after a non-advance.
+- In the app, until this round:
+  - the 1.46.28 rule only took `em_dia`, and the round 3 rule only an incomplete `atual`;
+  - so the line stayed `atualizado`: «Codex atualizado: 0.171.0 → 0.172.» was told, `avisos` cleared, and
+    `obtida: 0.172` recorded (`versao_limpa` accepts it as text).
+- Runner 1.8.2 and later send `atualizado` only with a full `novo` (`versaoValida`), so no newer runner sends this line.
+
+**Decision.**
+- **`inconclusivo` is reused.** It is the 1.46.28 result for a line from a runner before 1.8.2 that does not prove
+  whether the version changed, which is this case exactly. It already:
+  - has no `obtida` (`Tentativa::de` keeps one only for `atualizado`, `versao_recuou` and `comparacao_inconclusiva`);
+  - tells nothing (`texto` → `None`);
+  - leaves `avisos` alone;
+  - is not `falhou`, which the line could not support without an exit code.
+
+  `comparacao_inconclusiva` would not fit: it records the version after as known, and here it is not.
+- **`brew_sem_confirmacao_de_runner_antigo`** (`codex_em_dia.rs` lines 178–212) now takes, for a runner older than
+  `CODEX_CONFIRMA_BREW_DESDE` (1.8.2) and `metodo` `brew` or `brew-cask`, both:
+  - `em_dia`, as before;
+  - **`atualizado` whose `novo` is not a full `X.Y.Z`** (`versao_completa`, line 201) → `inconclusivo`.
+
+  The module doc (lines 29–30) and the function's doc (lines 189–197) say so.
+- **Order.** The rule runs before `brew_sem_leitura_inicial_completa` (round 3):
+  - an old `atualizado` with an incomplete `novo` is `inconclusivo` whatever its `atual`;
+  - one with an incomplete `atual` and a full `novo` is still `comparacao_inconclusiva`, keeping `obtida`.
+- **Unchanged:**
+  - `0.171.0` → `0.172.0` from any runner stays `atualizado`, with its notice;
+  - #301's `em_dia` rule;
+  - every 1.8.2 and 1.8.3 line;
+  - the npm and unmanaged paths;
+  - the cadence;
+  - no new reading of the version, and no other upgrade.
+- **Docs, as moved to 1.46.30:**
+  - ADR-051, "Amendment, 1.46.30: an old runner's `atualizado` with an incomplete final version" (`docs/decisoes.md`
+    line 3525);
+  - `docs/funcionalidades.md`, a 1.46.30 paragraph (line 742);
+  - a new **1.46.30** CHANGELOG entry (lines 3–35);
+  - the version, 1.46.29 → 1.46.30 in the six carriers.
+
+  The published 1.46.29 entry is kept as it was released. As prepared for #302, these were edits to the 1.46.29 texts.
+
+**A correction to round 3's formatting check.**
+- **The claim was wrong.** Round 3 recorded that `rustfmt --check` showed "no deviation that master's copy lacks". That
+  comparison printed only the first lines of the `diff` (`| head`), all of them master's own. It hid one round-3
+  deviation: the `if matches!(…)` of `brew_sem_leitura_inicial_completa`.
+- **Fixed in this round.** It is wrapped as rustfmt asks (lines 235–238). The comparison is now made on the multiset
+  of deviation lines, with no truncation.
+
+**Static checks.**
+- `git diff --check`: clean.
+- **`rustfmt --check --edition 2021` on `codex_em_dia.rs`:** 107 deviation lines on this branch against 113 on
+  master's copy. Compared line by line as multisets, **none is present only on this branch**. The remaining ones are
+  master's older code.
+- **Read-only rulers:** `prova:bump` (the six carriers agree on 1.46.30 on the successor branch), `prova:doc`,
+  `prova:guarda` and `prova:tauri-par` pass.
+- **On the successor branch,** `rustfmt --check` was compared with master `ee1199d`, which carries round 3's unwrapped
+  condition. Master has 113 deviation lines and the branch 107, with none only on the branch.
+- **The existing Rust tests, read:**
+  - their `atualizado` line (`ATUALIZADO`, runner "1.8.0", `atual` `0.163.0`, `novo` `0.171.0`, `brew-cask`) has a
+    full `novo`, so it stays `atualizado` with its notice;
+  - the JS runner is not touched in this round.
+- **Not run:** any test, `cargo check`, a build, Homebrew or the app.
+
+### Pending scenarios for the test batch (round 4, from 31)
+
+Scenarios 1 to 30 are kept as they are. Drive these with the `Caso` of `codex_em_dia.rs`, giving the runner version
+and the line. Unless a row says otherwise, start from a record with `avisos: ["falhou:0.171.0"]`, to see that it is
+kept.
+
+| # | Runner | Line received | Recorded (`ultima_tentativa`) | Notice |
+|---|---|---|---|---|
+| 31 | **Main case**, `1.8.1` | `{"resultado":"atualizado","atual":"0.171.0","novo":"0.172","metodo":"brew-cask"}` | `resultado: inconclusivo`, `metodo: brew-cask`, `instalada: 0.171.0`; no `obtida`, no `consultada` | none; `avisos` still `["falhou:0.171.0"]` |
+| 32 | `1.8.1` | the same with `"metodo":"brew"` | the same, `metodo: brew` | none; `avisos` kept |
+| 33 | `1.8.1` | `{"resultado":"atualizado","atual":"0.171.0","novo":"0.172.0-preview","metodo":"brew-cask"}` | as 31 | none |
+| 34 | `1.8.1` | 33 with `"metodo":"brew"` | as 32 | none |
+| 35 | `1.8.0` | the line of 31 | as 31 | none |
+| 36 | **Proven update kept**, `1.8.1` | `{"resultado":"atualizado","atual":"0.171.0","novo":"0.172.0","metodo":"brew-cask"}` (and `brew`) | `resultado: atualizado`, `instalada: 0.171.0`, `obtida: 0.172.0` | «Codex atualizado: 0.171.0 → 0.172.0.»; `avisos` cleared |
+| 37 | `1.8.2` and `1.8.3` | the line of 36 | as 36 | as 36 |
+| 38 | **#301 kept**: `1.8.1`, then `1.8.2` | `{"resultado":"em_dia","atual":"0.171.0","metodo":"brew-cask"}` | `inconclusivo`, then `em_dia` | none; none |
+| 39 | `1.8.1`, both readings incomplete | `{"resultado":"atualizado","atual":"0.171","novo":"0.172","metodo":"brew"}` | `inconclusivo` (this round's rule comes first), `instalada: 0.171`, no `obtida` | none |
+| 40 | **Round 3 kept**: `1.8.1`, incomplete first reading | `{"resultado":"atualizado","atual":"0.171.0-preview","novo":"0.172.0","metodo":"brew-cask"}` | `comparacao_inconclusiva`, `obtida: 0.172.0` | none; `avisos` kept |
+| 41 | Deduplication: `1.8.1`, 31 at `T`, then a `falhou` line for `0.171.0` at `T + 20 h` | 31; then `{"resultado":"falhou","atual":"0.171.0","metodo":"brew-cask","erro":"Error: …"}` | `inconclusivo`; then `falhou` | none; then none, since `falhou:0.171.0` is still in `avisos` because 31 did not clear it |
+| 42 | Cadence: `1.8.1`, 31 at `T`, `T + 2 h`, `T + 20 h` | 31 | `inconclusivo` at `T` and `T + 20 h`; at `T + 2 h` nothing is asked | none at any pass; `atualizar` called twice |
+| 43 | **npm regression**, `1.8.1` | `{"resultado":"atualizado","atual":"0.171.0","ultima":"0.172.0","novo":"0.172","metodo":"npm"}` | `atualizado`, as today (npm is not touched) | «Codex atualizado: 0.171.0 → 0.172.», as today |
+| 44 | Runner 1.8.3's own lines | `comparacao_inconclusiva`, `versao_nao_confirmada`, `versao_recuou`, `em_dia` from rounds 1 to 3 | unchanged | unchanged |
+
+**Also check:**
+- **No row writes `erro`, or any package manager output, to the record.**
+- **In 31 to 35, the record holds no `falhou`, no `atualizado`, and no `obtida`.**
+
+### Branch, PR and SHA
+
+- **#302:** merged as 1.46.29 (merge `ee1199d`, head `cc506817`, Release 1.46.29) before this round could be pushed.
+  Nothing was pushed to it, and its deleted branch was not recreated.
+- **Successor, local only:** `fix/n5-old-runner-updated-incomplete`, from `origin/master` `ee1199d`:
+  - `b1478b0`: "1.46.30 - A pre-1.8.2 runner's Homebrew "updated" with an incomplete final version is recorded as
+    inconclusive…" (code, ADR-051, funcionalidades, the 1.46.30 CHANGELOG entry, version). It is `0a3ffe7`'s change,
+    moved to 1.46.30;
+  - the commit that adds this section and the index line.
+- **Not pushed, and no PR opened.** The round authorized a fast-forward on #302 while it was open and a draft. A new
+  pull request needs the owner's go.
+- **Kept:** `fix/n5-brew-initial-version`, with `0a3ffe7` and `cbf64ad`, and its worktree; the J5 worktree.
+- The functional acceptance stays pending until the batch runs scenarios 1 to 44.
+
+### Publication (09/12/2026)
+
+#### Request (from the owner, translated from Portuguese)
+
+> I authorize publishing round 4 of N5 in a single new shvia-desktop PR, as a draft and without labels. Use branch
+> `fix/n5-old-runner-updated-incomplete`, in worktree `~/x/_wt/SHVIA-DESKTOP/20261209-n5-old-runner-updated-incomplete`
+> on samirb3. The fix is `b1478b0`, and the record is `dd992f71633c0986d127ccbb25103eeb7d50c14d`.
+>
+> Right before the push, check again master, that 1.46.30 is free, and that no equivalent successor exists. If the base
+> is still `ee1199d` and the version is free, publish the two prepared commits. If the base or the version reservation
+> changed, adapt only what is needed to publish the same delivery. Keep the published 1.46.29 entry, #302's old branch
+> as it is, and the J5 local note.
+>
+> In the description, link #302 and explain round 4's case:
+> - a runner 1.8.1 can send `atualizado` with `atual: "0.171.0"` and `novo: "0.172"` or `"0.172.0-preview"`;
+> - for formula and cask, the Desktop records `inconclusivo`, keeps `instalada`, leaves `obtida` absent and keeps the
+>   earlier notices;
+> - the runner's line does not report Homebrew's exit code.
+>
+> With the real PR number, update the Round 4 section of this record and the index. Keep scenarios 1 to 44 and the
+> round 3 formatting erratum. In the static review, compare the full `rustfmt --check` output with the base and run
+> `git diff --check`; report any new deviation by the part affected.
+>
+> After the last push, check the head on GitHub. Answer in Portuguese with the successor's link, the branch, the base,
+> the version, the final SHA and the record's path. US English in the repository and on GitHub. No fifth functional
+> round, local tests, builds, running Homebrew or the Desktop, land, merge, tag, release or deploy. The functional
+> acceptance stays for the batch.
+
+#### Outcome
+
+- **Checked right before the push:**
+  - `origin/master` was still `ee1199d` (1.46.29);
+  - tag `1.46.30` did not exist;
+  - no PR and no remote branch existed for `fix/n5-old-runner-updated-incomplete`, and the only open PR was #286
+    (Dependabot);
+  - the branch was clean at `dd992f71633c0986d127ccbb25103eeb7d50c14d`, a fast-forward over the base.
+
+  Nothing needed adapting: the two prepared commits were published as they were.
+- **Static review:**
+  - **`rustfmt --check --edition 2021` on `codex_em_dia.rs`, on the full output.** The base's copy (`ee1199d`) has 13
+    hunks and 113 deviation lines; this branch has 12 hunks and 107. Compared as multisets of deviation lines, **none is
+    present only on this branch**. The 6 that are gone are 1.46.29's unwrapped `brew_sem_leitura_inicial_completa`
+    condition, wrapped here. So there is no new deviation to report.
+  - `git diff --check origin/master`: clean.
+  - **The 1.46.29 CHANGELOG entry:** no line removed against the base.
+- **Kept:**
+  - the published 1.46.29 entry;
+  - `fix/n5-brew-initial-version` (local, with `0a3ffe7` and `cbf64ad`);
+  - the J5 worktree's uncommitted note;
+  - scenarios 1 to 44 and the round 3 formatting erratum, all above.
+- **Published:**
+  - **PR:** **https://github.com/samirhvbr/shvia-desktop/pull/303**, against master, linking #302. It is a draft with
+    no labels, land, merge, tag, release or deploy;
+  - **branch:** `fix/n5-old-runner-updated-incomplete`;
+  - **base:** `ee1199d` (1.46.29);
+  - **version:** 1.46.30.
+- **Commits:**
+  - `b1478b0`, the fix;
+  - `dd992f7`, the round 4 record;
+  - the commit that adds this outcome, which is #303's final head, checked on GitHub after its push.
+- The functional acceptance stays pending until the batch runs scenarios 1 to 44.
