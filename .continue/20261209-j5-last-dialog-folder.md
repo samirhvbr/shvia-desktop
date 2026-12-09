@@ -1,7 +1,7 @@
 # J5: each native dialog remembers its own last folder, even with two windows at once
 
-**Status: open.** Round 1 was merged as 1.46.25 (#298, merge `1bf3e33`). Round 2 (1.46.26) is prepared locally on
-`fix/j5-blank-last-folder`, not published (see "Round 2 → Branch, PR and SHA"). The functional acceptance stays open
+**Status: open.** Round 1 was merged as 1.46.25 (#298, merge `1bf3e33`). Round 2 (1.46.26) is in draft PR #299
+(`fix/j5-blank-last-folder`; see "Round 2 → Publication"). The functional acceptance stays open
 until the test batch runs the script below. This file leaves the queue in the commit that records that run, not before.
 
 ## Request (09/12/2026, from the owner, translated from Portuguese)
@@ -408,3 +408,79 @@ Scenarios 1 to 4 and 6 to 9 are unchanged. Scenario 4 (first write) is C1.
   without land. A new pull request needs the owner's go.
 - **Kept:** the branch `fix/j5-last-dialog-folder`, with `91bca3c` and `c42ab14`, and its worktree.
 - The functional acceptance stays pending for the batch.
+
+### Publication (09/12/2026)
+
+#### Request (from the owner, translated from Portuguese)
+
+> Publishing the second J5 round of the native dialogs of shvia-desktop is authorized, as one successor PR, a draft
+> without land. Publish the fix already prepared on samirb3; do not restart the implementation. Use the worktree
+> `~/x/_wt/SHVIA-DESKTOP/20261209-j5-blank-last-folder`, branch `fix/j5-blank-last-folder`. From the Mac, access is
+> by SSH to samirb3. The base checked is `1bf3e33`, the merge of #298 and Release 1.46.25. The commits prepared for
+> 1.46.26 are `b2509bb` (code, ADR-027, CHANGELOG and version) and `91b8456` (record and index).
+>
+> 1. Read AGENTS.md and the Round 2 section of this record. Update `origin/master` and check again the branch, the
+>    version, the PRs and the tags. If the same delivery already has a PR, use it. If master moved, check the content
+>    and that the version is free before publishing. Keep #298, the published 1.46.25 entry and the old branch.
+> 2. Review the whole diff:
+>    - in `gravar_no_mapa()`, a missing file may create the map, and a valid object updates only that purpose's key;
+>    - an existing blank file (zero bytes, only spaces, tabs or line breaks, only a BOM, or a BOM followed by spaces)
+>      must leave before the atomic write, kept byte for byte, with no temporary;
+>    - a failure to save the preference does not change the dialog's normal result, including when saving the PDF;
+>    - keep the lock, the shared reader and the persistence of the authorizations.
+> 3. Run only static checks: `git diff --check`, `rustfmt` in check mode on the changed file, and the rulers
+>    `prova:bump`, `prova:doc`, `prova:guarda` and `prova:tauri-par`. Keep the nine scenarios and the erratum to
+>    scenario 5. Leave compiling, tests and opening the dialogs for the batch.
+> 4. Check the remote again right before the push. Publish `fix/j5-blank-last-folder` by fast-forward and open the PR
+>    as a draft against master. In the body, explain what already shipped in 1.46.25 and what 1.46.26 corrects. No
+>    force-push, merge, land, tag, release, deploy or artifact update.
+> 5. Add the publication's outcome to this Round 2 section, keeping the history of the wait. Save:
+>    - the full answer;
+>    - the real PR link;
+>    - the branch and the base;
+>    - the fix's SHA;
+>    - the checks run.
+>
+>    Update the index and check the remote head after the last push. US English in the repository, the answer in
+>    Portuguese. Keep the functional acceptance pending until the batch.
+
+#### Outcome
+
+- **Where.** The work was done on samirb3, where the worktree is, so no SSH hop was needed.
+- **Checked before publishing:**
+  - `origin/master` was still `1bf3e33` (1.46.25);
+  - tag `1.46.26` did not exist, so the version was free;
+  - no PR and no remote branch existed for this delivery;
+  - the only open PR is #286 (Dependabot);
+  - the branch had exactly `b2509bb` and `91b8456` over `1bf3e33`.
+
+  #298, the published 1.46.25 CHANGELOG entry (no line removed) and the local `fix/j5-last-dialog-folder` (with
+  `91bca3c` and `c42ab14`) are untouched.
+- **The diff was reviewed again:**
+  - only `Valida` and `Ausente` reach `insert` and `gravar_atomico`;
+  - `Vazio` returns first;
+  - the lock (`ULTIMAS_PASTAS`, taken on the function's first line) and the shared reader are unchanged;
+  - `cerca.rs` and `cerca/persistencia.rs` are not in the diff;
+  - `grava_ultima_pasta` returns `()`, so no caller's answer depends on it: `saveFile` replies `saved: true` after
+    the write, and the pentest PDF returns `{"saved": true}` right after the call.
+- **Static checks:**
+  - `git diff --check origin/master`: clean;
+  - `rustfmt --check --edition 2021` on `dialogos.rs` exits 1 on this branch and on master's copy, with the same 10
+    hunks and the same 71 lines once the color codes are stripped. All of them are in older code, and none in the
+    changed lines, so the change adds no formatting deviation;
+  - `prova:bump` (`sync-version`: the 6 carriers and `version.md` agree on 1.46.26), `prova:doc`, `prova:guarda` and
+    `prova:tauri-par`: pass;
+  - the record still has scenarios 1 to 9, the erratum to scenario 5, and its nine variant rows (C1 to C3, 5a to
+    5f).
+- **Not run:** a build, `cargo check` or test, a simulator, the app or a dialog.
+- **Published:**
+  - the remote was checked again right before the push: master `1bf3e33`, no branch, no tag;
+  - `fix/j5-blank-last-folder` was pushed as a new branch, a fast-forward over master;
+  - the draft PR is open against master: **https://github.com/samirhvbr/shvia-desktop/pull/299**, with no land,
+    merge, tag, release or deploy.
+- **Branch:** `fix/j5-blank-last-folder`. **Base:** `1bf3e33` (1.46.25).
+- **Commits:**
+  - `b2509bb`, the fix: code, ADR-027, the 1.46.26 CHANGELOG entry and the version;
+  - `91b8456`, the record and the index;
+  - the commit that adds this outcome, the PR's final head, checked on the remote after its push.
+- The functional acceptance stays pending until the test batch runs the nine scenarios, with scenario 5's variants.
