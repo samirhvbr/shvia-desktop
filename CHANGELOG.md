@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.47.1 - The Claude accounts module header says how the chosen profile reaches the child process
+
+Documentation only; no behavior changes. The header of `src-tauri/src/contas_claude.rs` still said the module
+implemented only `CLAUDE_CONFIG_DIR` and that `aplicar()` could express only one of the two separations. That has
+been false since `var` was added (1.4.28).
+
+- **The path from the registry to the child, in three steps:**
+  - the registry entry carries `var`, and an entry without it reads as `CLAUDE_CONFIG_DIR`, while an unknown value
+    drops the entry;
+  - `resolver()` turns the page's ID into the profile's variable and directory, with no fallback;
+  - `aplicar()` sets that one variable on that one `Command`.
+- **The two variables:**
+  - `CLAUDE_CONFIG_DIR` selects the whole configuration home;
+  - `CLAUDE_SECURESTORAGE_CONFIG_DIR` separates only the credentials, and the configuration stays shared.
+- **What `aplicar()` does not do:**
+  - it removes nothing, so a `CLAUDE_*` variable the app was launched with reaches the turn, the model list, the
+    Usage read and the login;
+  - the subscription token terminal clears the environment first;
+  - the Usage read of a credential-only profile gets its own cache home.
+- **Where the `semente()` decision stays:** the open decision in `.continue/contas-claude-macos.md`, which now
+  records this delivery and marks the header item done. The WEB `claude_accounts_empty` copy stays in its own
+  front.
+
 ## 1.47.0 - A Pentest run takes a test context: an instruction file attached through the Desktop's own picker
 
 A Quick start sent only the grant, so the agent knew nothing about a test account, a focus or what to leave alone. The

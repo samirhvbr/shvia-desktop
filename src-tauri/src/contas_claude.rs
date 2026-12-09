@@ -3,27 +3,65 @@
 //! ## What it is for
 //!
 //! Someone with more than one Claude Code subscription — one from the company, one
-//! personal — switches between them with an environment variable. The Desktop never goes
-//! through a shell: it spawns `claude-runner` directly, with no such variable at all. So
-//! Code mode could only ever reach whichever account the CLI's default holds, and there
-//! was no way to pick.
+//! personal — switches between them with an environment variable, usually set by a shell
+//! alias. The Desktop never goes through a shell: it spawns `claude-runner` directly, so
+//! that alias never runs. Without this module, Code mode could only reach the account the
+//! app's own environment happens to select, and there was no way to pick.
 //!
-//! ## ⚠️ Which variable, and on which machine — this module only knows one of the two
+//! ## How the chosen profile reaches the child process
 //!
-//! What is implemented here is `CLAUDE_CONFIG_DIR`, and it was measured on **Linux**
-//! (ADR-033, 05/09/2026), where the two profiles are `~/.claude-blue3` and
-//! `~/.claude-pessoal` — the two names [`semente`] knows.
+//! 1. **The registry.** `contas-claude.json`, in the app's data directory, holds each
+//!    profile as `{id, rotulo, dir, var}`, plus the `selecionada` ID. `do_json()` reads it:
+//!    - `var` is one of the two names of [`Var`]. It comes from the registered profile:
+//!      from the shell discovery below, or from a hand edit of the file. It never comes
+//!      from the page, and it is never guessed from the directory's name.
+//!    - An entry written before the field existed has no `var` (or `null`), and reads as
+//!      `CLAUDE_CONFIG_DIR`, the original mechanism.
+//!    - An entry whose `var` holds any other value is dropped, not reinterpreted (since 1.39.2).
+//! 2. **The page sends an ID.** It never sends a path or a variable. [`resolver`] turns the
+//!    ID into an [`Alvo`], the profile's variable and directory, after checking that the
+//!    directory exists at that moment.
+//!    - [`PADRAO`] resolves to `None`.
+//!    - An unknown ID, or a directory that is gone, is an [`Erro`], never a fallback to the
+//!      default.
+//!    - The turn, the model list, the Usage read and the login all resolve through this one
+//!      function, so they cannot disagree about the account.
+//! 3. **[`aplicar`] puts the pair on one child.** It calls `Command::env(var, dir)` on that
+//!    `Command` only, never on the app's own environment, so two windows can run on two
+//!    accounts at once. It sets exactly one variable, and for `None` it sets nothing.
 //!
-//! On the owner's **Mac** that layout does not exist. Measured 08/09/2026: the accounts
-//! there are separated by `CLAUDE_SECURESTORAGE_CONFIG_DIR`, which keys the credential
-//! store and leaves the configuration home shared. The two variables are **not**
-//! interchangeable, and registering a securestorage directory in the `dir` field below
-//! fails differently on each operating system — `docs/code/CONTAS-CLAUDE.md` has the
-//! measurement and the failure modes.
+//! ## The two variables are not interchangeable
 //!
-//! The consequence for a reader of this file: [`semente`] offers nothing on macOS, and
-//! [`aplicar`] can only express one of the two separations. That is a known gap, not an
-//! oversight — what to do about it is proposed, undecided, in
+//! - **`CLAUDE_CONFIG_DIR`** selects the whole configuration home: settings, history,
+//!   `projects/` and `sessions/`, and the login keyed by that directory. This was measured on
+//!   the owner's Linux machine (ADR-033, 05/09/2026), whose profiles are `~/.claude-blue3`
+//!   and `~/.claude-pessoal`.
+//! - **`CLAUDE_SECURESTORAGE_CONFIG_DIR`** separates only the credentials. It keys the login
+//!   in the credential store, and the configuration home stays shared. This was measured on
+//!   the owner's Mac (08/09/2026), where the directory is only a key string and stays empty.
+//!
+//! Both feed the same credential key. When both are set, the securestorage one decides it.
+//! Registering one variable's directory as the other's runs the client on the right login
+//! with a blank configuration home, or on no login at all, depending on the operating
+//! system. `docs/code/CONTAS-CLAUDE.md` has both measurements and those failure modes.
+//!
+//! ## What `aplicar` does not do
+//!
+//! It adds one variable and removes nothing. Every other variable of the child is whatever
+//! its caller left there:
+//! - The turn (`code_bridge/sessao.rs`), the model list and the Usage read
+//!   (`code_bridge/motores.rs`), and the login (`code_bridge/login.rs`) start from the app's
+//!   own environment. A `CLAUDE_*` variable the app itself was launched with passes through
+//!   to them.
+//! - The subscription token terminal (`code_bridge/assinatura/pty.rs`) clears the
+//!   environment first and passes a closed list, which has no `CLAUDE_*` variable.
+//! - The Usage read of a `CLAUDE_SECURESTORAGE_CONFIG_DIR` profile also sets
+//!   `CLAUDE_CONFIG_DIR` to a home of its own in the app cache ([`casa_para_uso`]), because
+//!   such profiles share the client's usage cache.
+//!
+//! [`semente`] still seeds only the two Linux `CLAUDE_CONFIG_DIR` names. On a Mac it offers
+//! only the default, and credential-only profiles come from the shell discovery or a hand
+//! edit. Whether to keep the seed is an open decision, recorded in
 //! `.continue/contas-claude-macos.md`.
 //!
 //! ## The rule that decides the design: the page sends an ID, never a path
@@ -43,8 +81,9 @@
 //!
 //! ## What a profile is, and what it is not
 //!
-//! A profile is a label plus a configuration directory. `disponivel` means **the directory
-//! exists** — nothing more. It is not a claim that the login inside it is valid, has not
+//! A profile is a label, a variable and a directory. `disponivel` means **the directory
+//! exists** — nothing more, and for a credential-only profile on macOS the directory is only
+//! a key string. It is not a claim that the login inside it is valid, has not
 //! expired, or belongs to the organization on the label. The labels are the user's own
 //! words; this code never verifies an identity and must never render one as verified.
 //!
