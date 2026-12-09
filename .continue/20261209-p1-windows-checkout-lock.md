@@ -1,6 +1,6 @@
 # P1: build-local.ps1 takes the checkout lock before it changes the checkout (09/12/2026, 1.46.31)
 
-**Status: open.** The change is in a draft pull request (version 1.46.31). Its validation stays open until the test
+**Status: open.** The change is in draft PR [#304](https://github.com/samirhvbr/shvia-desktop/pull/304) (version 1.46.31). Its validation stays open until the test
 batch runs the script below. This file leaves the queue in the commit that records that run, not before. The P1 record
 (`20261207-p1-publish-impact-preview.md`) keeps its history. Its two "Outside the lock: `build-local.ps1` … does not
 take it" notes (ninth and tenth rounds) describe the state this delivery changes.
@@ -237,7 +237,8 @@ take it" notes (ninth and tenth rounds) describe the state this delivery changes
 - **Commits:**
   - `32690ac`: "1.46.31 - build-local.ps1 takes the checkout lock before it changes the checkout…" (script, docs,
     `estado-atual.md`, CHANGELOG, version);
-  - the commit that adds this record and its index line;
+  - `00a2ab6`: the commit that adds this record and its index line;
   - the commit that adds the PR link.
-- **PR:** see the commit after this record.
+- **PR:** [#304](https://github.com/samirhvbr/shvia-desktop/pull/304), draft, no labels, opened on 09/12/2026 at head
+  `00a2ab6`.
 - Validation stays pending until the batch runs the script above.
