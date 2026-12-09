@@ -1533,6 +1533,36 @@ Detalhes que a implementação precisa manter:
   60 extensões; replicá-lo em `add_filter` sem manter os dois em sincronia daria uma lista
   que mente. O servidor valida de qualquer forma.
 
+### Two windows, one file (1.46.25, J5)
+
+Until 1.46.24, `grava_ultima_pasta` read `ultimas-pastas.json`, changed its key and wrote the whole map back with
+`std::fs::write`, with no lock. Each window opens its own dialogs. Attaching in window A and saving in window B at
+almost the same moment made both read the same map, and the second write dropped the key the first had just written.
+The next attachment then opened at the old folder. A file that could not be parsed was read as an empty map and
+overwritten with one key, so every other key was lost. And `std::fs::write` truncates before writing, so an
+interrupted write left a blank or half-written file.
+
+Since 1.46.25 the preference is written the way the fence's files are (`cerca/persistencia.rs`, F07/D22):
+
+- **One process-wide lock** (`ULTIMAS_PASTAS`, its own, not the fence's) around the read, the change of one key and
+  the write. The app is single-instance, so this process is the only writer.
+- **Atomic replacement** with `gravar_atomico`: a new file beside it, flushed, renamed over it. A reader sees the old
+  map or the new one.
+- **The format is unchanged,** a JSON object of path strings. Every other key is kept, including keys this version
+  does not know.
+- **A missing or blank file starts a map. A malformed, non-object or unreadable file, or one that cannot be replaced,
+  is left as it was.** The dialog opens where that file still points, or at the system's default.
+- **It stays secondary.** A write that does not happen never changes what the dialog answered.
+
+The moments are unchanged:
+
+- **`arquivos`:** after the success reply is handed over. A cancel or an expiry writes nothing.
+- **`salvar`:** after the file is written. This covers the pentest report's PDF too.
+- **`pasta`:** the chosen folder's parent, before the authorization, so a failed authorization still reopens there.
+  It only positions the dialog; the authorization keeps its own flow.
+
+A folder that was removed or unmounted is still skipped on reading, so the dialog falls back to the system's default.
+
 ---
 
 ## ADR-028 — No Arch, quem atualiza o app é o pacman; o auto-update se cala

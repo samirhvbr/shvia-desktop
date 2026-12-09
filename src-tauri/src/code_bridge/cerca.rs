@@ -6,7 +6,9 @@
 
 use super::*;
 
-mod persistencia;
+// `pub(super)` since 1.46.25: the dialogs' last-folder preference (`dialogos.rs`) reads with `ler` and
+// replaces its file with `gravar_atomico`, the same reader and writer as the fence's two files.
+pub(super) mod persistencia;
 use persistencia::{Arquivo, Falha, Locais, Problema};
 
 // 🔴 **Finding F-12 of the 01/09/2026 review.** The bridge's file actions (`listTree`,

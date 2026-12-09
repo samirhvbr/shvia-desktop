@@ -3,6 +3,8 @@
 //! Each one remembers its last folder. Split out of `code_bridge.rs` in 1.6.41.
 
 use super::*;
+// The fence's reader and atomic writer, shared by the last-folder preference below (1.46.25).
+use super::cerca::persistencia::{gravar_atomico, ler, Leitura};
 
 /// Teto do artefato salvo pela ponte (50 MB). A página é confiável (host
 /// canônico), mas o base64 vem por `eval` de mensagem — um limite explícito
@@ -113,11 +115,17 @@ pub(super) fn ultimas_pastas_path(window: &WebviewWindow) -> Option<PathBuf> {
     Some(dir.join("ultimas-pastas.json"))
 }
 
+/// The map of `ultimas-pastas.json`: one key per purpose, the folder as a string. Kept as a generic JSON object, so a
+/// key this version does not know, or a value of another shape, is written back as it was read.
+type MapaDePastas = serde_json::Map<String, serde_json::Value>;
+
 pub(super) fn ultima_pasta(window: &WebviewWindow, chave: &str) -> Option<PathBuf> {
-    let map: serde_json::Map<String, serde_json::Value> = ultimas_pastas_path(window)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
+    let arquivo = ultimas_pastas_path(window)?;
+    // The same reader as the writer below (it skips a UTF-8 byte order mark). Anything but a valid map opens
+    // the dialog at the system's default.
+    let Leitura::Valida(map) = ler::<MapaDePastas>(&arquivo) else {
+        return None;
+    };
     let p = PathBuf::from(map.get(chave)?.as_str()?);
     // A pasta pode ter sido removida/desmontada desde a última vez. Apontar o
     // diálogo para um caminho morto é pior que não apontar: alguns backends
@@ -125,18 +133,56 @@ pub(super) fn ultima_pasta(window: &WebviewWindow, chave: &str) -> Option<PathBu
     p.is_dir().then_some(p)
 }
 
+/// Every read-modify-write of `ultimas-pastas.json` runs under this lock (J5, 1.46.25). Each window of the
+/// process opens its own dialogs, and their callbacks can finish at the same moment: attach in window A, save
+/// in window B. Without the lock both read the same map, and the second write dropped the key the first one
+/// had just written. The app is single-instance (`tauri-plugin-single-instance`), so this process is the only
+/// writer. Its own lock, not the fence's: a preference must never wait on, or hold up, a folder authorization.
+/// A poisoned lock is taken anyway: a panic elsewhere must not stop the dialogs from remembering.
+static ULTIMAS_PASTAS: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Remembers `dir` as the last folder for `chave` ('arquivos', 'pasta' or 'salvar'). A convenience of this
+/// device: it never changes what the dialog answered, and a write that cannot happen is simply skipped (the
+/// next dialog opens where the previous preference, or the system, puts it).
 pub(super) fn grava_ultima_pasta(window: &WebviewWindow, chave: &str, dir: &std::path::Path) {
     if !dir.is_dir() {
         return;
     }
-    let mut map: serde_json::Map<String, serde_json::Value> = ultimas_pastas_path(window)
-        .and_then(|p| std::fs::read_to_string(p).ok())
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default();
-    map.insert(chave.to_string(), serde_json::json!(dir.to_string_lossy()));
-    if let (Some(p), Ok(s)) = (ultimas_pastas_path(window), serde_json::to_string_pretty(&map)) {
-        let _ = std::fs::write(p, s);
+    let Some(arquivo) = ultimas_pastas_path(window) else {
+        return;
+    };
+    if let Err(motivo) = gravar_no_mapa(&arquivo, chave, dir) {
+        eprintln!("ShvIA: last-folder preference '{chave}' not saved: {motivo}");
     }
+}
+
+/// The read-modify-write itself, with no window, so the test batch can drive it in a temporary folder:
+///
+/// - **one lock** around the read, the change of one key and the write;
+/// - **a missing or blank file** starts an empty map. A blank file is what an interrupted write of an
+///   earlier version left (it truncated before writing), and holds nothing to keep;
+/// - **a valid map** keeps every other key, known or not;
+/// - **a malformed, unreadable or non-object file is left as it is.** Nothing is written over what could
+///   not be read;
+/// - **the write replaces the file atomically** (`gravar_atomico`: a new file beside it, flushed, renamed
+///   over it). A reader sees the old map or the new one, and a write that fails leaves the old file.
+fn gravar_no_mapa(
+    arquivo: &std::path::Path,
+    chave: &str,
+    dir: &std::path::Path,
+) -> Result<(), String> {
+    let _trava = ULTIMAS_PASTAS.lock().unwrap_or_else(|e| e.into_inner());
+    let mut mapa = match ler::<MapaDePastas>(arquivo) {
+        Leitura::Valida(m) => m,
+        Leitura::Ausente | Leitura::Vazio => MapaDePastas::new(),
+        Leitura::Invalida => return Err("not a JSON object; left as it is".into()),
+        Leitura::SemPermissao | Leitura::Falhou => {
+            return Err("could not be read; left as it is".into());
+        }
+    };
+    mapa.insert(chave.to_string(), serde_json::json!(dir.to_string_lossy()));
+    let texto = serde_json::to_string_pretty(&mapa).map_err(|e| e.to_string())?;
+    gravar_atomico(arquivo, texto.as_bytes()).map_err(|e| format!("could not be replaced: {e}"))
 }
 
 pub(super) fn pick_folder(window: &WebviewWindow, req: String, v: &serde_json::Value) {
