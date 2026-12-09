@@ -1550,8 +1550,16 @@ Since 1.46.25 the preference is written the way the fence's files are (`cerca/pe
   map or the new one.
 - **The format is unchanged,** a JSON object of path strings. Every other key is kept, including keys this version
   does not know.
-- **A missing or blank file starts a map. A malformed, non-object or unreadable file, or one that cannot be replaced,
-  is left as it was.** The dialog opens where that file still points, or at the system's default.
+- **A missing file starts a map with the first valid choice.** A valid object, `{}` included and one after a UTF-8
+  byte order mark, gets that one key, and every other key is kept.
+- **An existing file is left as it was, byte for byte,** when it is:
+  - blank: zero bytes, only spaces, tabs or line breaks, a lone byte order mark, or one followed by blanks;
+  - malformed, not an object, or unreadable;
+  - impossible to replace.
+
+  A blank file stops the update before the atomic write, so no temporary file is created. The dialog opens where the
+  file still points, or at the system's default while there is no valid preference. Since 1.46.26 (J5 round 2):
+  1.46.25 started a map over a blank file, and the first version of this paragraph said so.
 - **It stays secondary.** A write that does not happen never changes what the dialog answered.
 
 The moments are unchanged:

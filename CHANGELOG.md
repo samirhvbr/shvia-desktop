@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.46.26 - An existing blank ultimas-pastas.json is left byte for byte: the dialogs' writer stops before the atomic write instead of starting a map
+
+**Functional validation pending.** Static review only: no build, test, simulator or app. The scenarios are in
+`.continue/20261209-j5-last-dialog-folder.md`, "Round 2".
+
+1.46.25 (#298) took an existing blank file for a missing one. Its entry above says so: "A missing or blank file starts
+a map". A file of zero bytes, only spaces, tabs or line breaks, a lone UTF-8 BOM, or a BOM followed by blanks was
+replaced by a new map with one key. The owner's rule is to keep an existing file that holds no map as it is.
+
+- **`gravar_no_mapa` (`src-tauri/src/code_bridge/dialogos.rs`):**
+  - `Leitura::Ausente` still starts a map with the first valid choice;
+  - a valid object (`{}` included, BOM or not) still gets the one key and keeps the others;
+  - `Leitura::Vazio` now returns before the insert, the serialization and `gravar_atomico`. The file is not touched
+    and no temporary is created. A failure is one line on stderr ("blank file; left as it is"), and the dialog's
+    answer is unchanged.
+- **Every dialog opens at the system's default while the file holds no valid map.** `ultima_pasta` already answered
+  `None` for a blank file.
+- **Unchanged:**
+  - the lock;
+  - the shared reader `ler`, whose `Vazio` already covers the four blank shapes;
+  - the fence's own contract for a blank list;
+  - the moments of the four callers: `arquivos` after the success reply, `salvar` after the write (`saveFile` and the
+    pentest PDF), and `pasta`'s parent before the authorization.
+- **Docs:** ADR-027, "Two windows, one file", now says a blank file is left as it was.
+
+Checked statically:
+- the branches and the callers;
+- `git diff --check`;
+- a parse-only `rustfmt`;
+- the read-only rulers.
+
 ## 1.46.25 - The native dialogs remember each purpose's last folder when two windows use them at once: one lock, an atomic replace, and the other keys kept
 
 **Functional validation pending.** Implementation and review by reading only: no build, test, simulator or app. The
