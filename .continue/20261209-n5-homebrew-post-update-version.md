@@ -223,7 +223,7 @@ notification. Each Homebrew row runs twice, for cask and formula:
 - **Commits:**
   - `8187627`: "1.46.27 - The Codex is recorded as up to date after a Homebrew upgrade only when the same version is
     confirmed…" (runner, app, docs, CHANGELOG, version);
-  - the commit that adds this record and its index line, the PR's opening SHA;
-  - the commit that adds the PR link.
-- **PR:** see the commit after this record.
+  - `1c68174`: this record and its index line. It is the PR's **opening SHA**, `1c68174e1ddb5c0722d7e837316a7055107aaf0d`;
+  - the commit after it: the PR link.
+- **PR:** https://github.com/samirhvbr/shvia-desktop/pull/300, a draft with no labels, land, merge, release or deploy.
 - The functional acceptance stays pending until the test batch runs the scenarios above.
