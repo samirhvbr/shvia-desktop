@@ -525,7 +525,7 @@ runs twice:
 - **Commits:**
   - `136c9c0`: "1.46.29 - A Homebrew pass states the Codex as the same, newer or older only with two valid readings…"
     (runner 1.8.3, app, docs, CHANGELOG, version);
-  - the commit that adds this section;
-  - the commit that adds the PR link.
-- **PR:** see the commit after this section.
+  - `aa3e986`: this section and the index line. It is the PR's opening SHA, `aa3e9860888f8057d42474d7aaea7d711bd046f9`;
+  - the commit after it: the PR link.
+- **PR:** https://github.com/samirhvbr/shvia-desktop/pull/302, a draft with no labels, land, merge, release or deploy.
 - The functional acceptance stays pending until the batch runs scenarios 1 to 30.
