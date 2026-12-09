@@ -159,9 +159,13 @@ pub(super) fn grava_ultima_pasta(window: &WebviewWindow, chave: &str, dir: &std:
 /// The read-modify-write itself, with no window, so the test batch can drive it in a temporary folder:
 ///
 /// - **one lock** around the read, the change of one key and the write;
-/// - **a missing or blank file** starts an empty map. A blank file is what an interrupted write of an
-///   earlier version left (it truncated before writing), and holds nothing to keep;
-/// - **a valid map** keeps every other key, known or not;
+/// - **a missing file** starts a map with the first valid choice;
+/// - **a valid map** (`{}` included, and one after a UTF-8 byte order mark) gets this one key, and keeps
+///   every other key, known or not;
+/// - **an existing file that is blank is left as it is, byte for byte** (1.46.26, J5 round 2). That covers
+///   zero bytes, only spaces, tabs or line breaks, a lone byte order mark, or one followed by blanks. The
+///   update stops before the atomic write, so no temporary file is created. Until a valid preference
+///   exists, the dialog opens at the system's default;
 /// - **a malformed, unreadable or non-object file is left as it is.** Nothing is written over what could
 ///   not be read;
 /// - **the write replaces the file atomically** (`gravar_atomico`: a new file beside it, flushed, renamed
@@ -174,7 +178,9 @@ fn gravar_no_mapa(
     let _trava = ULTIMAS_PASTAS.lock().unwrap_or_else(|e| e.into_inner());
     let mut mapa = match ler::<MapaDePastas>(arquivo) {
         Leitura::Valida(m) => m,
-        Leitura::Ausente | Leitura::Vazio => MapaDePastas::new(),
+        Leitura::Ausente => MapaDePastas::new(),
+        // An existing file with nothing but blanks (and maybe a BOM): not ours to replace.
+        Leitura::Vazio => return Err("blank file; left as it is".into()),
         Leitura::Invalida => return Err("not a JSON object; left as it is".into()),
         Leitura::SemPermissao | Leitura::Falhou => {
             return Err("could not be read; left as it is".into());
