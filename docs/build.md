@@ -787,6 +787,25 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      or no longer running the program that took it). Another host's lock is refused with the
      `rm -rf` to run. The staging is per run.
 
+   **Since 1.46.31 `build-local.ps1` takes the lock too, before it changes the checkout.** Until then
+   only its D9 generation took the lock, for the generation's own length. Two Windows runs on one
+   checkout, or a run and a hand generation, could sync Git, run `npm ci`, sync the version, delete
+   the bundle and stage anna under each other. Now:
+   - **Taken before the git sync**, through the same `scripts/checkout-lock.mjs acquire`, and held to
+     the end. The owner is the PowerShell process (`$PID`) with a run id of its own. A run that finds
+     the lock held stops before `git pull`, `npm ci` or any removal, and the reason comes from
+     `checkout-lock.mjs`. When the holder is the same PowerShell window (an earlier run there did not
+     release it), the script says so.
+   - **The D9 generation works under it.** It is started by the script, so its parent pid is the
+     owner, and `SHVIA_MANIFEST_RUN_ID` names the run for that call only. `release-manifest.mjs`
+     recognises the lock (`heldByParent`) and neither takes nor releases it.
+   - **Released in `finally`** (success, error, Ctrl+C), and only while the lock is still this run's.
+     The release never throws, so the build's own error is the one that surfaces.
+   - **No `--marker`.** The owner is the PowerShell session, whose command line need not name the
+     script, so a live pid alone holds the lock.
+   - **Unchanged:** `build-local.sh`, the hand generation (`npm run release:manifest`) and the lock's
+     rules.
+
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
    (`verify_macos_anna`, next to the `lipo` check). The reuse path passes through it too. It is the second line

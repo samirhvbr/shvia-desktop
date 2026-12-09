@@ -1,5 +1,45 @@
 # Changelog
 
+## 1.46.31 - build-local.ps1 takes the checkout lock before it changes the checkout, and its manifest generation works under it
+
+**Validation pending.** Static review only: no build, test, PowerShell run, installer or Desktop. The scenarios are in
+`.continue/20261209-p1-windows-checkout-lock.md`.
+
+`build-local.sh` takes the checkout lock (`scripts/checkout-lock.mjs`) before `git pull` and holds it to the end
+(1.46.22). `build-local.ps1` did not. Only its D9 step took the lock, inside `release-manifest.mjs`, for the generation
+alone. So two Windows runs on one checkout, or a run and a hand generation, could sync Git, run `npm ci`, sync the
+version, delete the bundle and stage anna under each other. That was P1's remaining gap.
+
+- **`build-local.ps1`.**
+  - New `Enter-CheckoutLock` runs `node scripts/checkout-lock.mjs acquire --mode build` with a run id of its own and
+    `--pid $PID`. It is called right before the git sync, the first step that changes the checkout. A refusal stops
+    the run there: `checkout-lock.mjs` prints who holds the lock and what to do, and the script adds a line when the
+    holder is this same PowerShell window. Nothing was synced, installed or removed.
+  - The rest of the script runs in a `try` whose `finally` calls new `Exit-CheckoutLock`. That function runs
+    `release` with the same run id and pid, so only this run's lock is removed. It never throws, so the build's own
+    error is the one that surfaces.
+  - The D9 call sets `SHVIA_MANIFEST_RUN_ID` to the run id for that call only, and restores it after. The generator
+    is the script's child, so `release-manifest.mjs` recognises its parent's lock (`heldByParent`), and neither takes
+    nor releases it.
+  - No `--marker`: the owner is the PowerShell session, whose command line need not name the script. With a `ps` on
+    PATH, a marker test could judge a live run's lock left behind.
+- **Unchanged:**
+  - `build-local.sh`;
+  - `scripts/checkout-lock.mjs` and `scripts/release-manifest.mjs`;
+  - the hand generation, which still takes the lock itself.
+- **Docs:**
+  - `docs/build.md`, "Since 1.46.31 `build-local.ps1` takes the lock too";
+  - the header of `.continue/estado-atual.md` now describes 1.46.31, with a summary of 1.46.6 to 1.46.31. At 1.46.5
+    it was 26 patches behind, past `prova:doc`'s tolerance of 25.
+
+Checked statically:
+- `git diff --check`;
+- a structural check of the script that does not run it: braces, parentheses and brackets balance outside strings and
+  comments;
+- every function defined before its first call.
+
+`npm run prova:ps1` needs `pwsh`, which this machine lacks (NOT MEASURED); CI runs it.
+
 ## 1.46.30 - A pre-1.8.2 runner's Homebrew "updated" with an incomplete final version is recorded as inconclusive, with no "Codex atualizado" notice
 
 **Functional validation pending.** Static review only: no test, Homebrew, Codex, build or app. The scenarios are in
