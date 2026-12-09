@@ -81,11 +81,14 @@ export function comandoDeAtualizacao({ metodo, ferramenta, ultima }) {
  *   m.existe(caminho)     → whether a file exists
  * Returns the one line the desktop reads: { resultado, atual, ultima?, novo?, metodo, erro? }.
  * `resultado`: em_dia | atualizado | sem_metodo | falhou | sem_codex | consulta_indisponivel | versao_nao_confirmada |
- * versao_recuou.
+ * versao_recuou | comparacao_inconclusiva.
  * `consulta_indisponivel` (1.46.9): the npm registry gave no valid version, so nothing is known about the latest
  * Codex. Nothing is installed, and the desktop records it as a check that could not be made, never as up to date.
  * `versao_nao_confirmada` and `versao_recuou` (runner 1.8.2): after a `brew upgrade` that exited 0, `codex --version`
  * gave no valid version, or an older one than before. Neither is up to date nor updated.
+ * `comparacao_inconclusiva` (runner 1.8.3): after a `brew upgrade` that exited 0, the version is valid (`novo`), but the
+ * one read before it was not a full `X.Y.Z` (`0.171`, `0.171.0-preview`), so it cannot be said to be the same, newer or
+ * older.
  */
 export function atualizarCodex(m, platform = process.platform) {
   const atual = m.versao();
@@ -98,12 +101,18 @@ export function atualizarCodex(m, platform = process.platform) {
     const [cmd, args] = comandoDeAtualizacao({ metodo, ferramenta });
     // One attempt; the version read again after it decides (N5, runner 1.8.2). Until then an exit code of 0 was enough
     // for "em_dia", even when `codex --version` then failed, gave no version, or gave an older one.
+    // Same, newer or older is said only with two valid readings (runner 1.8.3). `codex --version` may answer `0.171`
+    // or `0.171.0-preview` before the upgrade: `maisNova` reads both as 0.171.0, which made `0.171` → `0.171.0` look
+    // up to date, and a preview → release look updated, with nothing proven.
     const r = m.rodar(cmd, args);
     const novo = m.versao();
+    const inicial = versaoValida(atual);
     const confirmada = versaoValida(novo);
-    if (confirmada && maisNova(novo, atual)) return { resultado: "atualizado", atual, novo, metodo };
+    if (inicial && confirmada && maisNova(novo, atual)) return { resultado: "atualizado", atual, novo, metodo };
     if (!r.ok) return { resultado: "falhou", atual, metodo, erro: resumo(r.saida) };
     if (!confirmada) return { resultado: "versao_nao_confirmada", atual, metodo };
+    // The version after is known; the one before was not a full version, so there is nothing to compare it with.
+    if (!inicial) return { resultado: "comparacao_inconclusiva", atual, novo, metodo };
     if (maisNova(atual, novo)) return { resultado: "versao_recuou", atual, novo, metodo };
     return { resultado: "em_dia", atual, metodo };
   }

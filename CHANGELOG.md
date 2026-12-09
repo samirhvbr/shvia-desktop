@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.46.29 - A Homebrew pass states the Codex as the same, newer or older only with two valid readings: an incomplete first one makes the comparison inconclusive
+
+**Functional validation pending.** Static review only: no test, Homebrew, Codex, build or app. The scenarios are in
+`.continue/20261209-n5-homebrew-post-update-version.md`, "Round 3" (17 on).
+
+Before `brew upgrade`, `codex --version` can answer `0.171`, or `0.171.0-preview`. The runner's reading keeps any
+`digits.digits` answer, and `maisNova` reads both as 0.171.0. So `0.171` → `0.171.0` with exit 0 was `em_dia`, and
+`0.171.0-preview` → `0.172.0` was `atualizado`, though neither had two versions to compare.
+
+- **Runner 1.8.3 (`codex-runner/atualizar.mjs`), cask and formula.**
+  - `atualizado` needs both readings valid (`versaoValida`, `X.Y.Z`).
+  - With exit 0, an incomplete first reading and a valid one after answer **`comparacao_inconclusiva`**, with `novo`.
+  - A later reading that is not valid is still `versao_nao_confirmada`.
+  - An exit that is not 0 with no proven advance is still `falhou`.
+  - Two valid readings, `sem_codex` and the npm path are unchanged, and there is still one `brew upgrade`.
+- **App (`src-tauri/src/code_bridge/codex_em_dia.rs`).**
+  - `comparacao_inconclusiva` is a known result. `obtida` keeps the version after; `instalada` keeps the first reading
+    as it came.
+  - Nothing is told: no reading failed, and there is nothing to act on.
+  - New `brew_sem_leitura_inicial_completa` reads an older runner's Homebrew `em_dia`, `atualizado` or `versao_recuou`
+    with an incomplete `atual` the same way. It runs after the 1.46.28 old-runner rule, which keeps a pre-1.8.2
+    `em_dia` as `inconclusivo`.
+- **Unchanged:** the cadence, the deduplication, the reading of old records and the npm flow.
+- **Docs:** ADR-051, "Amendment, 1.46.29 (runner 1.8.3)"; `docs/funcionalidades.md`; `codex-runner/README.md`.
+
+Checked statically:
+- `node --check` on the runner module;
+- `rustfmt --check` on `codex_em_dia.rs`, which adds no deviation to master's copy;
+- `git diff --check`;
+- the read-only rulers.
+
 ## 1.46.28 - A Homebrew "up to date" from a codex-runner older than 1.8.2 is recorded as inconclusive: that runner did not confirm whether the version changed
 
 **Functional validation pending.** Static review only: no test, Homebrew, Codex, build or app. The scenarios are in

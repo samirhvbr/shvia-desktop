@@ -733,6 +733,12 @@ confirmed advance is still `falhou`.
 (it is not replaced while `SHVIA_RUNNERS_AUTO` is off), the app records the result as `inconclusivo` and tells nothing.
 The same line from runner 1.8.2 or later stays `em_dia`.
 
+**1.46.29 — same, newer or older needs two valid readings.** When `codex --version` answered `0.171` or
+`0.171.0-preview` before a `brew upgrade` that exited 0, and a full version after, runner 1.8.3 answers
+`comparacao_inconclusiva`. The app records the version after and tells nothing. Until then that read as up to date or
+updated. Older runners' Homebrew lines with such a first reading are read the same way. A failed `brew upgrade` with no
+proven advance is still `falhou`.
+
 **1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
 wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
 `~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,

@@ -26,6 +26,10 @@ Since 1.8.2, on the Homebrew path, `em_dia` needs the same valid version read ag
 
 An exit that is not 0, with no confirmed advance, still answers `falhou`.
 
+Since 1.8.3, same, newer or older is stated only when both readings are a full `X.Y.Z`. A first reading like `0.171` or
+`0.171.0-preview`, followed by a valid one after a `brew upgrade` that exits 0, answers `comparacao_inconclusiva` with
+`novo`.
+
 No npm dependency: it drives the `codex` CLI the user already has.
 
 ## The agent's plan (1.10.2)

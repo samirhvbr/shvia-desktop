@@ -25,7 +25,11 @@
 //!   that says which. Until 1.46.27 both read as up to date;
 //! - **a runner older than `CODEX_CONFIRMA_BREW_DESDE` answered `em_dia` through Homebrew** (`inconclusivo`, 1.46.28)
 //!   → nothing is told, and the record says the result is inconclusive. That runner answered the same line whether the
-//!   version stayed the same, could not be read after `brew upgrade`, or went back, so the line proves none of them.
+//!   version stayed the same, could not be read after `brew upgrade`, or went back, so the line proves none of them;
+//! - **the version read before `brew upgrade` was not a full `X.Y.Z`** (`0.171`, `0.171.0-preview`) while the one after
+//!   is (`comparacao_inconclusiva`, 1.46.29, runner 1.8.3) → nothing is told, and the record keeps the version after.
+//!   Same, newer or older needs two valid readings. An older runner's Homebrew `em_dia`, `atualizado` or
+//!   `versao_recuou` with an incomplete first reading is read the same way.
 //!
 //! ## The record
 //!
@@ -63,7 +67,8 @@ pub(crate) const REGISTRO: &str = "codex-atualizacao.json";
 /// `resposta_invalida`: it printed a result this app does not know. An app before 1.46.27 records the two Homebrew
 /// results of runner 1.8.2 that way, which is still not up to date. `inconclusivo` (1.46.28) is never a runner's word:
 /// this app gives it to an old runner's Homebrew `em_dia` (`brew_sem_confirmacao_de_runner_antigo`).
-const RESULTADOS: [&str; 9] = [
+/// `comparacao_inconclusiva` (1.46.29) comes from runner 1.8.3, or from `brew_sem_leitura_inicial_completa`.
+const RESULTADOS: [&str; 10] = [
     "em_dia",
     "atualizado",
     "sem_metodo",
@@ -73,6 +78,7 @@ const RESULTADOS: [&str; 9] = [
     "versao_nao_confirmada",
     "versao_recuou",
     "inconclusivo",
+    "comparacao_inconclusiva",
 ];
 
 /// The managers `atualizar.mjs` names.
@@ -122,7 +128,8 @@ pub(crate) struct Tentativa {
     /// The latest version the npm registry answered. Absent on the Homebrew path, where Homebrew decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) consultada: Option<String>,
-    /// The version `codex` answered after an update, or after a `brew upgrade` it went back from (`versao_recuou`).
+    /// The version `codex` answered after an update, after a `brew upgrade` it went back from (`versao_recuou`), or
+    /// after one whose first reading was incomplete (`comparacao_inconclusiva`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) obtida: Option<String>,
 }
@@ -142,9 +149,16 @@ impl Tentativa {
             metodo: l.metodo.as_deref().filter(|m| METODOS.contains(m)).map(str::to_string),
             instalada: versao(&l.atual),
             consultada: versao(&l.ultima),
-            // The version after the command, kept when it is known to differ: newer (`atualizado`) or older
-            // (`versao_recuou`). `versao_nao_confirmada` has none by definition.
-            obtida: if matches!(resultado, "atualizado" | "versao_recuou") { versao(&l.novo) } else { None },
+            // The version after the command, kept when it is known: newer (`atualizado`), older (`versao_recuou`), or
+            // valid with nothing to compare it with (`comparacao_inconclusiva`). `versao_nao_confirmada` has none.
+            obtida: if matches!(
+                resultado,
+                "atualizado" | "versao_recuou" | "comparacao_inconclusiva"
+            ) {
+                versao(&l.novo)
+            } else {
+                None
+            },
         }
     }
 }
@@ -180,6 +194,35 @@ fn brew_sem_confirmacao_de_runner_antigo(mut l: Linha, runner: &str) -> Linha {
     l
 }
 
+/// `X.Y.Z` in digits only: the runner's `versaoValida` (1.46.9). `0.171` and `0.171.0-preview` are not.
+fn versao_completa(v: Option<&str>) -> bool {
+    v.is_some_and(|s| {
+        let partes: Vec<&str> = s.split('.').collect();
+        partes.len() == 3
+            && partes
+                .iter()
+                .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// Same, newer or older needs two valid readings (N5, 1.46.29). Before runner 1.8.3, a Homebrew pass compared the
+/// version read before `brew upgrade` as it was. `0.171` and `0.171.0-preview` both counted as 0.171.0, so `0.171` →
+/// `0.171.0` came back `em_dia`, and a preview → release `atualizado`. Runner 1.8.3 answers `comparacao_inconclusiva`
+/// there. From an older runner, a Homebrew `em_dia`, `atualizado` or `versao_recuou` whose `atual` is not a full
+/// version gets that result here: the version after (`novo`, when sent) is kept, and nothing is told.
+///
+/// It runs after `brew_sem_confirmacao_de_runner_antigo`, so a pre-1.8.2 `em_dia` stays `inconclusivo`. Two valid
+/// readings, `falhou`, `versao_nao_confirmada` and every npm or unmanaged line are read as they were.
+fn brew_sem_leitura_inicial_completa(mut l: Linha) -> Linha {
+    if matches!(l.resultado.as_str(), "em_dia" | "atualizado" | "versao_recuou")
+        && matches!(l.metodo.as_deref(), Some("brew" | "brew-cask"))
+        && !versao_completa(l.atual.as_deref())
+    {
+        l.resultado = "comparacao_inconclusiva".into();
+    }
+    l
+}
+
 /// Everything the pass touches, injected, so the tests drive it without a machine.
 pub(crate) struct Maquina<'a> {
     pub(crate) registro: Option<PathBuf>,
@@ -195,7 +238,9 @@ pub(crate) struct Maquina<'a> {
 /// The notification for a result, and the case it is remembered under when it must not repeat. Up to date, no `codex`
 /// and `consulta_indisponivel` say nothing: a query that could not be made is neither a success nor news to the person.
 /// `inconclusivo` says nothing either (1.46.28). All that is known is that an old runner did not confirm whether the
-/// version changed, and the app replaces its runners at start. The record keeps it.
+/// version changed, and the app replaces its runners at start. The record keeps it. `comparacao_inconclusiva`
+/// (1.46.29) says nothing too: the version after is known and recorded, and only the comparison with an incomplete
+/// first reading could not be made. No reading failed, so no sentence may say one did.
 pub(crate) fn texto(l: &Linha) -> Option<(String, Option<String>)> {
     let atual = l.atual.as_deref().unwrap_or("?");
     match l.resultado.as_str() {
@@ -268,7 +313,8 @@ pub(crate) fn passar_pelo_codex(m: &Maquina) -> Option<Linha> {
             .rev()
             .find_map(|l| serde_json::from_str::<Linha>(l.trim()).ok())
             .map(sem_consulta_de_runner_antigo)
-            .map(|l| brew_sem_confirmacao_de_runner_antigo(l, &runner)),
+            .map(|l| brew_sem_confirmacao_de_runner_antigo(l, &runner))
+            .map(brew_sem_leitura_inicial_completa),
         Err(porque) => Some(Linha {
             resultado: "falhou".into(),
             atual: None,
