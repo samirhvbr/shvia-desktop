@@ -35,6 +35,20 @@ scheme and effective port. Another service on the same hostname does not inherit
   takeover are separate lifecycles. The architecture's persistence table says which state stays
   on this computer and which service owns the rest.
 
+## A Pentest run can take a test context: an instruction file the person attaches (1.47.0)
+
+The Quick start had no way to tell the agent about a test account, a focus or what to leave alone. Now the page asks the
+Desktop to attach an instruction file (`attachPentestContext`): the app opens its own picker, checks the file (regular,
+no symbolic link, UTF-8, not blank, at most 64 KiB) and gives the page only the name, the size and an id for
+`startPentest` or `resumePentest`. At the spawn the app writes one 0600 copy in the run's private folder and passes
+the engine `--instruction-file <copy>`, never the text. The consent names the file and its size, never the text, and says
+the text stays in the test's record on this computer, goes to the model's provider, may be quoted in findings, and that a
+login must be a test account. The same path carries a note before a manual resume; a retest and an automatic resume
+take none. `recursos.pentestContext` (the size limit) tells the page it can offer this. Measured with a scripted model:
+none of the payloads the app sends to the server carries the text, and the text does not widen the network scope.
+Contract, measurement and the engine's resume-note limits: [PENTEST/authorization.md](PENTEST/authorization.md),
+"Test context"; decision in ADR-055. The SHVIA-WEB screen is a separate stage.
+
 ## Up to five assessments at once, and a saved run that cannot be read blocks nothing (1.43.0)
 
 The owner asked on 17/11/2026 for several assessments at the same time ("five simultaneous runs is a reasonable number") and
