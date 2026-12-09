@@ -121,12 +121,131 @@ so none is attached here.
   Linux install and the fallback when the file is unreadable, and buys one rule instead of two.
 
 The small follow-up, separate from this decision, is correcting the stale texts:
-- the module header of `contas_claude.rs` (lines 11–27 still say `aplicar()` can express only
-  one variable);
-- the WEB `claude_accounts_empty` copy.
+- ~~the module header of `contas_claude.rs` (lines 11–27 still say `aplicar()` can express only
+  one variable);~~ **Done on 09/12/2026 in 1.47.1.** See *The module header corrected* below.
+- the WEB `claude_accounts_empty` copy. Still open, in its own SHVIA-WEB front.
 
 If you prefer deletion, ship it together with that WEB copy change, and decide first whether a
 machine with no alias should get a manual-pair path or a documented hand edit.
+
+---
+
+## The module header corrected (09/12/2026, 1.47.1)
+
+> Documentation only, on branch `docs/claude-accounts-header`, from `origin/master` `d7ed0d2` (1.47.0). The code was
+> read, not run. No account was opened, no Keychain or local registry was touched, and no test or build ran.
+
+### The request
+
+Translated from Portuguese:
+
+> On shvia-desktop on samirb3, finish M1's documentation item about the Claude Code accounts.
+>
+> **The header.** Correct the header of `src-tauri/src/contas_claude.rs` so that a contributor understands how the
+> chosen profile reaches the child process. Check `Var`, the reading of the registry, `resolver()` and `aplicar()`.
+> - Explain that `CLAUDE_CONFIG_DIR` selects the whole configuration, and that `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+>   separates the credentials while keeping the configuration shared.
+> - The variable comes from the registered profile. Old entries without `var` use `CLAUDE_CONFIG_DIR`.
+> - Describe how `aplicar()` configures the child process, and check the documentation links.
+>
+> **The record.** Save the request and the answer in English (US) in a new section of
+> `.continue/contas-claude-macos.md`, keeping the historical proposal. Mark the Desktop header item as done. The
+> decision on `semente()` and the WEB `claude_accounts_empty` copy stay in their own fronts.
+>
+> **Delivery.** Use an independent worktree, check whether an equivalent PR exists, and publish a single draft with
+> no labels, following the repository's documentation convention. Static review, link check and `git diff --check`;
+> tests and validation with real accounts are for the batch. Keep the local notes of N5, J5 and #304. Answer in
+> Portuguese with the PR, SHA and record path. No functional change, merge or deploy.
+
+### What was checked
+
+- **No equivalent PR.** The only open PR is Dependabot's #286. #273, which wrote the decision brief above, is merged.
+- **The code, on `origin/master` `d7ed0d2`:**
+  - `Var`: a closed enum of the two names; `de_str()` accepts only those two.
+  - `do_json()`: `var` absent or `null` reads as `Var::ConfigDir`. Any other value that is not one of the two names
+    drops the entry (since 1.39.2).
+  - `resolver()`: returns `None` for `padrao`, an `Alvo { var, dir }` when the directory exists now, and an `Erro`
+    otherwise, with no fallback.
+  - `aplicar()`: `cmd.env(var, dir)` on the one `Command`, and nothing for `None`.
+- **The callers of `aplicar()`:**
+  - the turn (`code_bridge/sessao.rs`), the model list and the Usage read (`code_bridge/motores.rs`) and the login
+    (`code_bridge/login.rs`) build their `Command` with `processo::comando()`, which is `Command::new` and inherits
+    the app's environment;
+  - the subscription token terminal (`code_bridge/assinatura/pty.rs`) calls `env_clear()` and passes a closed list
+    with no `CLAUDE_*` variable;
+  - the Usage read of a credential-only profile also sets `CLAUDE_CONFIG_DIR` to `casa_para_uso()`'s cache home.
+- **The measurements** the header now cites are in `docs/code/CONTAS-CLAUDE.md`:
+  - *🔬 macOS: the variable that separates the owner's accounts is another one*: both variables feed the same
+    credential key, and securestorage wins when both are set;
+  - *The failure of registering a `-cred-` directory as `dir`, corrected*.
+- **The links:**
+  - the four ADRs the header names (ADR-026, ADR-031, ADR-033, ADR-041) are headings in `docs/decisoes.md`, and the
+    header's `../../docs/decisoes.md` resolves from `src-tauri/src/`;
+  - `docs/code/CONTAS-CLAUDE.md`, `.continue/contas-claude-macos.md` and the four `code_bridge/` files it names exist;
+  - its intra-doc links (`Var`, `Alvo`, `Erro`, `PADRAO`, `resolver`, `aplicar`, `casa_para_uso`, `semente`) all
+    name public items of the module. `do_json()`, which is private, is plain code, not a link.
+
+### The answer: what changed
+
+Only the module's top comment, plus the version and the CHANGELOG.
+
+- **«What it is for»** no longer says the child gets «no such variable at all». It now says that the alias never runs
+  and the account was whatever the app's own environment selected.
+- **«How the chosen profile reaches the child process»** is new, in three steps:
+  - the registry entry and its `var` (from the registered profile, never from the page, never guessed; absent means
+    `CLAUDE_CONFIG_DIR`; unknown drops the entry);
+  - `resolver()` (the page's ID to variable plus directory, no fallback, one resolver for the turn, the model list,
+    the Usage read and the login);
+  - `aplicar()` (`Command::env` on one child, one variable, nothing for the default).
+- **«The two variables are not interchangeable»** replaces the section that said only `CLAUDE_CONFIG_DIR` was
+  implemented:
+  - `CLAUDE_CONFIG_DIR` selects the whole configuration home;
+  - `CLAUDE_SECURESTORAGE_CONFIG_DIR` separates only the credentials, with the configuration shared;
+  - how a directory registered under the wrong variable fails on each operating system.
+- **«What `aplicar` does not do»** is new:
+  - it removes nothing, so a `CLAUDE_*` variable the app was launched with passes through to the turn, the model
+    list, the Usage read and the login;
+  - the token terminal clears the environment;
+  - the Usage read of a credential-only profile gets its own home.
+- **The seed** is described as it is: Linux names only, only the default on a Mac. The `semente()` decision is
+  pointed here.
+- **«What a profile is»** now says a label, a variable and a directory, and that on macOS a credential-only
+  profile's directory is only a key string.
+- **Unchanged:** the sections on the closed list of IDs and on discovery, and every line of code.
+- **1.47.1:** `version.md` and its six carriers, synced with `scripts/sync-version.mjs` and checked with
+  `--verificar`; a CHANGELOG entry.
+
+### Seen while reading, left alone
+
+- `code_bridge/sessao.rs`, at the `aplicar()` call, still says the resolver turns the ID «into `CLAUDE_CONFIG_DIR`».
+  It is a stale comment in another file, outside this item.
+- That a `CLAUDE_*` variable inherited by the app reaches most children is documented, not changed. Clearing it
+  would be a functional change, which this delivery excludes.
+
+### Still open, in their own fronts
+
+- **Whether to delete `semente()`:** the decision in the brief above, still the owner's.
+- **The WEB `claude_accounts_empty` copy:** SHVIA-WEB `lang/js/*.php`.
+
+### Checks
+
+- A static review of the diff.
+- The links above.
+- `git diff --check`.
+- `node scripts/sync-version.mjs --verificar`.
+
+Not run: `cargo test`, `cargo doc`, any build, or any check with real accounts. Those are for the batch.
+
+### The answer given
+
+Rendered in English from the Portuguese answer given in the session. The PR number and the published SHA are
+reported in that answer and on the PR, since a file cannot name the commit that contains it.
+
+- **Branch:** `docs/claude-accounts-header`, version 1.47.1, a single draft PR with no labels.
+- **Record:** this section of `.continue/contas-claude-macos.md`.
+- **What changed:** documentation only. The header explains the path registry → `resolver()` → `aplicar()`, what each
+  variable selects, and what `aplicar()` leaves to its callers.
+- **Validation with real accounts:** pending, for the batch.
 
 ---
 
