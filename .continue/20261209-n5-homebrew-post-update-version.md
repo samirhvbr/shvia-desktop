@@ -364,7 +364,7 @@ second argument of `Caso::passar`, and the reply is the JSON line. Run each row 
 - **Commits:**
   - `c663ee7`: "1.46.28 - A Homebrew "up to date" from a codex-runner older than 1.8.2 is recorded as inconclusive…"
     (code, ADR-051, funcionalidades, CHANGELOG, version);
-  - the commit that adds this section;
-  - the commit that adds the PR link.
-- **PR:** see the commit after this section.
+  - `583fc3e`: this section and the index line. It is the PR's opening SHA, `583fc3ed57d2afba41dd32d888ae06f35bfc115e`;
+  - the commit after it: the PR link.
+- **PR:** https://github.com/samirhvbr/shvia-desktop/pull/301, a draft with no labels, land, merge, release or deploy.
 - The functional acceptance stays pending until the batch runs scenarios 1 to 16.
