@@ -22,7 +22,10 @@
 //!   told. Until 1.46.9 this read as up to date;
 //! - **Homebrew exited 0, but the version read again after it is not a valid version** (`versao_nao_confirmada`), or
 //!   **is older than before** (`versao_recuou`) (1.46.27, runner 1.8.2) → a notification once per case, and a record
-//!   that says which. Until 1.46.27 both read as up to date.
+//!   that says which. Until 1.46.27 both read as up to date;
+//! - **a runner older than `CODEX_CONFIRMA_BREW_DESDE` answered `em_dia` through Homebrew** (`inconclusivo`, 1.46.28)
+//!   → nothing is told, and the record says the result is inconclusive. That runner answered the same line whether the
+//!   version stayed the same, could not be read after `brew upgrade`, or went back, so the line proves none of them.
 //!
 //! ## The record
 //!
@@ -44,6 +47,10 @@ use serde::{Deserialize, Serialize};
 /// The first `codex-runner` that answers `--atualizar-codex`.
 pub(crate) const CODEX_ATUALIZA_DESDE: &str = "1.8.0";
 
+/// The first `codex-runner` whose Homebrew `em_dia` means the same valid version was read again after `brew upgrade`
+/// (N5, runner 1.8.2, app 1.46.27). Before it, that line was also the answer to an unreadable or older version.
+pub(crate) const CODEX_CONFIRMA_BREW_DESDE: &str = "1.8.2";
+
 /// At most one pass per this many seconds (20 h: a person who opens the app every morning gets one a day).
 pub(crate) const INTERVALO: u64 = 20 * 60 * 60;
 
@@ -54,8 +61,9 @@ pub(crate) const REGISTRO: &str = "codex-atualizacao.json";
 
 /// The results a pass can record. `sem_resposta`: the runner ran but printed no line this app reads.
 /// `resposta_invalida`: it printed a result this app does not know. An app before 1.46.27 records the two Homebrew
-/// results of runner 1.8.2 that way, which is still not up to date.
-const RESULTADOS: [&str; 8] = [
+/// results of runner 1.8.2 that way, which is still not up to date. `inconclusivo` (1.46.28) is never a runner's word:
+/// this app gives it to an old runner's Homebrew `em_dia` (`brew_sem_confirmacao_de_runner_antigo`).
+const RESULTADOS: [&str; 9] = [
     "em_dia",
     "atualizado",
     "sem_metodo",
@@ -64,6 +72,7 @@ const RESULTADOS: [&str; 8] = [
     "consulta_indisponivel",
     "versao_nao_confirmada",
     "versao_recuou",
+    "inconclusivo",
 ];
 
 /// The managers `atualizar.mjs` names.
@@ -150,6 +159,27 @@ fn sem_consulta_de_runner_antigo(mut l: Linha) -> Linha {
     l
 }
 
+/// A `codex-runner` before `CODEX_CONFIRMA_BREW_DESDE` (1.8.0 and 1.8.1) answered a Homebrew pass (`brew` or
+/// `brew-cask`) with `{"resultado":"em_dia","atual":…,"metodo":…}` in three cases:
+/// - the version stayed the same;
+/// - `codex --version` failed after `brew upgrade`;
+/// - the version went back.
+///
+/// Runner 1.8.2 answers that same line only for the first. Without `novo` the line cannot tell them apart, so what
+/// decides is `runner`, the version of the runner this pass asked, read before it ran. From an older runner the line is
+/// recorded as `inconclusivo`, never as up to date. Every other result, and the `em_dia` of 1.8.2 or later, is read as
+/// it was (N5, 1.46.28).
+fn brew_sem_confirmacao_de_runner_antigo(mut l: Linha, runner: &str) -> Linha {
+    if l.resultado == "em_dia"
+        && matches!(l.metodo.as_deref(), Some("brew" | "brew-cask"))
+        && super::atualizacao::comparar(runner, CODEX_CONFIRMA_BREW_DESDE)
+            == std::cmp::Ordering::Less
+    {
+        l.resultado = "inconclusivo".into();
+    }
+    l
+}
+
 /// Everything the pass touches, injected, so the tests drive it without a machine.
 pub(crate) struct Maquina<'a> {
     pub(crate) registro: Option<PathBuf>,
@@ -164,6 +194,8 @@ pub(crate) struct Maquina<'a> {
 
 /// The notification for a result, and the case it is remembered under when it must not repeat. Up to date, no `codex`
 /// and `consulta_indisponivel` say nothing: a query that could not be made is neither a success nor news to the person.
+/// `inconclusivo` says nothing either (1.46.28). All that is known is that an old runner did not confirm whether the
+/// version changed, and the app replaces its runners at start. The record keeps it.
 pub(crate) fn texto(l: &Linha) -> Option<(String, Option<String>)> {
     let atual = l.atual.as_deref().unwrap_or("?");
     match l.resultado.as_str() {
@@ -235,7 +267,8 @@ pub(crate) fn passar_pelo_codex(m: &Maquina) -> Option<Linha> {
             .lines()
             .rev()
             .find_map(|l| serde_json::from_str::<Linha>(l.trim()).ok())
-            .map(sem_consulta_de_runner_antigo),
+            .map(sem_consulta_de_runner_antigo)
+            .map(|l| brew_sem_confirmacao_de_runner_antigo(l, &runner)),
         Err(porque) => Some(Linha {
             resultado: "falhou".into(),
             atual: None,

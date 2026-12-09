@@ -728,6 +728,11 @@ formula) that exits 0, runner 1.8.2 reads `codex --version` again:
 The last two are recorded as such and told once each, never as up to date or updated. A `brew upgrade` that fails with no
 confirmed advance is still `falhou`.
 
+**1.46.28 — an old runner's Homebrew "up to date" is inconclusive.** A codex-runner before 1.8.2 answered `em_dia` after
+`brew upgrade` whether the version stayed the same, could not be read, or went back. When that runner answered the pass
+(it is not replaced while `SHVIA_RUNNERS_AUTO` is off), the app records the result as `inconclusivo` and tells nothing.
+The same line from runner 1.8.2 or later stays `em_dia`.
+
 **1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
 wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
 `~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,

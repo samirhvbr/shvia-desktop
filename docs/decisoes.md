@@ -3470,6 +3470,29 @@ the one `brew upgrade` decides:
   - the reading of older records;
   - no package manager output in the record.
 
+### Amendment, 1.46.28: an old runner's Homebrew `em_dia` is inconclusive
+
+Runner 1.8.2 answers the Homebrew line `{"resultado":"em_dia","atual":…,"metodo":"brew"|"brew-cask"}` only after it read
+the same valid version again. Runners 1.8.0 and 1.8.1 answered that same line in three cases:
+- the version stayed the same;
+- `codex --version` failed after `brew upgrade`;
+- the version went back.
+
+`novo` is absent in all of them, so the line alone does not say which. An app updated to 1.46.27 can still ask a 1.8.1
+runner: its runners are replaced at start, but not when `SHVIA_RUNNERS_AUTO` is off or the replacement failed.
+
+- **What decides** is the version of the runner the pass asked, read before it ran (`versao_do_runner`). It is compared
+  with `CODEX_CONFIRMA_BREW_DESDE` (1.8.2).
+- **From an older runner,** a Homebrew `em_dia` is recorded as `inconclusivo` (`ultima_tentativa.resultado`, with
+  `metodo` and `instalada`), never as up to date. Nothing is told: all that is known is that the old runner did not
+  confirm whether the version changed, and the person has nothing to do about it. `avisos` is unchanged.
+- **Unchanged:**
+  - from 1.8.2 or later, the same line is `em_dia`;
+  - every other result (`atualizado`, `falhou`, `versao_nao_confirmada`, `versao_recuou`, `sem_metodo`, `sem_codex`,
+    `consulta_indisponivel`) and the npm or unmanaged `em_dia` are read as before;
+  - the 1.46.9 reading of an old runner's npm `em_dia` without `ultima` (`consulta_indisponivel`) still applies;
+  - one pass, the 20-hour cadence, the deduplication and the reading of old records.
+
 ## ADR-052 — The Mac build is universal: one app for Apple Silicon and Intel
 
 - **Date:** 27/11/2026 · **Status:** **Accepted**, by the owner's request in the session: *"Vamos publicar também a versão

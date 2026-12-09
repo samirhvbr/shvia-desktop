@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.46.28 - A Homebrew "up to date" from a codex-runner older than 1.8.2 is recorded as inconclusive: that runner did not confirm whether the version changed
+
+**Functional validation pending.** Static review only: no test, Homebrew, Codex, build or app. The scenarios are in
+`.continue/20261209-n5-homebrew-post-update-version.md`, "Round 2".
+
+1.46.27 (#300) made runner 1.8.2 answer `em_dia` through Homebrew only after it read the same valid version again.
+Runners 1.8.0 and 1.8.1 send that same line (`{"resultado":"em_dia","atual":…,"metodo":"brew"|"brew-cask"}`) in three
+cases:
+- the version stayed the same;
+- the version could not be read after `brew upgrade`;
+- the version went back.
+
+The line carries no `novo` that could tell them apart. The app still recorded it as up to date. An updated app can meet
+such a runner, because runners are not replaced while `SHVIA_RUNNERS_AUTO` is off, or when the replacement failed.
+
+- **`codex_em_dia.rs`:**
+  - new `CODEX_CONFIRMA_BREW_DESDE` (1.8.2);
+  - new `brew_sem_confirmacao_de_runner_antigo`, applied to the line in `passar_pelo_codex`, with the version of the
+    runner the pass asked. From an older runner a Homebrew `em_dia` becomes **`inconclusivo`**;
+  - `inconclusivo` is a known result in `RESULTADOS`, so `ultima_tentativa.resultado` says it, with `metodo` and
+    `instalada`.
+- **Nothing is told:** the only thing known is that the old runner did not confirm whether the version changed.
+  `avisos` is unchanged.
+- **Unchanged:**
+  - the `em_dia` of runner 1.8.2 or later;
+  - every other result;
+  - the npm and unmanaged paths, including the 1.46.9 reading of an old runner's npm `em_dia`;
+  - one attempt per pass;
+  - the 20-hour cadence, the deduplication and the reading of old records.
+
+  The runner itself is not changed (still 1.8.2).
+- **Docs:** ADR-051, "Amendment, 1.46.28"; `docs/funcionalidades.md`.
+
+Checked statically:
+- `rustfmt --check` on `codex_em_dia.rs`, identical to master's copy;
+- `git diff --check`;
+- the read-only rulers.
+
 ## 1.46.27 - The Codex is recorded as up to date after a Homebrew upgrade only when the same version is confirmed: an unknown or older version afterwards has its own result
 
 **Functional validation pending.** Static review only: no test, Homebrew, npm, Codex, build or app. The scenarios are in
