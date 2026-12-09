@@ -12,9 +12,32 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > **Ler primeiro.** Notas de continuidade: o que está **em aberto**. O que já
 > está implementado mora em [`../docs/funcionalidades.md`](../docs/funcionalidades.md),
 > e o porquê das decisões em [`../docs/decisoes.md`](../docs/decisoes.md).
-> Last updated: **05/12/2026** (version 1.46.5). Versions here are integrated into master (`version.md`) unless a
+> Last updated: **09/12/2026** (version 1.46.31). Versions here are integrated into master (`version.md`) unless a
 > line names a platform's package: what each platform has received, and what Anna a package carries, is in *Onde
-> estamos*, 05/12/2026. 1.46.5 = this note, with no code change. 1.46.4 = `browser.read` keeps room for a long page's
+> estamos*, 05/12/2026 (not reviewed since). From 1.46.6 to 1.46.31, all on 07–09/12/2026, the functional validation
+> of each item below is pending unless it says otherwise; the CHANGELOG has the detail and each `.continue/` record the
+> test batch:
+> - **1.46.31** = `build-local.ps1` takes the checkout lock before it changes the checkout (P1;
+>   [20261209-p1-windows-checkout-lock.md](20261209-p1-windows-checkout-lock.md)); this update of the header is part of it.
+> - **1.46.27 to 1.46.30** = N5: after a Homebrew upgrade, «em dia» only with the same version confirmed; an old runner's
+>   Homebrew answers, and an incomplete first or final reading, are inconclusive
+>   ([20261209-n5-homebrew-post-update-version.md](20261209-n5-homebrew-post-update-version.md)).
+> - **1.46.25 and 1.46.26** = J5: the native dialogs' last folder, written under one lock and replaced atomically, with
+>   an existing blank file left as it is ([20261209-j5-last-dialog-folder.md](20261209-j5-last-dialog-folder.md)).
+> - **1.46.24** = the build starts again (the Tauri npm pair back on the crate's 2.12).
+> - **1.46.14 to 1.46.23** = P1: a publish's impact on each platform's updates shown before any upload, the GitHub
+>   Release attachment recovery, and the checkout lock for `build-local.sh` and the hand generation
+>   ([20261207-p1-publish-impact-preview.md](20261207-p1-publish-impact-preview.md)).
+> - **1.46.16** = F07/D22: Code mode's authorized folders and bindings saved for real
+>   ([20261207-f07-folder-grant-persistence.md](20261207-f07-folder-grant-persistence.md)).
+> - **1.46.12 and 1.46.13** = dependency updates (RUSTSEC-2026-0649/0650; Dependabot of 07/12).
+> - **1.46.11** = J5: a `files.pick` that runs out while files are prepared answers only `expirou`.
+> - **1.46.10** = N5: an unanswered npm registry recorded as such, not as up to date.
+> - **1.46.9** = the macOS Diagnostics line on where a shvia:// link goes (J5, open on a Mac).
+> - **1.46.6 to 1.46.8** = the Claude account proposal brief, the 1.11.0–1.12.1 Release asset inventory, and which anna
+>   a new package would take.
+>
+> 1.46.5 = the earlier note of this header, with no code change. 1.46.4 = `browser.read` keeps room for a long page's
 > main content when a menu would fill its 150 elements; functional validation pending. 1.46.3 = the Windows updater rehearsed through the app on a disposable runner with test keys, and an
 > update refused by its signature explained in Portuguese; open: a real Windows machine and a signed installer. 1.46.2 = a
 > fork bomb in any spelling and a write onto a raw disk ask as always cards, so SHVIA-WEB's Approval Full floor sees them.

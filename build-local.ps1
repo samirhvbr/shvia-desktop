@@ -133,6 +133,62 @@ function Invoke-GitSync {
   try { node scripts/git-sync.mjs } finally { $ErrorActionPreference = $prev }
 }
 
+# ── The checkout lock (P1, 1.46.31) ──────────────────────────────────────────
+# build-local.sh takes the checkout lock (scripts/checkout-lock.mjs) before `git pull` and holds it to the end
+# (1.46.22). This script did not: only its D9 step took it, inside release-manifest.mjs, for the generation alone.
+# So two runs on one checkout, or a run and a hand `npm run release:manifest`, could sync Git, run `npm ci`, sync the
+# version, delete the bundle and stage anna under each other. Now:
+#   * the lock is taken through the same command line, with the same rules and refusal, before the first step that
+#     changes the checkout (the git sync), and held to the end. A run that finds it held stops there and says why;
+#   * its owner pid is this PowerShell's $PID. The D9 generation runs as this process's child and is told the run id
+#     in SHVIA_MANIFEST_RUN_ID, so release-manifest.mjs recognises the lock as its parent's (`heldByParent`) and
+#     neither takes nor releases it;
+#   * it is released in `finally` (success, error, Ctrl+C), and only while it is still this run's (`release` checks
+#     the run id and the pid). The release never throws, so the build's own error is the one that surfaces.
+# A window closed mid-run leaves the lock with a pid that is gone: the next run clears it (checkout-lock.mjs).
+$script:LockRunId = 'build-local-ps1-{0}-{1}' -f $PID, [guid]::NewGuid().ToString('N').Substring(0, 12)
+$script:LockHeld = $false
+
+function Enter-CheckoutLock {
+  if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+    throw "node not found: the checkout lock (scripts/checkout-lock.mjs) needs it. Nothing was changed."
+  }
+  $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  try {
+    # The reason of a refusal (who holds the lock, and what to do) is printed by checkout-lock.mjs on stderr.
+    # No --marker, unlike build-local.sh: the owner is this PowerShell, whose command line need not name the script
+    # (an interactive window runs it as `.\build-local.ps1`). With a `ps` on PATH (Git's usr\bin), a marker test would
+    # judge this live run's lock left behind and let another run clear it. Without one, a live pid holds the lock.
+    node scripts/checkout-lock.mjs acquire --mode build --run-id $script:LockRunId --pid $PID
+    $codigo = $LASTEXITCODE
+  } finally { $ErrorActionPreference = $prev }
+  if ($codigo -ne 0) {
+    # The owner pid of a lock taken here is the PowerShell session's: a lock an earlier run in THIS window failed to
+    # release is held by a live pid, and only this window can tell.
+    try {
+      $dono = Get-Content -Raw (Join-Path $PSScriptRoot 'src-tauri\target\.build-local.lock\owner') -ErrorAction Stop | ConvertFrom-Json
+      if ([int]$dono.pid -eq $PID) {
+        Write-Host "    The holder is this PowerShell window itself: an earlier run here did not release the lock." -ForegroundColor Yellow
+        Write-Host "    Run again in a new window, or remove src-tauri\target\.build-local.lock once no build runs here." -ForegroundColor Yellow
+      }
+    } catch {}
+    throw "the checkout lock was not taken (exit $codigo): nothing was synced, installed or removed."
+  }
+  $script:LockHeld = $true
+}
+
+# Releases the lock this run took, never another run's, and never throws.
+function Exit-CheckoutLock {
+  if (-not $script:LockHeld) { return }
+  $script:LockHeld = $false
+  $prev = $ErrorActionPreference; $ErrorActionPreference = "Continue"
+  try {
+    node scripts/checkout-lock.mjs release --run-id $script:LockRunId --pid $PID
+  } catch {
+    Write-Host "    ⚠️ the checkout lock could not be released ($($_.Exception.Message)); a later run clears it once this window is closed." -ForegroundColor Yellow
+  } finally { $ErrorActionPreference = $prev }
+}
+
 # ── What the bundler would only say at the END (1.6.50) ──────────────────────
 # Two failures build-local.sh stops early and this script did not:
 #   * Tauri requires every `bundle.externalBin` file to exist (measured for build-local.sh in
@@ -216,6 +272,11 @@ if ($script:ComUpdater -and -not $script:TemChave) {
     throw "falta a chave do updater (TAURI_SIGNING_PRIVATE_KEY, ou ~\.shvia\updater.key + updater.pass). Sem ela o bundler aborta no FIM do empacotamento. Build de teste, sem artefato de updater: -NoSign."
   }
 }
+
+# Everything from here to the matching `finally` at the end of the script runs under the checkout lock, taken before
+# the first step that changes the checkout. The body is left at its indentation on purpose.
+Enter-CheckoutLock
+try {
 
 Step "[git] sincroniza com o remoto (git pull --ff-only)"
 Invoke-GitSync
@@ -338,9 +399,24 @@ Step "[4/4] assinatura + checksums + release.json (item D9)"
 Invoke-Signing
 # O manifesto vem DEPOIS da assinatura: assinar altera os bytes, então um sha256
 # calculado antes descreveria um arquivo que não existe mais.
-Invoke-Native "release-manifest" { node scripts/release-manifest.mjs }
+# The generator works under this run's lock: it is this process's child, and SHVIA_MANIFEST_RUN_ID names the run
+# (release-manifest.mjs, `heldByParent`). The variable is set for this call only, so it does not stay in the session
+# and make a later hand generation pass for this run.
+$script:RunIdAnterior = $env:SHVIA_MANIFEST_RUN_ID
+$env:SHVIA_MANIFEST_RUN_ID = $script:LockRunId
+try {
+  Invoke-Native "release-manifest" { node scripts/release-manifest.mjs }
+} finally {
+  if ($null -eq $script:RunIdAnterior) { Remove-Item Env:SHVIA_MANIFEST_RUN_ID -ErrorAction SilentlyContinue }
+  else { $env:SHVIA_MANIFEST_RUN_ID = $script:RunIdAnterior }
+}
 
 Write-Host "`n[OK] Instaladores em src-tauri\target\release\bundle\" -ForegroundColor Green
 Get-ChildItem -Recurse src-tauri\target\release\bundle -Include *.msi, *-setup.exe -ErrorAction SilentlyContinue |
   ForEach-Object { Write-Host "    $($_.FullName)" }
 Show-BuildSummary
+
+} finally {
+  # Only this run's lock, and never a throw: an error of the build above stays the one that surfaces.
+  Exit-CheckoutLock
+}
