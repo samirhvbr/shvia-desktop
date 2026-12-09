@@ -3493,6 +3493,35 @@ runner: its runners are replaced at start, but not when `SHVIA_RUNNERS_AUTO` is 
   - the 1.46.9 reading of an old runner's npm `em_dia` without `ultima` (`consulta_indisponivel`) still applies;
   - one pass, the 20-hour cadence, the deduplication and the reading of old records.
 
+### Amendment, 1.46.29 (runner 1.8.3): same, newer or older needs two valid readings
+
+`codex --version` can answer before `brew upgrade` with a version that is not a full `X.Y.Z`: `0.171`, or a suffixed
+`0.171.0-preview`. The runner's `versao()` keeps any answer that starts with `digits.digits`, and `maisNova` reads both
+examples as 0.171.0, dropping the suffix. So `0.171` → `0.171.0` with exit 0 came back `em_dia`, and `0.171.0-preview`
+→ `0.172.0` came back `atualizado`, with nothing proven. Now the Homebrew branch (cask and formula) states a direction
+only when both readings are valid (`versaoValida`):
+
+| Before / after `brew upgrade` | Exit 0 | Exit not 0 |
+|---|---|---|
+| both valid | `em_dia` / `atualizado` / `versao_recuou`, unchanged | `atualizado` if newer, else `falhou`, unchanged |
+| before incomplete, after valid | **`comparacao_inconclusiva`**, with `novo` | `falhou`, unchanged: no advance can be proven |
+| after not valid (whatever before) | `versao_nao_confirmada`, unchanged | `falhou`, unchanged |
+
+- **`comparacao_inconclusiva` keeps what is known.** `ultima_tentativa.obtida` holds the version after, and `instalada`
+  holds the first reading as it came. Nothing is told: no reading failed, so no sentence may say one did, and the
+  person has nothing to act on.
+- **The app reads older runners the same way** (`brew_sem_leitura_inicial_completa`). A Homebrew `em_dia`,
+  `atualizado` or `versao_recuou` whose `atual` is not a full version becomes `comparacao_inconclusiva`, keeping `novo`
+  when one was sent. It runs after the 1.46.28 rule, so a pre-1.8.2 `em_dia` stays `inconclusivo`.
+- **Unchanged:**
+  - two valid readings;
+  - a later reading that is not valid;
+  - a missing Codex (`sem_codex`);
+  - `falhou` without a proven advance;
+  - one `brew upgrade` per pass;
+  - the npm and unmanaged paths;
+  - the cadence, the deduplication and the reading of old records.
+
 ## ADR-052 — The Mac build is universal: one app for Apple Silicon and Intel
 
 - **Date:** 27/11/2026 · **Status:** **Accepted**, by the owner's request in the session: *"Vamos publicar também a versão

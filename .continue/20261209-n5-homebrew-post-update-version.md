@@ -1,8 +1,8 @@
 # N5: after a Homebrew upgrade, "up to date" needs the version confirmed (09/12/2026, 1.46.27)
 
-**Status: open.** Round 1 was merged as 1.46.27 (#300, merge `e0d58cb`, codex-runner 1.8.2). Round 2 (1.46.28, the
-old runner's Homebrew `em_dia`) is in a draft pull request; see "Round 2". The functional acceptance stays open until the
-test batch runs both scripts. This file leaves the queue in the commit that records
+**Status: open.** Round 1 was merged as 1.46.27 (#300, merge `e0d58cb`, codex-runner 1.8.2), and round 2 as 1.46.28
+(#301, merge `747d0d6`). Round 3 (1.46.29, codex-runner 1.8.3, an incomplete first reading) is in a draft pull request;
+see "Round 3". The functional acceptance stays open until the test batch runs scenarios 1 to 30. This file leaves the queue in the commit that records
 that run, not before. The earlier N5 record (`20261205-n5-codex-update-result.md`, 1.46.9/1.46.10, the npm registry
 case) stays as it is.
 
@@ -368,3 +368,164 @@ second argument of `Caso::passar`, and the reply is the JSON line. Run each row 
   - the commit after it: the PR link.
 - **PR:** https://github.com/samirhvbr/shvia-desktop/pull/301, a draft with no labels, land, merge, release or deploy.
 - The functional acceptance stays pending until the batch runs scenarios 1 to 16.
+
+## Round 3 (09/12/2026): same, newer or older needs two valid readings (1.46.29, runner 1.8.3)
+
+### Request (from the owner, translated from Portuguese)
+
+> In shvia-desktop on samirb3, continue N5 with the reading of the initial Codex version on Homebrew. I want the Desktop
+> to say the version stayed the same, went up or went back only when there are two valid readings to compare.
+>
+> **Main case.** Before a `brew upgrade`, `codex --version` returns `0.171`. Afterwards it returns `0.171.0`, and
+> Homebrew exits successfully. Today that can become `em_dia`. Fix it for both formula and cask. Also cover an initial
+> reading with a suffix, such as `0.171.0-preview`: the current comparator drops the suffix and can announce an update
+> it could not prove.
+>
+> Follow the real reading in `codex-runner/codex-runner.mjs`, the decision in `codex-runner/atualizar.mjs` and the
+> record of the last attempt in `src-tauri/src/code_bridge/codex_em_dia.rs`.
+> - When the initial reading is incomplete and the final one valid, record that the comparison was inconclusive. Keep
+>   the known final version, and avoid a message saying the later reading failed.
+> - If Homebrew returns an error and there is no proven advance, keep the failure. Do not add another upgrade attempt.
+>
+> Keep:
+> - the current results for two valid versions, for an invalid later reading and for a missing Codex;
+> - the npm flow;
+> - the compatibility with old runners introduced in #301;
+> - the 20-hour cadence and the deduplication of notices.
+>
+> Start from the updated master. Check for equivalent work and use an independent branch. Keep the J5 worktree.
+>
+> In this record, add "Round 3" with the request, the decision, the response and the batch scenarios from 17 on. Keep
+> scenarios 1 to 16. For each new case, give the two readings, Homebrew's exit, the recorded result and the expected
+> notice.
+>
+> Do only a static review, `node --check` on the changed JS, a formatting check of the touched files and
+> `git diff --check`. Leave writing and running tests, simulators, builds and real use of Homebrew, Codex or the Desktop
+> for the batch.
+>
+> Open a single draft PR, without labels, merge, release or deploy. US English in the repository and on GitHub. Answer
+> in Portuguese with the PR link, the branch, the version, the published SHA and the record's path. The functional
+> acceptance stays pending.
+
+### Response
+
+**Starting point.**
+- Master is `747d0d6` (1.46.28), the merge of #301, with codex-runner 1.8.2.
+- No PR or branch covers this; the only open PR is #286 (Dependabot).
+- The J5 worktree keeps its uncommitted local note. The N5 round 1 and round 2 worktrees are untouched.
+- This round is in `~/x/_wt/SHVIA-DESKTOP/20261209-n5-brew-initial-version`, on branch `fix/n5-brew-initial-version`,
+  from `747d0d6`.
+
+**The real reading, and the cause.**
+1. **`codex-runner.mjs`, `versao()`** runs `codex --version`, takes its last word, and keeps it when it matches
+   `/^\d+\.\d+/`. `0.171`, `0.171.0` and `0.171.0-preview` all pass, and only an empty or non-numeric answer gives
+   `""`. The first reading is `atual`, and `""` there is `sem_codex`.
+2. **`atualizar.mjs`, Homebrew branch, runner 1.8.2.** Only the reading after the upgrade went through `versaoValida`
+   (`X.Y.Z`). The first went straight into `maisNova`, which splits on `.` and takes `parseInt(part) || 0`:
+   - `0.171` → [0, 171], with the missing part read as 0;
+   - `0.171.0-preview` → [0, 171, 0], since `parseInt("0-preview")` is 0.
+
+   So `0.171` → `0.171.0` (exit 0) was neither newer nor older: `em_dia`. `0.171.0-preview` → `0.172.0` was newer:
+   `atualizado`, with the notice «Codex atualizado: 0.171.0-preview → 0.172.0.» and `avisos` cleared. And
+   `0.172.0-preview` → `0.171.0` was `versao_recuou`. None of them had two versions to compare.
+3. **`codex_em_dia.rs`** recorded whatever the runner said. `instalada` keeps the first reading through `versao_limpa`,
+   which accepts `0.171` and `0.171.0-preview` as text but says nothing about completeness.
+
+**Decision.**
+- **Runner 1.8.3** (`codex-runner/atualizar.mjs` lines 104–117; `codex-runner/package.json` 1.8.2 → 1.8.3). With
+  `inicial = versaoValida(atual)` and `confirmada = versaoValida(novo)`, the checks run in this order:
+  1. `inicial && confirmada && maisNova(novo, atual)` → `atualizado` (a proven advance, whatever the exit);
+  2. exit not 0 → `falhou`, unchanged: with an incomplete first reading no advance can be proven;
+  3. `!confirmada` → `versao_nao_confirmada`, unchanged. The later reading did fail, so its message stays true;
+  4. **`!inicial` → `comparacao_inconclusiva`, with `atual` and `novo`.** The version after is known; the one before
+     cannot be compared;
+  5. older → `versao_recuou`, otherwise `em_dia`, both unchanged and now only with two valid readings.
+
+  There is still one `m.rodar` (one `brew upgrade`) and one `m.versao()` after it. `sem_codex` still returns before
+  anything runs.
+- **App** (`src-tauri/src/code_bridge/codex_em_dia.rs`):
+  - **`RESULTADOS`** (lines 71–82) adds `comparacao_inconclusiva`.
+  - **`Tentativa::de`** (lines 151–161) keeps `obtida` for it, so the known final version is recorded. `instalada`
+    keeps the first reading as it came.
+  - **New `versao_completa`** (`X.Y.Z` in digits, the runner's `versaoValida`) and **`brew_sem_leitura_inicial_completa`**
+    (lines 197–224), chained in `passar_pelo_codex` after the 1.46.28 rule (line 317).
+    - A Homebrew `em_dia`, `atualizado` or `versao_recuou` whose `atual` is not complete becomes
+      `comparacao_inconclusiva`. That covers runner 1.8.2, and pre-1.8.2 `atualizado` and `versao_recuou` lines.
+    - A pre-1.8.2 `em_dia` is already `inconclusivo` by then and stays so, which keeps #301.
+    - From runner 1.8.3 on, such lines cannot arrive, so for it the rule is a no-op.
+  - **No notice** (`texto` falls to `_ => None`; its doc comment, lines 241–243, says why). No reading failed, so no
+    sentence may say one did, and there is nothing for the person to do. `avisos` is unchanged, and in particular not
+    cleared, as an `atualizado` would.
+- **Unchanged:**
+  - two valid readings, an invalid later reading, `sem_codex` and `falhou`;
+  - the npm and unmanaged paths;
+  - #301's reading of old runners, and the 1.46.9 npm rule;
+  - one attempt per pass;
+  - the 20-hour cadence, the deduplication and the reading of old records.
+- **Docs:**
+  - ADR-051, "Amendment, 1.46.29 (runner 1.8.3)" (`docs/decisoes.md` line 3496);
+  - `docs/funcionalidades.md` (line 736);
+  - `codex-runner/README.md` (line 29);
+  - CHANGELOG 1.46.29;
+  - the version, 1.46.28 → 1.46.29 in the six carriers.
+
+**Left as it is (outside this round).** The npm path still compares `ultima` with an incomplete `atual` through
+`maisNova`, as asked ("keep the npm flow"). Scenario 30 records what it does today.
+
+**Static checks.**
+- `node --check codex-runner/atualizar.mjs`: ok.
+- **`rustfmt --check --edition 2021` on `codex_em_dia.rs`** shows no deviation that master's copy lacks. The new and
+  changed code is in rustfmt's style, and the old `obtida` line's deviation is gone with it. The remaining deviations
+  are master's own older code.
+- `git diff --check`: clean.
+- **Read-only rulers:** `prova:bump` (the six carriers agree on 1.46.29), `prova:doc`, `prova:guarda` and
+  `prova:tauri-par` pass.
+- **The existing tests, read:**
+  - every `versoes` in `codex-runner/atualizar.test.mjs` is a full version (`0.163.0`, `0.171.0`, `0.164.0`), so none
+    changes;
+  - every `atual` in the Rust tests is full too.
+- **Not run:** any test, `cargo check`, a build, Homebrew, Codex or the app.
+
+### Pending scenarios for the test batch (round 3, from 17)
+
+Scenarios 1 to 16 are kept as they are.
+
+**Runner rows** use the fake machine of `atualizar.test.mjs`, with `versoes: [before, after]`, `ok` and `saida`. Each
+runs twice:
+- cask: `caminho` `/opt/homebrew/Caskroom/codex/<v>/codex`, one `rodados` entry `brew upgrade --cask codex`;
+- formula: `caminho` `/opt/homebrew/Cellar/codex/<v>/bin/codex`, one entry `brew upgrade codex`.
+
+**App rows** use the `Caso` of `codex_em_dia.rs`, with the runner version and the line given.
+
+| # | Readings (before → after) | Homebrew exit | Runner line | Recorded (`ultima_tentativa`) | Notice |
+|---|---|---|---|---|---|
+| 17 | **Main case:** `0.171` → `0.171.0` | 0 | `{resultado: "comparacao_inconclusiva", atual: "0.171", novo: "0.171.0", metodo}` | `comparacao_inconclusiva`, `metodo`, `instalada: 0.171`, `obtida: 0.171.0` | none; `avisos` unchanged |
+| 18 | `0.171.0-preview` → `0.172.0` | 0 | `comparacao_inconclusiva`, `novo: "0.172.0"` (no longer `atualizado`) | `comparacao_inconclusiva`, `instalada: 0.171.0-preview`, `obtida: 0.172.0` | none; no «Codex atualizado», `avisos` not cleared |
+| 19 | `0.171.0-preview` → `0.171.0` | 0 | `comparacao_inconclusiva`, `novo: "0.171.0"` | the same shape, `obtida: 0.171.0` | none |
+| 20 | `0.172.0-preview` → `0.171.0` | 0 | `comparacao_inconclusiva` (no longer `versao_recuou`) | `obtida: 0.171.0` | none (no «voltou» notice) |
+| 21 | `0.171` → `0.171.0` (and `0.171` → `0.172.0`) | not 0, `saida: "Error: …"` | `{resultado: "falhou", atual: "0.171", metodo, erro}` | `falhou`, `instalada: 0.171`; no `erro` stored | «Não consegui atualizar o Codex 0.171 (Error: …). Para atualizar à mão: brew upgrade [--cask] codex», once (`falhou:0.171`) |
+| 22 | `0.171` → `""` (`codex --version` failed) | 0 | `versao_nao_confirmada` (unchanged: the later reading did fail) | `versao_nao_confirmada`, `instalada: 0.171`, no `obtida` | the `nao_confirmada:0.171` notice, once |
+| 23 | `0.171.0-preview` → `0.172` (after not `X.Y.Z`) | 0 | `versao_nao_confirmada` | as 22 | as 22, with `0.171.0-preview` |
+| 24 | Two valid readings: `0.171.0` → `0.171.0`, → `0.172.0`, `0.172.0` → `0.171.0`; and `0.171.0` → `0.172.0` with exit not 0 | 0 (and not 0) | `em_dia`, `atualizado`, `versao_recuou`; `atualizado` (unchanged) | as before | none; «Codex atualizado: …»; the `recuou:` notice; «Codex atualizado: …» |
+| 25 | Codex missing: `""` → — | — (nothing runs) | `{resultado: "sem_codex"}`, `rodados` empty | `sem_codex` | none |
+| 26 | App, **runner 1.8.2** lines: `{"resultado":"em_dia","atual":"0.171","metodo":"brew"}`; `{"resultado":"atualizado","atual":"0.171.0-preview","novo":"0.172.0","metodo":"brew-cask"}`; `{"resultado":"versao_recuou","atual":"0.172.0-preview","novo":"0.171.0","metodo":"brew"}` | as sent | — | `comparacao_inconclusiva` for all three; `obtida` none, `0.172.0`, `0.171.0` | none for all; `avisos` not cleared by the second |
+| 27 | App, **runner 1.8.1**: `em_dia` with `atual: "0.171"`; `atualizado` with `atual: "0.171.0-preview"` | as sent | — | `inconclusivo` (the #301 rule comes first); `comparacao_inconclusiva` with `obtida` | none; none |
+| 28 | **App 1.46.28** (master before this PR) given runner 1.8.3's line from 17 | 0 | — | `resposta_invalida`: still not up to date | none |
+| 29 | Repeated attempt: the line of 17 at `T`, `T + 2 h`, `T + 20 h` | 0 | — | `comparacao_inconclusiva` at `T` and `T + 20 h`; at `T + 2 h` nothing is asked | none at any pass; one `brew upgrade` per pass; `avisos` unchanged |
+| 30 | **npm regression** (unchanged on purpose): npm install, `atual` `0.171`, registry `0.171.0`; and `0.171.0` / `0.171.0`, `""`, `0.172.0` as in 1 to 7 | — | `em_dia` with `ultima` for the first, as today; the rest as in round 1 | as today | as today |
+
+**Also check:**
+- **No sentence in any notice says a reading failed** for 17 to 20.
+- **`codex-atualizacao.json` never holds an `erro` field.**
+- **`instalada` keeps the first reading as it came** (`0.171`, `0.171.0-preview`): `versao_limpa` accepts both.
+
+### Branch and PR
+
+- **Branch:** `fix/n5-brew-initial-version`, from `origin/master` `747d0d6` (1.46.28).
+- **Commits:**
+  - `136c9c0`: "1.46.29 - A Homebrew pass states the Codex as the same, newer or older only with two valid readings…"
+    (runner 1.8.3, app, docs, CHANGELOG, version);
+  - `aa3e986`: this section and the index line. It is the PR's opening SHA, `aa3e9860888f8057d42474d7aaea7d711bd046f9`;
+  - the commit after it: the PR link.
+- **PR:** https://github.com/samirhvbr/shvia-desktop/pull/302, a draft with no labels, land, merge, release or deploy.
+- The functional acceptance stays pending until the batch runs scenarios 1 to 30.
