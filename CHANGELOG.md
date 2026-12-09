@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.47.0 - A Pentest run takes a test context: an instruction file attached through the Desktop's own picker
+
+A Quick start sent only the grant, so the agent knew nothing about a test account, a focus or what to leave alone. The
+owner was running the engine by hand with `--instruction-file` to get around it. Now the person attaches the file in the
+app, and the engine receives it the same way. Decision in ADR-055; contract and measurement in
+`docs/PENTEST/authorization.md`, "Test context".
+
+- **New bridge calls** (account proof, off the UI thread):
+  - `attachPentestContext()` opens a native picker (Markdown or text) and checks the file: regular, not a symbolic link
+    (also refused at the open with `O_NOFOLLOW`), UTF-8, not blank, at most 64 KiB. The source's permissions are not
+    checked. The page gets `{attached, contextId, name, bytes}`, never the text or the path.
+  - `removePentestContext(contextId)` drops one.
+  - `startPentest` and `resumePentest` take an optional `contextId`. The id serves one spawn of the same window, account
+    and origin. Unused attachments are forgotten when their window closes or the app ends; at most eight wait.
+  - `recursos.pentestContext: 65536` tells the page it can offer this, and the limit.
+- **What the engine gets.** After the consent and every other check, the text is written once to
+  `<run>/context/start-<uuid>.md` (or `resume-<uuid>.md`), 0600 in a 0700 folder, created exclusively, and the engine
+  is started with `--instruction-file <copy>`. The text is never an argument, and the app writes it nowhere else: not
+  `runtime.log`, a notification, the recovery descriptor, the outgoing record or a sync payload.
+- **The consent** names the file and its size, never the text. It says the text goes to the agent and the model's
+  provider, stays in the test's record on this computer, may be quoted in findings, and does not widen the scope, and
+  that a login must be a test account. A resume note's line also says when the engine delivers it.
+- **Unchanged:** a resume without a note; a retest, which ignores a `contextId`; an automatic resume, which never carries
+  a note; the engine pin (1.2.58 already accepts `--instruction-file` with `--web-authorization` and `--resume`).
+- **Measured** on the engine source of 1.2.58 with only the authorization fetch replaced, a local scripted model (no paid
+  call), the real sandbox and network guard, and two disposable targets, using the invented marker `SENHA-DE-TESTE-123`:
+  - The marker is in the engine's run record (`run.json`, `coverage.json`, `agents.json`, `agents.db`), in the local
+    viewer, and in the model provider's requests.
+  - It is not in `runtime.log`, `strix.log`, the Markdown report, `result.json`, SARIF, the `history` and
+    `report-export` outputs the sync sends, the activity feed or the PDF.
+  - An instruction naming an unapproved host did not open the network to it.
+  - The controlled (v2) profile keeps the instruction.
+  - A resume without a note keeps the original. A resume note waits in the root agent's queue until a tool drains it,
+    and the engine overwrites `run.json` `instruction` with it. Both are engine behaviors, documented, not changed here.
+- **Tests** (3, in `pentest/context.rs`): the copy is 0600 in 0700 with the same bytes; argv carries the path and never
+  the text, and no scope flag; the consent lines carry name and size only; the file checks (64 KiB exactly accepted,
+  one byte more refused, blank, non-UTF-8, symbolic link, folder, a control character in the name); the id bound to
+  window, account and origin, used once, forgotten with its window. Each of copy mode, text in argv and the window
+  binding was reverted once to see its test fail.
+- **Docs:** `docs/PENTEST/authorization.md` (contract for SHVIA-WEB, measurement table, warnings, no message to a
+  running engine), ADR-055, `docs/funcionalidades.md`, `.continue/estado-atual.md`.
+
 ## 1.46.31 - build-local.ps1 takes the checkout lock before it changes the checkout, and its manifest generation works under it
 
 **Validation pending.** Static review only: no build, test, PowerShell run, installer or Desktop. The scenarios are in
