@@ -3,8 +3,8 @@
 **Status: open.** Round 1 was merged as 1.46.27 (#300, merge `e0d58cb`, codex-runner 1.8.2), and round 2 as 1.46.28
 (#301, merge `747d0d6`). Round 3 (1.46.29, codex-runner 1.8.3, an incomplete first reading) is in a draft pull request;
 see "Round 3". #302 was merged as 1.46.29 (merge `ee1199d`) with round 3 only. Round 4 (an old runner's `atualizado`
-with an incomplete final version) is prepared locally as 1.46.30 on `fix/n5-old-runner-updated-incomplete`, not
-published; see "Round 4". The functional acceptance stays open until the test batch runs scenarios 1 to 44. This file leaves the queue in the commit that records
+with an incomplete final version) is in draft PR #303 as 1.46.30, on `fix/n5-old-runner-updated-incomplete`; see
+"Round 4". The functional acceptance stays open until the test batch runs scenarios 1 to 44. This file leaves the queue in the commit that records
 that run, not before. The earlier N5 record (`20261205-n5-codex-update-result.md`, 1.46.9/1.46.10, the npm registry
 case) stays as it is.
 
@@ -693,4 +693,66 @@ kept.
 - **Not pushed, and no PR opened.** The round authorized a fast-forward on #302 while it was open and a draft. A new
   pull request needs the owner's go.
 - **Kept:** `fix/n5-brew-initial-version`, with `0a3ffe7` and `cbf64ad`, and its worktree; the J5 worktree.
+- The functional acceptance stays pending until the batch runs scenarios 1 to 44.
+
+### Publication (09/12/2026)
+
+#### Request (from the owner, translated from Portuguese)
+
+> I authorize publishing round 4 of N5 in a single new shvia-desktop PR, as a draft and without labels. Use branch
+> `fix/n5-old-runner-updated-incomplete`, in worktree `~/x/_wt/SHVIA-DESKTOP/20261209-n5-old-runner-updated-incomplete`
+> on samirb3. The fix is `b1478b0`, and the record is `dd992f71633c0986d127ccbb25103eeb7d50c14d`.
+>
+> Right before the push, check again master, that 1.46.30 is free, and that no equivalent successor exists. If the base
+> is still `ee1199d` and the version is free, publish the two prepared commits. If the base or the version reservation
+> changed, adapt only what is needed to publish the same delivery. Keep the published 1.46.29 entry, #302's old branch
+> as it is, and the J5 local note.
+>
+> In the description, link #302 and explain round 4's case:
+> - a runner 1.8.1 can send `atualizado` with `atual: "0.171.0"` and `novo: "0.172"` or `"0.172.0-preview"`;
+> - for formula and cask, the Desktop records `inconclusivo`, keeps `instalada`, leaves `obtida` absent and keeps the
+>   earlier notices;
+> - the runner's line does not report Homebrew's exit code.
+>
+> With the real PR number, update the Round 4 section of this record and the index. Keep scenarios 1 to 44 and the
+> round 3 formatting erratum. In the static review, compare the full `rustfmt --check` output with the base and run
+> `git diff --check`; report any new deviation by the part affected.
+>
+> After the last push, check the head on GitHub. Answer in Portuguese with the successor's link, the branch, the base,
+> the version, the final SHA and the record's path. US English in the repository and on GitHub. No fifth functional
+> round, local tests, builds, running Homebrew or the Desktop, land, merge, tag, release or deploy. The functional
+> acceptance stays for the batch.
+
+#### Outcome
+
+- **Checked right before the push:**
+  - `origin/master` was still `ee1199d` (1.46.29);
+  - tag `1.46.30` did not exist;
+  - no PR and no remote branch existed for `fix/n5-old-runner-updated-incomplete`, and the only open PR was #286
+    (Dependabot);
+  - the branch was clean at `dd992f71633c0986d127ccbb25103eeb7d50c14d`, a fast-forward over the base.
+
+  Nothing needed adapting: the two prepared commits were published as they were.
+- **Static review:**
+  - **`rustfmt --check --edition 2021` on `codex_em_dia.rs`, on the full output.** The base's copy (`ee1199d`) has 13
+    hunks and 113 deviation lines; this branch has 12 hunks and 107. Compared as multisets of deviation lines, **none is
+    present only on this branch**. The 6 that are gone are 1.46.29's unwrapped `brew_sem_leitura_inicial_completa`
+    condition, wrapped here. So there is no new deviation to report.
+  - `git diff --check origin/master`: clean.
+  - **The 1.46.29 CHANGELOG entry:** no line removed against the base.
+- **Kept:**
+  - the published 1.46.29 entry;
+  - `fix/n5-brew-initial-version` (local, with `0a3ffe7` and `cbf64ad`);
+  - the J5 worktree's uncommitted note;
+  - scenarios 1 to 44 and the round 3 formatting erratum, all above.
+- **Published:**
+  - **PR:** **https://github.com/samirhvbr/shvia-desktop/pull/303**, against master, linking #302. It is a draft with
+    no labels, land, merge, tag, release or deploy;
+  - **branch:** `fix/n5-old-runner-updated-incomplete`;
+  - **base:** `ee1199d` (1.46.29);
+  - **version:** 1.46.30.
+- **Commits:**
+  - `b1478b0`, the fix;
+  - `dd992f7`, the round 4 record;
+  - the commit that adds this outcome, which is #303's final head, checked on GitHub after its push.
 - The functional acceptance stays pending until the batch runs scenarios 1 to 44.
