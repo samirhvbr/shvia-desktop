@@ -224,7 +224,7 @@ real temporary folders as the remembered `dir`s, since `grava_ultima_pasta` skip
 - **Commits:**
   - `1fc4569`: "1.46.25 - The native dialogs remember each purpose's last folder…" (code, ADR-027, CHANGELOG,
     version);
-  - the commit that adds this record and its index line;
-  - the commit that adds the PR link.
-- **PR:** see the commit after this record.
+  - `8e033db`: this record and its index line;
+  - the commit after it: the PR link.
+- **PR:** https://github.com/samirhvbr/shvia-desktop/pull/298, a draft with no land, merge, release or deploy.
 - The functional acceptance stays open until the batch runs the script above.
