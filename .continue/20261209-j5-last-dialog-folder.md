@@ -1,7 +1,8 @@
 # J5: each native dialog remembers its own last folder, even with two windows at once
 
-**Status: open.** The change is in a draft pull request (version 1.46.25). The functional acceptance stays open until
-the test batch runs the script below. This file leaves the queue in the commit that records that run, not before.
+**Status: open.** Round 1 was merged as 1.46.25 (#298, merge `1bf3e33`). Round 2 (1.46.26) is prepared locally on
+`fix/j5-blank-last-folder`, not published (see "Round 2 → Branch, PR and SHA"). The functional acceptance stays open
+until the test batch runs the script below. This file leaves the queue in the commit that records that run, not before.
 
 ## Request (09/12/2026, from the owner, translated from Portuguese)
 
@@ -101,7 +102,8 @@ and that is aligned now.
   - takes `ULTIMAS_PASTAS`, a new process-wide `Mutex<()>`. A poisoned lock is still taken;
   - reads with the fence's `ler::<MapaDePastas>`:
     - `Valida(m)` → `m`;
-    - `Ausente` or `Vazio` → a new map;
+    - `Ausente` → a new map;
+    - `Vazio` → stop, file left as it is (*corrected in round 2*: round 1 started a new map here);
     - `Invalida` → stop, file left as it is;
     - `SemPermissao` or `Falhou` → stop, file left as it is;
   - inserts the one key;
@@ -138,9 +140,12 @@ by `scripts/sync-version.mjs`.
 3. **The lock covers read, change and write. The dialog itself is never inside it.** It is taken in the callback,
    after the person has chosen, and held for a few milliseconds of disk I/O. Reads (`ultima_pasta`) take no lock:
    with an atomic rename a reader sees the old map or the new one.
-4. **Blank is treated like missing, malformed is left alone.**
-   - A blank file holds nothing to preserve. It is what an earlier version's interrupted `std::fs::write` left, so it
-     starts a map, as the fence does with a blank list.
+4. **Missing starts a map; blank and malformed are left alone.** *Corrected in round 2.* Round 1 said, and coded:
+   "Blank is treated like missing … a blank file holds nothing to preserve … so it starts a map, as the fence does
+   with a blank list."
+   - The owner's rule: an existing blank file is kept byte for byte, and the update stops before the atomic write. See
+     "Round 2" below.
+   - The fence's own contract for its list (`autorizar`, where a blank list starts empty) is separate and unchanged.
    - A malformed, non-object or unreadable file may hold keys this version cannot see, so it is kept as it is, as
      asked. The cost: while it stays malformed, the preference is not saved, and the dialogs open at the system's
      default or at what the file still names.
@@ -208,6 +213,11 @@ real temporary folders as the remembered `dir`s, since `grava_ultima_pasta` skip
 | 8 | Expiry | An agent's `files.pick` with a small `restante`, and the selection confirmed late or prepared past the deadline (the J5 deadline script) | `{erro: …, codigo: "expirou"}`, nothing of the selection | attach: the previous folder. Nothing is written for an expired selection, at any of the three expiry points |
 | 9 | Unmounted folder | Remember `salvar` = a folder on a USB stick or network share, then unmount it (or rename the folder) | — | save: the system's default, not an empty view. `ultima_pasta` returns `None` because `is_dir()` is false. The key stays in the file, and a later save to an existing folder overwrites it |
 
+**Erratum to scenario 5 (round 2).** Its last sentence, "A blank file instead (`""`, `"  \n"`) starts a map: save →
+`dirS`", no longer holds. An existing blank file is left byte for byte, and the next save opens at the system's
+default. The variants, with the missing file and `{}` as positive controls, are under "Round 2 → Scenario 5,
+detailed" below. Scenarios 1 to 4 and 6 to 9 are unchanged.
+
 **Also check:**
 - **The pick-folder moment.** Pick a folder whose authorization fails (e.g. a list that cannot be written, per
   F07/D22). The reply is the authorization error, and the next pick-folder opens at the parent of the folder chosen.
@@ -228,3 +238,173 @@ real temporary folders as the remembered `dir`s, since `grava_ultima_pasta` skip
   - the commit after it: the PR link.
 - **PR:** https://github.com/samirhvbr/shvia-desktop/pull/298, a draft with no land, merge, release or deploy.
 - The functional acceptance stays open until the batch runs the script above.
+
+## Round 2 (09/12/2026): an existing blank file is left byte for byte
+
+### Request (from the owner, translated from Portuguese)
+
+> Continue PR #298 of shvia-desktop, branch `fix/j5-last-dialog-folder`. Do a second round limited to preserving
+> `ultimas-pastas.json` when the file already exists and is empty or blank. The head checked is
+> `65286a71f507e2ca7548efaa06237e7cfa726c70`, version 1.46.25.
+>
+> In `src-tauri/src/code_bridge/dialogos.rs`, adjust `gravar_no_mapa()`. Today `Leitura::Ausente` and `Leitura::Vazio`
+> go into the same branch. Apply this rule:
+> - **Missing:** create the map on the first valid choice.
+> - **A valid JSON object,** including `{}` or an object preceded by a UTF-8 BOM: update only that purpose's key and
+>   keep the others.
+> - **An existing file that is blank** must end the preference update before the atomic write, with the file kept byte
+>   for byte and no temporary created. That covers:
+>   - zero bytes;
+>   - only spaces, tabs or line breaks;
+>   - only a BOM;
+>   - a BOM followed by spaces.
+>
+>   The dialog must finish with its normal result and, on the next opening, use the system's default folder while
+>   there is no valid preference.
+>
+> Apply the rule in the dialogs' writer. The shared reader already gives the needed distinction, and the persistence of
+> folder authorizations has its own contract. Keep the lock that covers read, change and write, and the moments when
+> `arquivos`, `salvar` and `pasta` record the choice. That includes the caller that saves the PDF and shares the
+> `salvar` key.
+>
+> Correct the statement "a missing or blank file starts a map" in the code comment, in ADR-027, in the existing
+> CHANGELOG entry and in the J5 record. Keep the nine planned scenarios. Add an erratum to scenario 5 and detail the
+> variants above. Use the missing file and the `{}` object as positive controls. For each case, give the bytes expected
+> after the operation, the dialog's result and the folder of the next opening.
+>
+> Keep the tests for the batch. This round, do only a static review of the branches and callers, `git diff --check`
+> and the rulers that only read files. Keep compiling, tests, simulators and opening the app for the functional
+> validation.
+>
+> Save the request and the full response in a Round 2 section of this file. Record:
+> - the decision;
+> - the files and lines;
+> - the checks;
+> - the pending scenarios;
+> - the PR, branch and published SHA.
+>
+> Use US English in the repository and answer in Portuguese.
+>
+> Check the remote head again before the push and publish by fast-forward on #298 itself while it is a draft without
+> land. No force-push, merge, release or deploy. The functional acceptance stays pending.
+
+### Response
+
+**Starting point.**
+- #298 at `65286a71f507e2ca7548efaa06237e7cfa726c70`: open, a draft, no labels, mergeable. The local branch was at the
+  same SHA, and the worktree was clean.
+- Master was still `1d09dff` (1.46.24) when the round started, so it was prepared on 1.46.25, as the same delivery.
+- **Changed before the push.** At the remote check that precedes the push, #298 was already merged:
+  - merged by the owner at 10:46:30Z on 09/12, as merge commit `1bf3e33`, with head `65286a71` (round 1);
+  - Release 1.46.25 published at 10:46:44Z;
+  - its branch deleted on the remote.
+
+  The condition for publishing on #298 ("while it is a draft without land") no longer held. A push there would have
+  recreated the deleted branch of a merged PR, so nothing was pushed.
+  - Round 2 was moved to a new local branch from the updated master, `fix/j5-blank-last-folder`, as a new delivery,
+    1.46.26.
+  - The two commits prepared for #298 (`91bca3c`, the change; `c42ab14`, this record) stay on the local
+    `fix/j5-last-dialog-folder`.
+
+**Decision.**
+- In `gravar_no_mapa`, `Leitura::Ausente` still starts a map.
+- `Leitura::Vazio` now returns early: `Err("blank file; left as it is")`.
+  - That is before `mapa.insert`, before the serialization and before `gravar_atomico`, so the file is not opened for
+    writing, renamed or touched, and no `.ultimas-pastas.json.<uuid>.tmp` is created.
+  - `grava_ultima_pasta` prints its one stderr line and returns. The dialog's answer, already decided by the caller,
+    is unchanged.
+- **The rule lives in the dialogs' writer only.** The shared reader `ler` (`cerca/persistencia.rs`) already returns
+  `Vazio` for all four blank shapes:
+  - it strips one UTF-8 BOM (`EF BB BF`), then checks `bytes.iter().all(u8::is_ascii_whitespace)`. That is true for
+    zero bytes, spaces, tabs, `\n`, `\r` and form feed;
+  - a BOM followed by an object parses as `Valida`, and `{}` as `Valida` of an empty map;
+  - the fence's own handling of a blank list (`autorizar` starts it empty) is its contract and is not touched.
+- **The reader needed no change.** `ultima_pasta` already answers `None` for anything but `Valida`, so a blank file
+  opens every dialog at the system's default until a valid preference exists.
+- **Unchanged:**
+  - the lock (`ULTIMAS_PASTAS`, taken before the read and held to the end of the write);
+  - the four callers and their moments: `arquivos` after the success reply; `salvar` after the file is written,
+    `saveFile` and the pentest PDF alike; `pasta`'s parent before the authorization.
+- **A note on the rewrite's bytes.** `serde_json` here is built without `preserve_order` (checked with
+  `cargo tree --offline -e features -i serde_json`, a metadata query, nothing compiled). So `serde_json::Map` is
+  ordered, and `to_string_pretty` writes:
+  - the keys in alphabetical order;
+  - a two-space indent;
+  - no BOM;
+  - no final newline.
+
+  A BOM in front of a valid object is therefore not written back. The keys are, which is what this preference needs.
+  Round 1 already wrote this way.
+
+**Files and lines (after this round):**
+
+| File | Lines | Change |
+|---|---|---|
+| `src-tauri/src/code_bridge/dialogos.rs` | 159–172 | `gravar_no_mapa`'s doc comment: a missing file starts a map; a valid map (`{}` and BOM included) gets the key; an existing blank file is left byte for byte, with no temporary, and the default folder until a valid preference exists |
+| `src-tauri/src/code_bridge/dialogos.rs` | 181–183 | `Leitura::Ausente => MapaDePastas::new()`; `Leitura::Vazio => return Err("blank file; left as it is".into())`, with a one-line comment |
+| `docs/decisoes.md` | 1553–1562 | ADR-027 "Two windows, one file": the missing / valid / blank / malformed rule, and a note that the first version of the paragraph said otherwise |
+| `CHANGELOG.md` | 3–33 | A new **1.46.26** entry with this change. It names the error in the 1.46.25 entry, "A missing or blank file starts a map", which is kept as it was published with Release 1.46.25: published release notes are not rewritten |
+| `.continue/20261209-j5-last-dialog-folder.md` | the Change list, decision 4, the erratum after the script, this section | the statement corrected in place, marked "corrected in round 2", and the erratum to scenario 5 |
+
+**Static review.**
+- **The branches of `gravar_no_mapa`** (`Valida`, `Ausente`, `Vazio`, `Invalida`, `SemPermissao | Falhou`) are
+  exhaustive. Only `Valida` and `Ausente` reach `insert` and `gravar_atomico`.
+- **The lock** is taken on the function's first line and dropped at its end, so the early returns release it too.
+- **The callers have no change since `65286a71`** (`git diff 65286a71` on `report_pdf.rs` is empty, and the
+  `dialogos.rs` hunks are only the two above):
+  - `pick_files_titulo`, `save_file`, `pick_folder` and `pentest/report_pdf.rs` call `grava_ultima_pasta` at the same
+    points;
+  - none of them reads its result, which is `()`.
+- `git diff --check`: clean.
+- **`rustfmt --emit stdout` parses the file** (exit 0), as a parse check only. The new code is within 100 columns.
+- **Read-only rulers:**
+  - `node scripts/sync-version.mjs --verificar` (`prova:bump`): the 6 carriers and `version.md` agree on 1.46.26;
+  - `prova:doc`, `prova:guarda` and `prova:tauri-par` pass.
+- **Not run:** `cargo check` or test, clippy, any build, simulator or the app.
+
+### Scenario 5, detailed (supersedes its last sentence)
+
+**Setup:**
+- the operation is a successful save to the folder `dirS`. The same holds for a successful attachment (`arquivos`) or
+  folder pick (`pasta`);
+- `<dirA>` and `<dirS>` stand for the folders' paths as JSON strings;
+- "default" is the system's default folder of the dialog;
+- after the operation, check the file's bytes (`xxd`), its modification time and inode, and that no
+  `.ultimas-pastas.json.*.tmp` exists.
+
+| Case | File before (bytes) | File after (bytes) | Dialog's result | Next save opens at | stderr |
+|---|---|---|---|---|---|
+| C1, control: missing | no file | `{\n  "salvar": "<dirS>"\n}` (new file) | `saved: true`, with the path | `dirS` | — |
+| C2, control: `{}` | `{}` | `{\n  "salvar": "<dirS>"\n}` | `saved: true` | `dirS` | — |
+| C3: BOM + object | `EF BB BF` `{"arquivos":"<dirA>"}` | `{\n  "arquivos": "<dirA>",\n  "salvar": "<dirS>"\n}`: both keys, BOM not written back | `saved: true` | `dirS`; the next attachment opens at `dirA` | — |
+| 5a: zero bytes | (empty) | unchanged: 0 bytes, same mtime and inode, no temporary | `saved: true` | default | `last-folder preference 'salvar' not saved: blank file; left as it is` |
+| 5b: blanks only | e.g. `20 09 0A 0D 0A` (space, tab, LF, CR LF) | unchanged, byte for byte | `saved: true` | default | the same line |
+| 5c: lone BOM | `EF BB BF` | unchanged: 3 bytes | `saved: true` | default | the same line |
+| 5d: BOM + blanks | `EF BB BF 20 20 0A` | unchanged | `saved: true` | default | the same line |
+| 5e: malformed (round 1) | `{"arquivos": "/a",` | unchanged | `saved: true` | default (the file is not a valid map) | `… not a JSON object; left as it is` |
+| 5f: not an object (round 1) | `[1,2]` | unchanged | `saved: true` | default | the same line as 5e |
+
+**Also:**
+- **In 5a to 5d, every dialog opens at the default,** not only the save. That holds until the file holds a valid
+  object, for example after a person or a later version replaces it, or deletes it, which makes C1 apply.
+- **The same blank cases with an attachment or a folder pick:**
+  - the attachment is still sent (`files`);
+  - the folder pick still answers its authorization result;
+  - the file is unchanged.
+- **The pentest PDF** (`salvar`): the same row results as `saveFile`.
+
+Scenarios 1 to 4 and 6 to 9 are unchanged. Scenario 4 (first write) is C1.
+
+### Branch, PR and SHA
+
+- **#298:** merged as 1.46.25 (merge `1bf3e33`, head `65286a71`, Release 1.46.25), so nothing could be published on
+  it.
+- **Successor, local only:** `fix/j5-blank-last-folder` (worktree `~/x/_wt/SHVIA-DESKTOP/20261209-j5-blank-last-folder`),
+  from `origin/master` `1bf3e33`.
+  - `b2509bb`: "1.46.26 - An existing blank ultimas-pastas.json is left byte for byte…" (code, ADR-027, the 1.46.26
+    CHANGELOG entry, version). It is `91bca3c`'s change with the version moved to 1.46.26.
+  - The commit that adds this section and the index line.
+- **Not pushed, and no PR opened.** The round's authorization covered a fast-forward on #298 while it was a draft
+  without land. A new pull request needs the owner's go.
+- **Kept:** the branch `fix/j5-last-dialog-folder`, with `91bca3c` and `c42ab14`, and its worktree.
+- The functional acceptance stays pending for the batch.
