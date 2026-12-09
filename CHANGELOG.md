@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.46.30 - A pre-1.8.2 runner's Homebrew "updated" with an incomplete final version is recorded as inconclusive, with no "Codex atualizado" notice
+
+**Functional validation pending.** Static review only: no test, Homebrew, Codex, build or app. The scenarios are in
+`.continue/20261209-n5-homebrew-post-update-version.md`, "Round 4" (31 to 44).
+
+Runners before 1.8.2 answered `atualizado` on the Homebrew path whenever `novo`, read as `digits.digits`, compared
+higher. So `{"resultado":"atualizado","atual":"0.171.0","novo":"0.172","metodo":"brew-cask"}`, or with `novo`
+`0.172.0-preview`, made the app tell «Codex atualizado» and record that unfinished version as `obtida`. The line carries
+no Homebrew exit code. 1.46.29 handled an incomplete first reading, but not an incomplete final one.
+
+- **`codex_em_dia.rs`.** The 1.46.28 old-runner rule (`brew_sem_confirmacao_de_runner_antigo`) also takes a `brew` or
+  `brew-cask` `atualizado` whose `novo` is not a full `X.Y.Z` (`versao_completa`), from a runner older than 1.8.2. It
+  becomes `inconclusivo`, reused as is:
+  - `instalada` is kept, and there is no `obtida`;
+  - nothing is told, and `avisos` is not cleared;
+  - it is not `falhou`, since the line has no exit code.
+- **Unchanged:**
+  - `0.171.0` → `0.172.0` stays `atualizado`, with its notice;
+  - #301's `em_dia` rule;
+  - every runner 1.8.2 and 1.8.3 line;
+  - the npm and unmanaged paths;
+  - the cadence.
+
+  No new version read, no other upgrade, and the runner is not touched (1.8.3).
+- **Formatting.** `brew_sem_leitura_inicial_completa`'s condition (1.46.29) is wrapped as rustfmt asks. The 1.46.29
+  check missed it.
+- **Docs:** ADR-051, "Amendment, 1.46.30"; `docs/funcionalidades.md`.
+
+Checked statically:
+- `rustfmt --check` on `codex_em_dia.rs`: no deviation absent from master's copy, compared line by line;
+- `git diff --check`;
+- the read-only rulers.
+
 ## 1.46.29 - A Homebrew pass states the Codex as the same, newer or older only with two valid readings: an incomplete first one makes the comparison inconclusive
 
 **Functional validation pending.** Static review only: no test, Homebrew, Codex, build or app. The scenarios are in

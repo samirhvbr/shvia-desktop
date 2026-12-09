@@ -3522,6 +3522,19 @@ only when both readings are valid (`versaoValida`):
   - the npm and unmanaged paths;
   - the cadence, the deduplication and the reading of old records.
 
+### Amendment, 1.46.30: an old runner's `atualizado` with an incomplete final version
+
+Runners before 1.8.2 answered `atualizado` whenever `novo`, read as `digits.digits`, compared higher. So `0.171.0` →
+`0.172` or `0.172.0-preview` came back `atualizado`, and «Codex atualizado» was told.
+
+The 1.46.28 rule for those runners (`brew_sem_confirmacao_de_runner_antigo`) now covers this line too. A Homebrew
+`atualizado` whose `novo` is not a full `X.Y.Z` is recorded as `inconclusivo`:
+- `instalada` is kept, and there is no `obtida`;
+- nothing is told, and `avisos` is not cleared;
+- it is not `falhou` either, because the line carries no exit code.
+
+A full `novo` (`0.171.0` → `0.172.0`) stays `atualizado`. Runner 1.8.2 and later never send such a line.
+
 ## ADR-052 — The Mac build is universal: one app for Apple Silicon and Intel
 
 - **Date:** 27/11/2026 · **Status:** **Accepted**, by the owner's request in the session: *"Vamos publicar também a versão

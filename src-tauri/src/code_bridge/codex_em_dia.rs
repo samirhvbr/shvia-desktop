@@ -25,7 +25,9 @@
 //!   that says which. Until 1.46.27 both read as up to date;
 //! - **a runner older than `CODEX_CONFIRMA_BREW_DESDE` answered `em_dia` through Homebrew** (`inconclusivo`, 1.46.28)
 //!   → nothing is told, and the record says the result is inconclusive. That runner answered the same line whether the
-//!   version stayed the same, could not be read after `brew upgrade`, or went back, so the line proves none of them;
+//!   version stayed the same, could not be read after `brew upgrade`, or went back, so the line proves none of them.
+//!   Their Homebrew `atualizado` with a `novo` that is not a full `X.Y.Z` (`0.172`, `0.172.0-preview`) is read the same
+//!   way (1.46.30): no «Codex atualizado», no `obtida`, and not `falhou`;
 //! - **the version read before `brew upgrade` was not a full `X.Y.Z`** (`0.171`, `0.171.0-preview`) while the one after
 //!   is (`comparacao_inconclusiva`, 1.46.29, runner 1.8.3) → nothing is told, and the record keeps the version after.
 //!   Same, newer or older needs two valid readings. An older runner's Homebrew `em_dia`, `atualizado` or
@@ -183,8 +185,23 @@ fn sem_consulta_de_runner_antigo(mut l: Linha) -> Linha {
 /// decides is `runner`, the version of the runner this pass asked, read before it ran. From an older runner the line is
 /// recorded as `inconclusivo`, never as up to date. Every other result, and the `em_dia` of 1.8.2 or later, is read as
 /// it was (N5, 1.46.28).
+///
+/// The same runners answered `atualizado` whenever `novo`, read as `digits.digits`, compared higher. So `0.171.0` →
+/// `0.172` or `0.172.0-preview` came back `atualizado`, and «Codex atualizado» was told with a final version that is not
+/// a full one. Runner 1.8.2 sends `atualizado` only with a full `novo`. From an older runner, a Homebrew `atualizado`
+/// whose `novo` is not a full version is `inconclusivo` too (1.46.30):
+/// - `instalada` is kept, and there is no `obtida`;
+/// - nothing is told, and `avisos` is not cleared;
+/// - it is not `falhou` either, since the line carries no exit code.
+///
+/// A full `novo` (`0.171.0` → `0.172.0`) stays `atualizado`.
 fn brew_sem_confirmacao_de_runner_antigo(mut l: Linha, runner: &str) -> Linha {
-    if l.resultado == "em_dia"
+    let sem_confirmacao = match l.resultado.as_str() {
+        "em_dia" => true,
+        "atualizado" => !versao_completa(l.novo.as_deref()),
+        _ => false,
+    };
+    if sem_confirmacao
         && matches!(l.metodo.as_deref(), Some("brew" | "brew-cask"))
         && super::atualizacao::comparar(runner, CODEX_CONFIRMA_BREW_DESDE)
             == std::cmp::Ordering::Less
@@ -211,11 +228,14 @@ fn versao_completa(v: Option<&str>) -> bool {
 /// there. From an older runner, a Homebrew `em_dia`, `atualizado` or `versao_recuou` whose `atual` is not a full
 /// version gets that result here: the version after (`novo`, when sent) is kept, and nothing is told.
 ///
-/// It runs after `brew_sem_confirmacao_de_runner_antigo`, so a pre-1.8.2 `em_dia` stays `inconclusivo`. Two valid
-/// readings, `falhou`, `versao_nao_confirmada` and every npm or unmanaged line are read as they were.
+/// It runs after `brew_sem_confirmacao_de_runner_antigo`, so a pre-1.8.2 `em_dia`, or `atualizado` with an incomplete
+/// `novo`, stays `inconclusivo`. Two valid readings, `falhou`, `versao_nao_confirmada` and every npm or unmanaged line
+/// are read as they were.
 fn brew_sem_leitura_inicial_completa(mut l: Linha) -> Linha {
-    if matches!(l.resultado.as_str(), "em_dia" | "atualizado" | "versao_recuou")
-        && matches!(l.metodo.as_deref(), Some("brew" | "brew-cask"))
+    if matches!(
+        l.resultado.as_str(),
+        "em_dia" | "atualizado" | "versao_recuou"
+    ) && matches!(l.metodo.as_deref(), Some("brew" | "brew-cask"))
         && !versao_completa(l.atual.as_deref())
     {
         l.resultado = "comparacao_inconclusiva".into();
