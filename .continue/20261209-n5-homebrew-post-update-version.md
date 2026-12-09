@@ -1,7 +1,8 @@
 # N5: after a Homebrew upgrade, "up to date" needs the version confirmed (09/12/2026, 1.46.27)
 
-**Status: open.** The change is in a draft pull request (version 1.46.27, codex-runner 1.8.2). The functional
-acceptance stays open until the test batch runs the script below. This file leaves the queue in the commit that records
+**Status: open.** Round 1 was merged as 1.46.27 (#300, merge `e0d58cb`, codex-runner 1.8.2). Round 2 (1.46.28, the
+old runner's Homebrew `em_dia`) is in a draft pull request; see "Round 2". The functional acceptance stays open until the
+test batch runs both scripts. This file leaves the queue in the commit that records
 that run, not before. The earlier N5 record (`20261205-n5-codex-update-result.md`, 1.46.9/1.46.10, the npm registry
 case) stays as it is.
 
@@ -227,3 +228,143 @@ notification. Each Homebrew row runs twice, for cask and formula:
   - the commit after it: the PR link.
 - **PR:** https://github.com/samirhvbr/shvia-desktop/pull/300, a draft with no labels, land, merge, release or deploy.
 - The functional acceptance stays pending until the test batch runs the scenarios above.
+
+## Round 2 (09/12/2026): an old runner's Homebrew `em_dia` is inconclusive (1.46.28)
+
+### Request (from the owner, translated from Portuguese)
+
+> In shvia-desktop on samirb3, continue N5 with the case of an updated Desktop that still has an old Homebrew runner
+> installed. #300 already brought in runner 1.8.2. Check master, and whether a PR already exists for this slice, before
+> opening an independent branch.
+>
+> Fix how the Desktop reads the result:
+> - with runner 1.8.1, both `brew` and `brew-cask` can return `em_dia` in three situations: the version stayed the
+>   same, the read after the upgrade failed, or the version went back;
+> - runner 1.8.2 can return the same JSON after it confirmed the version stayed the same;
+> - the absence of `novo` does not tell these cases apart.
+>
+> Follow the attempt's path in `src-tauri/src/code_bridge/codex_em_dia.rs`. Use the version of the runner that answered
+> the attempt and the reported method. For a compatible old runner that returned that ambiguous `em_dia` through
+> Homebrew, record an inconclusive result. If there is a notice, explain only what we know: the old runner did not
+> confirm whether the version changed. Keep the legitimate `em_dia` of 1.8.2 or later, and the reading of the other
+> results.
+>
+> Keep a single update attempt, the 20-hour cadence, the deduplication of notices, the npm flow and the reading of old
+> records. Keep the worktree of #299 and its local J5 note.
+>
+> For the batch, add the decisive case: the same `em_dia` JSON, received from runners 1.8.1 and 1.8.2, must give
+> "inconclusive" and "up to date" respectively. Cover formula and cask, a repeated attempt and the npm regression. Keep
+> the seven earlier scenarios. This round, do only a static review, the relevant formatting and `git diff --check`.
+> Leave tests, simulators, builds and running Homebrew, Codex or the Desktop for the batch.
+>
+> Open a single draft PR, without labels, merge, release or deploy. Save the request and the full response in this file,
+> in a new section, with:
+> - the decision;
+> - the checks;
+> - the pending scenarios;
+> - the PR link.
+>
+> US English in the repository and on GitHub. Answer in Portuguese with the PR, the branch, the published SHA and the
+> record's path. The functional acceptance stays pending.
+
+### Response
+
+**Starting point.**
+- Master is `e0d58cb` (1.46.27), the merge of #300, with codex-runner 1.8.2.
+- No PR exists for this slice. The only open PR is #286 (Dependabot).
+- **Worktrees:**
+  - the J5 worktree (`20261209-j5-blank-last-folder`) still holds its uncommitted local note;
+  - the round 1 worktree (`20261209-n5-homebrew-post-update-version`) is untouched;
+  - this round is in `~/x/_wt/SHVIA-DESKTOP/20261209-n5-old-runner-brew-inconclusive`, on branch
+    `fix/n5-old-runner-brew-inconclusive`, from `e0d58cb`.
+
+**The path.**
+- `passar_pelo_codex` reads the installed runner's version (`runner = (m.versao_do_runner)()?`) before it asks
+  anything. It returns early for a runner older than `CODEX_ATUALIZA_DESDE` (1.8.0).
+- It runs the runner once and takes the last JSON line it can read as `Linha`.
+- That line went through `sem_consulta_de_runner_antigo` (1.46.9, npm and unmanaged only), then to
+  `Tentativa::de` (the record) and `texto` (the notice).
+- A Homebrew `em_dia` from 1.8.0 or 1.8.1 therefore reached the record as `em_dia`.
+
+**Decision.**
+- **What decides is the runner's version, `runner`,** read before this same pass asked it, and the reported `metodo`.
+  The line itself cannot: `{"resultado":"em_dia","atual":…,"metodo":…}` is byte-identical from both runners.
+- **New `CODEX_CONFIRMA_BREW_DESDE = "1.8.2"`** (`codex_em_dia.rs` line 52), the first runner whose Homebrew `em_dia`
+  is confirmed.
+- **New `brew_sem_confirmacao_de_runner_antigo(l, runner)`** (lines 162–181). When `resultado == "em_dia"`, `metodo` is
+  `brew` or `brew-cask`, and `comparar(runner, "1.8.2")` is `Less`, the result becomes **`inconclusivo`**.
+  - Runners below 1.8.0 are never asked, so in practice this means 1.8.0 and 1.8.1.
+  - It is chained after `sem_consulta_de_runner_antigo` in `passar_pelo_codex` (line 271). The two never apply to the
+    same line, since one needs npm or unmanaged and the other Homebrew.
+- **`inconclusivo` is a known result** in `RESULTADOS` (lines 66–76), so `ultima_tentativa` records it with `metodo`
+  and `instalada`. There is no `consultada` (none on Homebrew) and no `obtida` (only `atualizado` and `versao_recuou`
+  have one).
+- **No notice** (`texto` falls to `_ => None`; the doc comment, lines 195–198, says why).
+  - All that is known is that the old runner did not confirm whether the version changed. That is not news the person
+    can act on, and the app replaces its runners at start.
+  - Telling it once per installed version would mostly repeat for a Codex that is in fact current.
+  - `avisos` is unchanged.
+- **Unchanged:**
+  - the runner (1.8.2), so there is still one `brew upgrade` per pass;
+  - the 20-hour cadence;
+  - the deduplication;
+  - the npm and unmanaged paths;
+  - every other result, from any runner;
+  - the reading of records written before.
+- **Docs:**
+  - ADR-051, "Amendment, 1.46.28" (`docs/decisoes.md` line 3473);
+  - `docs/funcionalidades.md` (line 731);
+  - CHANGELOG 1.46.28;
+  - the version, 1.46.27 → 1.46.28 in the six carriers.
+
+**When it happens.** An app at 1.46.27 or later installs its own runner (1.8.2) at start, before this pass, whenever the
+installed one is older or its files differ. A 1.8.1 runner answers the pass only when that did not happen:
+- `SHVIA_RUNNERS_AUTO` is off;
+- or the replacement failed and the old runner was kept (1.38.13).
+
+**Static checks.**
+- `git diff --check`: clean.
+- **`rustfmt --check --edition 2021` on `codex_em_dia.rs`:** the deviations are identical to master's copy (113 lines,
+  all older code). The new condition was wrapped as rustfmt asks, so this round adds none.
+- **Read-only rulers:** `prova:bump` (the six carriers agree on 1.46.28), `prova:doc`, `prova:guarda` and
+  `prova:tauri-par` pass.
+- **The existing Rust tests in `codex_em_dia.rs`, read:** the one `em_dia` line they feed (line 361) comes from runner
+  "1.8.0" with no `metodo`. It is not Homebrew, so it stays `em_dia` and silent. Nothing in `atualizar.test.mjs`
+  changes, because the runner is unchanged.
+- **Not run:** any test, `cargo check`, a build, Homebrew, Codex or the app.
+
+### Pending scenarios for the test batch (round 2)
+
+The seven scenarios of round 1 are kept as they are. Drive these with the `Caso` of `codex_em_dia.rs`. `runner` is the
+second argument of `Caso::passar`, and the reply is the JSON line. Run each row for `"metodo":"brew"` and for
+`"metodo":"brew-cask"`.
+
+| # | Case | Runner | Runner line | Record (`ultima_tentativa`) | Notice |
+|---|---|---|---|---|---|
+| 8 | **The decisive case**, old runner | `1.8.1` | `{"resultado":"em_dia","atual":"0.171.0","metodo":"brew"}` | `resultado: inconclusivo`, `metodo: brew`, `instalada: 0.171.0`; no `consultada`, no `obtida` | none; `avisos` unchanged |
+| 9 | **The decisive case**, new runner | `1.8.2` | the same bytes as 8 | `resultado: em_dia`, `metodo: brew`, `instalada: 0.171.0` | none |
+| 10 | Older compatible runner | `1.8.0` | the same as 8 | `inconclusivo`, as 8 | none |
+| 11 | Later runner | `1.9.0` (or `1.10.0`: compared by number) | the same as 8 | `em_dia`, as 9 | none |
+| 12 | Repeated attempt | `1.8.1`, the line of 8, passes at `T`, `T + 2 h` and `T + 20 h` | the same | at `T` and `T + 20 h`: `inconclusivo`, `em` the time of each; at `T + 2 h` nothing is asked (cadence) | none at any pass; `avisos` the same after each; `atualizar` called twice, one `brew upgrade` each |
+| 13 | Other results from an old runner | `1.8.1` with `atualizado` (`novo` newer), `falhou` (`erro`), `sem_codex` | as given | unchanged: `atualizado` (with `obtida`), `falhou`, `sem_codex` | as before: «Codex atualizado: …» (clears `avisos`); the `falhou` notice once per `falhou:<version>`; none |
+| 14 | npm regression | `1.8.1` and `1.8.2`, `{"resultado":"em_dia","atual":"0.171.0","ultima":"0.171.0","metodo":"npm"}` | as given | `em_dia` for both, with `consultada: 0.171.0` | none |
+| 15 | npm, old runner without `ultima` (1.46.9 rule) | `1.8.0`, `{"resultado":"em_dia","atual":"0.171.0","metodo":"npm"}` | as given | `consulta_indisponivel`, not `inconclusivo` | none |
+| 16 | No `metodo` | `1.8.1`, `{"resultado":"em_dia","atual":"0.171.0"}` (the existing test's line) | as given | `em_dia`: no Homebrew evidence, as before | none |
+
+**Also check:**
+- **An old record** (`{"verificado_em": T, "avisos": [...]}`) is read, waits 20 h, and then gets `inconclusivo` from
+  the line of 8.
+- **An app before 1.46.28** (master's `codex_em_dia.rs` at 1.46.27) given 8 records `em_dia`. That is the gap this
+  closes.
+- **The record never holds** the runner's raw output, nor an `erro` field.
+
+### Branch and PR
+
+- **Branch:** `fix/n5-old-runner-brew-inconclusive`, from `origin/master` `e0d58cb` (1.46.27).
+- **Commits:**
+  - `c663ee7`: "1.46.28 - A Homebrew "up to date" from a codex-runner older than 1.8.2 is recorded as inconclusive…"
+    (code, ADR-051, funcionalidades, CHANGELOG, version);
+  - the commit that adds this section;
+  - the commit that adds the PR link.
+- **PR:** see the commit after this section.
+- The functional acceptance stays pending until the batch runs scenarios 1 to 16.
