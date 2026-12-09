@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.46.25 - The native dialogs remember each purpose's last folder when two windows use them at once: one lock, an atomic replace, and the other keys kept
+
+**Functional validation pending.** Implementation and review by reading only: no build, test, simulator or app. The
+scenarios are in `.continue/20261209-j5-last-dialog-folder.md`.
+
+`grava_ultima_pasta` (`src-tauri/src/code_bridge/dialogos.rs`) read `ultimas-pastas.json`, changed one key and wrote
+the whole map back with `std::fs::write`, with no lock. Attaching a file in window A and saving one in window B at
+almost the same moment made both read the same map. The second write dropped the key the first had just written, so
+the next attachment opened at the old folder. A file that could not be parsed was taken for an empty map and
+overwritten, losing every other key, and the truncating write could leave a blank or half-written file.
+
+- **`gravar_no_mapa` (new) holds a process-wide lock** (`ULTIMAS_PASTAS`, separate from the fence's) around the read,
+  the change of one key and the write.
+- **The file is replaced atomically** with the fence's `gravar_atomico`, and read with its `ler`. Both are reused from
+  `cerca/persistencia.rs`, now `pub(super)` for this.
+- **The format is unchanged.** Every other key is kept, unknown ones included.
+- **A missing or blank file starts a map. A malformed, non-object or unreadable file, or one that cannot be replaced,
+  is left as it was.** A failure is one line on stderr and never changes the dialog's answer.
+- **When each key is written is unchanged:**
+  - `arquivos` after the success reply, and not on a cancel or an expiry;
+  - `salvar` after the file is written, the pentest PDF included;
+  - `pasta`, the parent, before the authorization.
+- **A removed or unmounted folder still opens the dialog at the system's default.** `ultima_pasta` reads with the same
+  `ler`, so a UTF-8 BOM no longer hides the map.
+- **Docs:** ADR-027, "Two windows, one file (1.46.25, J5)".
+
+Checked statically:
+- `git diff --check`;
+- a parse-only `rustfmt`;
+- the version carriers (`sync-version --verificar`);
+- the four callers, read.
+
 ## 1.46.24 - The build starts again: the Tauri npm pair goes back to the crate's 2.12, and CI fails when the two diverge
 
 Dependabot's npm group (#285, merged on 07/12/2026) moved `@tauri-apps/api` and `@tauri-apps/cli` to 2.13.0, while the
