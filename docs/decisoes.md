@@ -3720,3 +3720,66 @@ It found three things:
 
 The Mac run reuses the same server, model and page through `ssh -L`: `scripts/medir-assumir-mac.sh` and
 `docs/roteiro-assumir-navegador.md`.
+
+## ADR-055 — The person attaches an instruction file to a Pentest run; the page never sees it
+
+**09/12/2026 · 1.47.0 · status: accepted (design decided by the owner in the brief of 09/12/2026)**
+
+### Context
+
+A Quick start sends only the WEB grant. The agent gets the approved scope and nothing about the target: no test account,
+no focus, no exclusions. The owner was working around it by running the engine by hand with `--instruction-file`. The
+engine reads that file at the start and on `--resume`, and keeps it in its run record. The Desktop builds a fixed command
+line, and the page never supplies an executable, an argument, a path or a credential (`docs/PENTEST/authorization.md`).
+That rule holds here too.
+
+### Decision
+
+1. **The page asks; the Desktop picks.** `attachPentestContext()` opens a native file picker, the same pattern as the
+   identity credentials file. The page gets `{contextId, name, bytes}`, never the text or the path. The id is bound to
+   the window, the account and the origin that asked, and serves one start or resume.
+2. **Checked natively.** A regular file and not a symbolic link (checked, then opened with `O_NOFOLLOW`), UTF-8, not
+   blank, at most 64 KiB (`recursos.pentestContext` says the limit). The source's permissions are not required to be
+   0600: it is the person's file, and the text is not a key.
+3. **One private copy, path only.** At the spawn the text goes to `<run>/context/<start|resume>-<uuid>.md`, 0600 in a
+   0700 folder, created exclusively. The engine gets `--instruction-file <copy>`. The text is never an argument (`ps`
+   shows those), and the Desktop never writes it to `runtime.log`, a notification, the recovery descriptor, the outgoing
+   record or a sync payload.
+4. **Consent names it, without the text.** "Contexto anexado: <nome>, N bytes", plus where the text goes: the agent, the
+   model's provider, the test's record on this computer. The agent may quote it in findings. A login must be a test
+   account. The text does not widen the scope.
+5. **A note before a resume** takes the same path, as a new copy beside the start's. Without a note a resume is
+   unchanged. A retest ignores it, and so does a resume the app runs by itself: neither has a dialog that would name
+   the note.
+6. **Scope stays the grant's.** The text is a message to the agent; the network guard enforces the policy the engine
+   fetched from the server. The Desktop adds no argument besides the path.
+
+### Consequences
+
+- The text stays in clear on this computer for as long as the run's folder does. It is in the Desktop's copy and in the
+  engine's record (`run.json`, `coverage.json`, `agents.json`, `agents.db`), and the local viewer shows it. Measured:
+  none of the payloads the app sends to the server carries it.
+- The model provider receives the text: it is the agent's instruction.
+- The agent may repeat a password from the text in a finding, and the report goes to the server. Only `password: x`
+  style text is masked by the engine's export. Hence the test-account warning on screen, in the dialog and here.
+- A resume note reaches the root agent only when it drains its message queue, which in headless mode happens on
+  agent-graph tool calls, not at the turn boundary. A run that ends first never reads it. The engine also overwrites
+  `run.json` `instruction` with the note. Both are engine behaviors of 1.2.58, measured; fixing them is a fork change.
+- No engine change was needed, and no new engine version: the fork's 1.2.58 accepts `--instruction-file` with
+  `--web-authorization` and `--resume`.
+
+### Not built
+
+- **A secret channel** (phase 2): a login and password that are not kept in clear on disk, ideally never shown to the
+  model. It needs the engine fork (a private file read like `--identity-credentials`, or placeholders replaced at tool
+  execution and masked in the record), and is proposed separately.
+- **A message to a running engine.** The native control channel carries pause, continue, stop and status only. The
+  viewer's steering endpoint exists only inside the engine's interactive interface, and the Desktop runs it headless.
+- **The SHVIA-WEB screen**, a second stage in that repository, built against the contract in
+  `docs/PENTEST/authorization.md`.
+
+### Measured
+
+The engine source of 1.2.58, with only the WEB authorization fetch replaced, a local scripted model and the real
+sandbox, guard and two disposable targets. The full table is in `docs/PENTEST/authorization.md`, "Where the text ends up".
+Not measured: the packaged binary, the native dialogs on a Mac, a real model, and the WEB page.

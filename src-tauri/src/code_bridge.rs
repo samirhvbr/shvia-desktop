@@ -254,7 +254,8 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
     match action {
         "startPentest" | "pentestStatus" | "pentestAutoResume" | "openPentestViewer" | "savePentestReport"
         | "pentestLive" | "pentestActivity" | "pausePentest" | "continuePentest"
-        | "reviewPentest" | "retestPentest" | "resumePentest" | "stopPentest" => {
+        | "reviewPentest" | "retestPentest" | "resumePentest" | "stopPentest" | "attachPentestContext"
+        | "removePentestContext" => {
             let action = action.to_owned();
             let request = req.clone();
             fora_da_ui(window, &req, move |w| pentest_action(w, &request, &action, &v));
@@ -763,6 +764,8 @@ fn pentest_action(window: &WebviewWindow, req: &str, action: &str, value: &serde
         "retestPentest" => pentest::retest(window, value, &account),
         "resumePentest" => pentest::resume(window, value, &account),
         "stopPentest" => pentest::stop_owned(window, value, &account),
+        "attachPentestContext" => pentest::attach_context(window, &account),
+        "removePentestContext" => pentest::remove_context(window, value, &account),
         _ => unreachable!("only protected Pentest actions reach this dispatcher"),
     };
     if !resume_owner::pentest_current(window, &account) {
@@ -1080,7 +1083,7 @@ mod tests_fora_da_ui {
         for acao in [
             "gitStatus", "listTree", "gitDiff", "readFile", "codexModels", "claudeAuthStatus", "claudeUsage", "codexUsage",
             "claudeAuthLoginStart", "claudeSubscriptionConnect", "claudeSubscriptionCode", "claudeModels", "claudeRunnerInstall", "claudeAccountsDetect",
-            "claudeAccountAdd", "engineStatus", "startPentest", "pentestStatus", "pentestPreflight", "pentestAutoResume", "openPentestViewer", "savePentestReport", "pentestCompatibility", "pentestInstallEngine", "pentestEngineAutoUpdate", "pentestOpenDocker", "stopPentest", "resumePentest", "reviewPentest", "retestPentest", "pentestLive", "pentestActivity", "pausePentest", "continuePentest", "ipv4SearchStart",
+            "claudeAccountAdd", "engineStatus", "startPentest", "pentestStatus", "pentestPreflight", "pentestAutoResume", "openPentestViewer", "savePentestReport", "pentestCompatibility", "pentestInstallEngine", "pentestEngineAutoUpdate", "pentestOpenDocker", "stopPentest", "resumePentest", "reviewPentest", "retestPentest", "pentestLive", "pentestActivity", "pausePentest", "continuePentest", "attachPentestContext", "removePentestContext", "ipv4SearchStart",
         ] {
             let key = format!("\"{acao}\"");
             let arm = corpo.split("\n        \"").find(|arm| {
