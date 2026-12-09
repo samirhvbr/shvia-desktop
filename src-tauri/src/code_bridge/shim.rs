@@ -103,6 +103,10 @@ pub const BRIDGE_JS: &str = r#"(function () {
     if (typeof o === 'string') return { localId: o };
     return o && typeof o.localId === 'string' ? { localId: o.localId } : {};
   }
+  // An instruction file attached for this start or resume (recursos.pentestContext, 1.47.0): only the id travels.
+  function pentestContext(o) {
+    return o && typeof o.contextId === 'string' ? { contextId: o.contextId } : {};
+  }
 
   window.__shviaCode = {
     // sessão do agente
@@ -166,7 +170,15 @@ pub const BRIDGE_JS: &str = r#"(function () {
     trafficStart: function (o) { return post('trafficStart', o || {}); },
     trafficStop: function () { return post('trafficStop'); },
     trafficExport: function () { return post('trafficExport'); },
-    resumePentest: function (o) { return pentestPost('resumePentest', pentestRun(o)); },
+    // An instruction file for the next start or resume (recursos.pentestContext, 1.47.0, ADR-055). The Desktop opens its own
+    // file picker and checks the file (regular, UTF-8 text, not empty, at most recursos.pentestContext bytes); the page never
+    // gets its text or path. Resolves {attached:true, contextId, name, bytes} or {attached:false} (the person cancelled);
+    // rejects with a sentence when the file is refused. Pass `contextId` to startPentest({token, contextId}) or
+    // resumePentest({localId, contextId}); each id serves one start or resume of this window, then it is gone.
+    attachPentestContext: function () { return pentestPost('attachPentestContext', {}); },
+    // Drops an attachment the page no longer shows ("Remover"). Resolves {removed}.
+    removePentestContext: function (contextId) { return pentestPost('removePentestContext', { contextId: contextId }); },
+    resumePentest: function (o) { return pentestPost('resumePentest', Object.assign(pentestRun(o), pentestContext(o))); },
     reviewPentest: function (o) { return pentestPost('reviewPentest', pentestRun(o)); },
     retestPentest: function (localId, baselineRef) { return pentestPost('retestPentest', { localId: localId, baselineRef: baselineRef }); },
     spawn: function (o) { return post('spawn', o || {}); },   // erro de motor ausente vem {error, codigo} — ver claudeModels;  {projectDir, apiKey, model?, effort?, url?, engine?, modelDoClaude?, accountId?, autonomy?}  autonomy:{stopByHost, maxIterations, maxCostUsd} = a Run (RUN-20260910), só no motor claude;  engine:'claude' = assinatura; modelDoClaude:true = model/effort vieram de claudeModels(), nao do gateway; accountId = perfil de conta (ver claudeAccounts); sessao + retomavel:true + meta:{projectId, rotulo} = a sessão sobrevive a um reload e a página seguinte a retoma (recursos.retomada)
@@ -414,7 +426,10 @@ pub const BRIDGE_JS: &str = r#"(function () {
     //           `navegadorControle`, `navegadorAssumir`, `navegadorDevolver`, `navegadorCancelar`, the
     //           `navegador_controle` event and the fifth argument of `aparelho`. Without it the page shows no
     //           notice and sends no conversation: the app it talks to has no takeover to show.
-    recursos: { imagem: true, conta: true, run: true, sessoes: true, retomada: true, retomadaPorConta: true, plano: true, orientar: true, aparelho: true, uso: true, assinatura: __SHVIA_ASSINATURA__, varreduraIPv4: true, captura: true, pentestRuns: 5, navegadorControle: true },
+    //   pentestContext: an instruction file can be attached to a Pentest start or resume (1.47.0, ADR-055) —
+    //           `attachPentestContext`, `removePentestContext` and the `contextId` of `startPentest` / `resumePentest`.
+    //           The value is the largest file accepted, in bytes. Without it the page shows no "Contexto do teste".
+    recursos: { imagem: true, conta: true, run: true, sessoes: true, retomada: true, retomadaPorConta: true, plano: true, orientar: true, aparelho: true, uso: true, assinatura: __SHVIA_ASSINATURA__, varreduraIPv4: true, captura: true, pentestRuns: 5, navegadorControle: true, pentestContext: 65536 },
     // chamados pelo Rust (eval):
     _reply: function (id, ok, data) { var r = reqs[id]; if (r) { delete reqs[id]; ok ? r.res(data) : r.rej(data); } },
     _emit: function (evt, sessao, seq) { if (evt && typeof evt === 'object') { if (sessao) evt.sessao = sessao; if (seq) evt.seq = seq; } for (var i = 0; i < listeners.length; i++) { try { listeners[i](evt); } catch (e) {} } }
