@@ -719,6 +719,15 @@ the last pass in `ultima_tentativa` (result, time, manager, and the installed, q
 in structured fields only. A record from before 1.46.9 has only the date: it keeps the cadence and reads as no known
 result. The Homebrew path, the 20-hour cadence and the once-per-version notices are unchanged.
 
+**1.46.27 — Homebrew is up to date only when the version after it is confirmed.** After the one `brew upgrade` (cask or
+formula) that exits 0, runner 1.8.2 reads `codex --version` again:
+- the same valid version is `em_dia`, and a newer one is `atualizado`, as before;
+- no valid version is `versao_nao_confirmada`;
+- an older one is `versao_recuou`.
+
+The last two are recorded as such and told once each, never as up to date or updated. A `brew upgrade` that fails with no
+confirmed advance is still `falhou`.
+
 **1.45.0 — Claude Code mode sessions reach the person's ai-memory.** When `ai-memory install-hooks --agent claude-code` has
 wired the settings file Claude Code reads for the runner (`$CLAUDE_CONFIG_DIR/settings.json`, else
 `~/.claude/settings.json`), the Claude runner replays those native hook commands as SDK hooks: the event JSON on stdin,
