@@ -19,6 +19,13 @@ Since 1.8.1, an npm registry that gives no valid version answers `{"resultado":"
 installed version and the manager): nothing is installed, and the desktop never reads it as up to date. Until then that
 case answered `em_dia`, like a confirmed current version.
 
+Since 1.8.2, on the Homebrew path, `em_dia` needs the same valid version read again after the one `brew upgrade`. A
+`brew upgrade` that exits 0 answers:
+- `versao_nao_confirmada` when `codex --version` then gives no valid version;
+- `versao_recuou` (with `novo`) when it gives an older one.
+
+An exit that is not 0, with no confirmed advance, still answers `falhou`.
+
 No npm dependency: it drives the `codex` CLI the user already has.
 
 ## The agent's plan (1.10.2)

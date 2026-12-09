@@ -19,7 +19,10 @@
 //! - **installed some other way** (a standalone install, a checkout) → nothing is run; once per newest version, the
 //!   person is told a newer one exists;
 //! - **the npm registry gave no valid version** (`consulta_indisponivel`, 1.46.9) → nothing is installed and nothing is
-//!   told. Until 1.46.9 this read as up to date.
+//!   told. Until 1.46.9 this read as up to date;
+//! - **Homebrew exited 0, but the version read again after it is not a valid version** (`versao_nao_confirmada`), or
+//!   **is older than before** (`versao_recuou`) (1.46.27, runner 1.8.2) → a notification once per case, and a record
+//!   that says which. Until 1.46.27 both read as up to date.
 //!
 //! ## The record
 //!
@@ -50,8 +53,18 @@ pub(crate) const PRAZO_ATUALIZACAO: Duration = Duration::from_secs(15 * 60);
 pub(crate) const REGISTRO: &str = "codex-atualizacao.json";
 
 /// The results a pass can record. `sem_resposta`: the runner ran but printed no line this app reads.
-/// `resposta_invalida`: it printed a result this app does not know.
-const RESULTADOS: [&str; 6] = ["em_dia", "atualizado", "sem_metodo", "falhou", "sem_codex", "consulta_indisponivel"];
+/// `resposta_invalida`: it printed a result this app does not know. An app before 1.46.27 records the two Homebrew
+/// results of runner 1.8.2 that way, which is still not up to date.
+const RESULTADOS: [&str; 8] = [
+    "em_dia",
+    "atualizado",
+    "sem_metodo",
+    "falhou",
+    "sem_codex",
+    "consulta_indisponivel",
+    "versao_nao_confirmada",
+    "versao_recuou",
+];
 
 /// The managers `atualizar.mjs` names.
 const METODOS: [&str; 4] = ["brew-cask", "brew", "npm", "desconhecido"];
@@ -100,7 +113,7 @@ pub(crate) struct Tentativa {
     /// The latest version the npm registry answered. Absent on the Homebrew path, where Homebrew decides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) consultada: Option<String>,
-    /// The version `codex` answered after an update.
+    /// The version `codex` answered after an update, or after a `brew upgrade` it went back from (`versao_recuou`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) obtida: Option<String>,
 }
@@ -120,7 +133,9 @@ impl Tentativa {
             metodo: l.metodo.as_deref().filter(|m| METODOS.contains(m)).map(str::to_string),
             instalada: versao(&l.atual),
             consultada: versao(&l.ultima),
-            obtida: if resultado == "atualizado" { versao(&l.novo) } else { None },
+            // The version after the command, kept when it is known to differ: newer (`atualizado`) or older
+            // (`versao_recuou`). `versao_nao_confirmada` has none by definition.
+            obtida: if matches!(resultado, "atualizado" | "versao_recuou") { versao(&l.novo) } else { None },
         }
     }
 }
@@ -172,6 +187,23 @@ pub(crate) fn texto(l: &Linha) -> Option<(String, Option<String>)> {
                     "Há Codex {ultima} (este computador tem {atual}). Ele não foi instalado pelo Homebrew nem pelo npm, então o ShvIA não o atualiza: atualize do jeito que instalou."
                 ),
                 Some(format!("sem_metodo:{ultima}")),
+            ))
+        }
+        // N5 (1.46.27): `brew upgrade` exited 0 and the version after it is unknown or older. Neither is up to date,
+        // and each is told once per case (the version before, or the older one found).
+        "versao_nao_confirmada" => Some((
+            format!(
+                "O Homebrew terminou sem erro, mas não consegui confirmar a versão do Codex depois (antes era {atual}). Confira com: codex --version"
+            ),
+            Some(format!("nao_confirmada:{atual}")),
+        )),
+        "versao_recuou" => {
+            let novo = l.novo.as_deref().unwrap_or("?");
+            Some((
+                format!(
+                    "O Codex voltou de {atual} para {novo}, uma versão mais antiga, depois do brew upgrade. Confira com: codex --version"
+                ),
+                Some(format!("recuou:{novo}")),
             ))
         }
         _ => None,

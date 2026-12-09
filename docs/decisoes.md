@@ -3442,6 +3442,34 @@ Until 1.46.9, an npm registry that gave no version made the runner answer `em_di
 
 The Homebrew path (Homebrew decides, the registry is not asked), the cadence and the once-per-version notices are unchanged.
 
+### Amendment, 1.46.27 (runner 1.8.2): Homebrew is up to date only with the version read again
+
+Until 1.46.27, on the Homebrew path (cask and formula), a `brew upgrade` that exited 0 made the runner answer `em_dia`
+whenever the version did not go up. So an exit code alone counted as "up to date": a `codex --version` that then failed,
+gave no valid version, or gave an older one was recorded and told like a current Codex. Now the version read once after
+the one `brew upgrade` decides:
+
+| After `brew upgrade` | Exit 0 | Exit not 0 |
+|---|---|---|
+| a valid version, newer | `atualizado` (unchanged) | `atualizado` (unchanged: the advance is confirmed) |
+| the same valid version | `em_dia` | `falhou` (unchanged) |
+| no valid version (`codex --version` failed, or not `X.Y.Z`) | **`versao_nao_confirmada`** | `falhou` (unchanged) |
+| a valid version, older | **`versao_recuou`**, with `novo` the older one | `falhou` (unchanged) |
+
+- **The two new results are told once each.** `versao_nao_confirmada` is told once per version before the pass
+  (`nao_confirmada:<atual>`), and `versao_recuou` once per older version found (`recuou:<novo>`). Neither clears
+  `avisos`, which only an update does.
+- **The record keeps them as results.** `ultima_tentativa.resultado` is the new value. `obtida` holds the older version
+  of a `versao_recuou`, and there is none for `versao_nao_confirmada`. An app before 1.46.27 that meets them records
+  `resposta_invalida` and tells nothing, which is still not up to date.
+- **"Valid" is `X.Y.Z`,** the same `versaoValida` the registry check uses since 1.46.9.
+- **Unchanged:**
+  - one `brew upgrade` per pass, never retried;
+  - the npm and unmanaged paths;
+  - the cadence and the once-per-case notices;
+  - the reading of older records;
+  - no package manager output in the record.
+
 ## ADR-052 — The Mac build is universal: one app for Apple Silicon and Intel
 
 - **Date:** 27/11/2026 · **Status:** **Accepted**, by the owner's request in the session: *"Vamos publicar também a versão

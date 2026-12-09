@@ -1,5 +1,39 @@
 # Changelog
 
+## 1.46.27 - The Codex is recorded as up to date after a Homebrew upgrade only when the same version is confirmed: an unknown or older version afterwards has its own result
+
+**Functional validation pending.** Static review only: no test, Homebrew, npm, Codex, build or app. The scenarios are in
+`.continue/20261209-n5-homebrew-post-update-version.md`.
+
+On the Homebrew path (cask and formula), `atualizarCodex` (`codex-runner/atualizar.mjs`) returned `em_dia` whenever
+`brew upgrade` exited 0 and the version did not go up. A `codex --version` that then failed, gave no valid version, or gave
+an older one was recorded as a current Codex and told nothing. That was N5's remaining gap.
+
+- **Runner 1.8.2.** After the one `brew upgrade`, the version read again decides:
+  - a valid newer version is `atualizado`, with `atual` and `novo`;
+  - with exit 0, the same valid version is `em_dia`, no valid version is **`versao_nao_confirmada`**, and a valid older
+    one is **`versao_recuou`**, with `novo`;
+  - with any other exit, it is `falhou`, as before.
+
+  "Valid" is `X.Y.Z` (`versaoValida`, since 1.46.9). The npm and unmanaged paths are unchanged.
+- **App (`src-tauri/src/code_bridge/codex_em_dia.rs`).**
+  - **Record:** both results are known results, so `ultima_tentativa.resultado` says which. `obtida` keeps the older
+    version of a `versao_recuou`.
+  - **Notices:** each is told once per case, in Portuguese, pointing to `codex --version`. The keys are
+    `nao_confirmada:<before>` and `recuou:<older>`.
+  - **Neither** is up to date or updated, and neither clears `avisos`.
+- **Compatibility:** an app before 1.46.27 records them as `resposta_invalida` and tells nothing.
+- **Unchanged:** the cadence, the deduplication, the reading of older records, and keeping the package manager's
+  output out of the record.
+- **Docs:** ADR-051, "Amendment, 1.46.27 (runner 1.8.2)"; `docs/funcionalidades.md`; `codex-runner/README.md`.
+
+Checked statically:
+- `node --check` on the runner module;
+- `rustfmt --check` on `codex_em_dia.rs`, against master's copy;
+- `git diff --check`;
+- the read-only rulers;
+- the existing Homebrew tests of `atualizar.test.mjs`, read, still hold.
+
 ## 1.46.26 - An existing blank ultimas-pastas.json is left byte for byte: the dialogs' writer stops before the atomic write instead of starting a map
 
 **Functional validation pending.** Static review only: no build, test, simulator or app. The scenarios are in

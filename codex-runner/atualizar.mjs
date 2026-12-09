@@ -80,9 +80,12 @@ export function comandoDeAtualizacao({ metodo, ferramenta, ultima }) {
  *   m.rodar(cmd, args)    → { ok, saida } after running an update command
  *   m.existe(caminho)     → whether a file exists
  * Returns the one line the desktop reads: { resultado, atual, ultima?, novo?, metodo, erro? }.
- * `resultado`: em_dia | atualizado | sem_metodo | falhou | sem_codex | consulta_indisponivel.
+ * `resultado`: em_dia | atualizado | sem_metodo | falhou | sem_codex | consulta_indisponivel | versao_nao_confirmada |
+ * versao_recuou.
  * `consulta_indisponivel` (1.46.9): the npm registry gave no valid version, so nothing is known about the latest
  * Codex. Nothing is installed, and the desktop records it as a check that could not be made, never as up to date.
+ * `versao_nao_confirmada` and `versao_recuou` (runner 1.8.2): after a `brew upgrade` that exited 0, `codex --version`
+ * gave no valid version, or an older one than before. Neither is up to date nor updated.
  */
 export function atualizarCodex(m, platform = process.platform) {
   const atual = m.versao();
@@ -93,10 +96,15 @@ export function atualizarCodex(m, platform = process.platform) {
   // registry can be ahead of the cask for a few hours, which must not read as "failed".
   if (metodo === "brew-cask" || metodo === "brew") {
     const [cmd, args] = comandoDeAtualizacao({ metodo, ferramenta });
+    // One attempt; the version read again after it decides (N5, runner 1.8.2). Until then an exit code of 0 was enough
+    // for "em_dia", even when `codex --version` then failed, gave no version, or gave an older one.
     const r = m.rodar(cmd, args);
     const novo = m.versao();
-    if (novo && maisNova(novo, atual)) return { resultado: "atualizado", atual, novo, metodo };
+    const confirmada = versaoValida(novo);
+    if (confirmada && maisNova(novo, atual)) return { resultado: "atualizado", atual, novo, metodo };
     if (!r.ok) return { resultado: "falhou", atual, metodo, erro: resumo(r.saida) };
+    if (!confirmada) return { resultado: "versao_nao_confirmada", atual, metodo };
+    if (maisNova(atual, novo)) return { resultado: "versao_recuou", atual, novo, metodo };
     return { resultado: "em_dia", atual, metodo };
   }
 
