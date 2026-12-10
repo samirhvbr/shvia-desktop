@@ -332,6 +332,9 @@ pub(super) fn page_origin(window: &WebviewWindow) -> Option<String> {
 }
 
 fn account_client() -> Option<reqwest::blocking::Client> {
+    // rustls 0.23.48 deprecates the ring provider only because it lacks post-quantum key exchange; it still
+    // works, and switching this app to aws-lc-rs (a C/asm build on every target) is a separate decision (1.47.2).
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(8))

@@ -71,6 +71,9 @@ fn frase_do_servidor(corpo: &[u8]) -> Option<String> {
 /// One attempt. `Ok` only for an answer that says the subscription is connected.
 fn tentar(servidor: &Servidor, acesso: &Segredo, token: &Segredo) -> Result<(), Falha> {
     // The updater's TLS provider, shared: no second crypto backend (same as the history upload).
+    // rustls 0.23.48 deprecates the ring provider only because it lacks post-quantum key exchange; it still
+    // works, and switching this app to aws-lc-rs (a C/asm build on every target) is a separate decision (1.47.2).
+    #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
     let inacessivel = || falha("servidor_inacessivel", "Não consegui falar com o ShvIA. Confira a conexão e tente de novo.");
     let cliente = reqwest::blocking::Client::builder()

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.47.2 - Update rustls to 0.23.48 and keep the ring provider, with its new deprecation allowed where it is installed
+
+Dependabot's #286 moved `rustls` from 0.23.46 to 0.23.48, and CI refused it: 0.23.48 deprecates
+`rustls::crypto::ring::default_provider` because ring has no post-quantum key exchange, and clippy runs with
+`-D warnings`. The four places that install the process's TLS provider (the signature server, the pentest engine
+download, the pentest sync and the resume owner check) keep ring and allow that one deprecation, each with a
+comment saying why. Moving the app to `aws-lc-rs`, which builds C and assembly on every target, is a separate
+decision. No behavior change: the same provider, the same cipher suites.
+
 ## 1.47.1 - The Claude accounts module header says how the chosen profile reaches the child process
 
 Documentation only; no behavior changes. The header of `src-tauri/src/contas_claude.rs` still said the module
