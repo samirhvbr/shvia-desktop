@@ -348,3 +348,197 @@ item (show the `pickFolder` failure instead of treating it as a cancel) is recor
 > **Validação funcional pendente** (16 cenários no `.continue/20261207-f07-folder-grant-persistence.md`). Pendência
 > separada no Web: o `pickFolder` do `code-mode.js` trata qualquer erro como cancelamento. Aceite geral da F07 segue
 > aberto.
+
+## Folder names that are not valid text (10/12/2026, 1.47.8)
+
+> The sections above are the 1.46.16 delivery (#289) and its plan, kept as they were. This round closes one item of
+> *Risks and pending items*: «Paths that are not valid UTF-8 are still stored with `to_string_lossy`, as before».
+> **Functional validation pending.**
+
+### The request
+
+From the owner, 10/12/2026, translated from Portuguese:
+
+> In `shvia-desktop` on samirb3, fix F07/D22's open item about folder names the Desktop cannot represent in UTF-8.
+> Today, on «Autorizar esta pasta», the Desktop can:
+> - replace part of the name with `�`;
+> - store that path in the authorization list;
+> - answer the page with a name different from the one chosen.
+>
+> The item is still open on `master` `7b7e0d28`. (Links: this record's line 280, the authorization write in
+> `cerca/persistencia.rs` lines 279–306, and `pickFolder`'s reply in `dialogos.rs` lines 205–225.)
+>
+> If the chosen path **or** the canonical path cannot be represented exactly, answer a failure through `pickFolder`'s
+> existing contract, with an understandable message and without exposing the personal path.
+> - Do the check before changing the authorization list or the migration marker.
+> - Keep the cancel and J5's last-folder preference, without storing an approximate name.
+> - A valid UTF-8 folder whose name literally contains `�` must keep working.
+>
+> Add the request, the answer and the script in US English to this record, keeping the history. For the batch,
+> describe five cases, each with what the page receives and which local files change:
+> 1. an invalid name;
+> 2. a link with a valid name whose canonical target is invalid;
+> 3. a valid name with a literal `�`;
+> 4. an ordinary accented folder;
+> 5. a cancel.
+>
+> Recheck `master`, the PRs, the worktrees and the next free version before the push. If the item persists, publish a
+> single independent draft PR, without labels. Static review and `git diff --check` only. Tests and the native picker
+> stay for the batch. Keep the local record of the 1.44.1 installers and the J5 and R2 notes. No merge, tag, release or
+> deploy.
+
+### The answer
+
+**The item persisted on `origin/master` `7b7e0d28` (1.47.7).** `to_string_lossy` turned every sequence that is not
+UTF-8 into `U+FFFD` in three places:
+- `persistencia::autorizar()` pushed `canon.to_string_lossy()` into `pastas-autorizadas.json`;
+- `pick_folder` answered `{"path": escolhido.to_string_lossy()}`;
+- `gravar_no_mapa` (J5) stored the parent with `dir.to_string_lossy()` in `ultimas-pastas.json`.
+
+**Starting point:**
+- no open PR;
+- no earlier PR about it;
+- tag `1.47.8` free;
+- worktree `~/x/_wt/SHVIA-DESKTOP/20261210-d22-folder-name-utf8`, branch `fix/d22-folder-name-utf8`, from
+  `7b7e0d28`.
+
+**The change (1.47.8):**
+- **`cerca/persistencia.rs`.**
+  - **New `Problema::NomeNaoRepresentavel`**, with `codigo` `pasta_nome_nao_representavel`. Its sentence, product
+    text with no path: «o nome da pasta escolhida, de uma pasta acima dela ou do lugar para onde ela aponta tem
+    caracteres que o ShvIA não consegue guardar exatamente — ela não foi autorizada e a lista de pastas autorizadas
+    ficou como estava; renomeie essa pasta com outros caracteres e tente de novo».
+  - **`autorizar()` checks two paths in order, before `travar()`:**
+    1. the path as picked, with `dir.to_str()`;
+    2. after `canonicalize` (which still answers `pasta_inacessivel` when it fails), the real path, with
+       `canon.to_str()`.
+
+    Either one that is not valid text returns the failure. Nothing has been read yet, and neither the list nor the
+    marker (`marcar()` runs only after the lock) is written.
+  - **An accepted folder is pushed as its exact text** (`canon_texto`).
+  - **The module header and `autorizar`'s doc** say so.
+- **`dialogos.rs`.**
+  - **`pick_folder`.** A failure keeps the contract of 1.46.16: `reply(…, false, falha.json("error"))`, that is
+    `{ok: false, error, codigo}`. Success answers `{"path": <exact text>}`. A defensive branch answers the same failure
+    if the text were missing, though `autorizar` already refused that case. The cancel is untouched:
+    `{path: null, canceled: true}`.
+  - **`gravar_no_mapa`.** A path that is not valid text returns early, before the lock and before the file is read:
+    `ultimas-pastas.json` is not touched and the previous preference stays.
+    - The log line names the purpose only.
+    - This covers every purpose ('pasta', 'arquivos', 'salvar').
+    - `pick_folder` still remembers the parent before authorizing. So when only the folder's own name is bad, the
+      exact parent is remembered and a retry opens there.
+- **Docs:**
+  - **ADR-031** (*Persistence*) lists the new code;
+  - **the shim's comment** on `pickFolder` lists it too;
+  - **CHANGELOG 1.47.8.**
+- **Version** 1.47.8 in the six carriers.
+
+**What is not changed:**
+- the bindings (`vincular` takes the page's string, which is always text);
+- the fence check;
+- the migration rules;
+- the atomic write;
+- the lock;
+- every other code and sentence.
+
+**Why `to_str()` and not a search for `�`:** `to_str()` fails exactly when the OS name is not valid text (Linux bytes
+that are not UTF-8, a Windows unpaired surrogate). A name that contains `U+FFFD` as a real character is valid UTF-8
+(`EF BF BD`), so it passes, is stored byte for byte, and resolves to the same folder later.
+
+**Checked statically:**
+- `git diff --check`;
+- `rustfmt --edition 2021 --check` on `persistencia.rs`, `dialogos.rs` and `shim.rs`: no deviation, as on master;
+- `prova:bump`, `prova:doc`, `prova:guarda` and `prova:tauri-par` pass;
+- the two `match`es on `(Arquivo, Problema)` cover the new variant (`(_, NomeNaoRepresentavel)`);
+- no existing test reads the changed lines (the only `include_str!("dialogos.rs")`, in `aparelho.rs`, checks
+  `files.pick`'s deadline).
+
+**Not run:** no `cargo` build, test or clippy, no native dialog, no Desktop.
+
+**Remaining risks:**
+- **What the native dialog returns for such a name is not measured.** If a backend (GTK, the XDG portal, macOS,
+  Windows) already hands back an approximated path, that path does not exist, and the answer is `pasta_inacessivel`,
+  not the new code. Either way nothing approximated is stored. Cases 1 and 2 below measure it.
+- **Entries stored approximated by an earlier version stay in the list.** No migration rewrites them. They name a path
+  that does not exist, so they authorize nothing.
+- **The Web still treats every `pickFolder` rejection as a cancel** (`code-mode.js`, *Risks and pending items* above).
+  The page receives the new `{error, codigo}`, but it may show nothing until that SHVIA-WEB item is done.
+- **On macOS** APFS refuses names that are not valid UTF-8, so cases 1 and 2 are Linux cases (and, with an unpaired
+  surrogate, Windows).
+
+### Script for the test batch (cases 1 to 5)
+
+**Setup:**
+- **Linux,** with a throwaway configuration: `XDG_CONFIG_HOME=$(mktemp -d)`. Never the owner's files.
+- **The three local files,** in `$XDG_CONFIG_HOME/cloud.blue3.shvia/`:
+  - `pastas-autorizadas.json`, the list;
+  - `pastas-autorizadas.migrada`, the marker;
+  - `ultimas-pastas.json`, the J5 preference.
+
+  `modo-code-bindings.json` is not touched by `pickFolder` in any case.
+- **Before and after each case,** record the bytes and the mtime of each file (`sha256sum`, `stat -c %y`), or note it
+  absent. Start each case with a list that already holds one folder, so «unchanged» is visible.
+- **The test folders:**
+  ```sh
+  T=$(mktemp -d)
+  mkdir "$T/ok"
+  mkdir "$T/ok/"$'proj-\xff'
+  mkdir "$T/"$'alvo-\xfe'
+  ln -s "$T/"$'alvo-\xfe' "$T/ok/link-valido"
+  mkdir "$T/ok/proj-�"
+  mkdir "$T/ok/Projeção Ágil"
+  mkdir -p "$T/"$'d\xfd'"/proj"
+  ```
+- **Pick through «Autorizar esta pasta»** (`pickFolder`). The page's reply is read in the browser console:
+  `await window.__shviaCode.pickFolder()` resolves or rejects.
+
+1. **Invalid name:** pick `$T/ok/proj-\xff`.
+   - **Page:** rejects with `{error: "o nome da pasta escolhida, de uma pasta acima dela ou do lugar para onde ela aponta
+     tem caracteres que o ShvIA não consegue guardar exatamente — …", codigo: "pasta_nome_nao_representavel"}`. No path
+     in it.
+   - **`pastas-autorizadas.json`:** unchanged, the same bytes and mtime, and no `�` in it.
+   - **The marker:** unchanged. Absent stays absent; present stays.
+   - **`ultimas-pastas.json`:** `pasta` becomes `$T/ok`, the exact parent. It is unchanged if it already was.
+   - **Variant, the bad name in the parent:** pick `proj` inside `$T/d\xfd`. The same refusal. `ultimas-pastas.json` is
+     unchanged (the parent is not text), with a log line `last-folder preference 'pasta' not saved: not valid UTF-8
+     text…`.
+   - **If the dialog itself returns an approximated path:** the reply is `codigo: "pasta_inacessivel"` instead. Record
+     which one. Nothing is stored either way.
+2. **A link with a valid name whose canonical target is invalid:** pick `$T/ok/link-valido`.
+   - **Page:** the same rejection, `codigo: "pasta_nome_nao_representavel"`.
+   - **`pastas-autorizadas.json` and the marker:** unchanged.
+   - **`ultimas-pastas.json`:** `pasta` becomes `$T/ok`, the parent of the link as picked, which is valid text.
+   - **If the dialog resolves the link before returning,** this becomes case 1 with the parent `$T`. Record which.
+3. **A valid name with a literal `�`:** pick `$T/ok/proj-�`.
+   - **Page:** resolves `{path: "<$T>/ok/proj-�"}`, the same text as on disk.
+   - **`pastas-autorizadas.json`:** gains that entry, byte for byte (`…proj-\xef\xbf\xbd`). The earlier entry stays.
+   - **The marker:** written if it was absent.
+   - **`ultimas-pastas.json`:** `pasta` = `$T/ok`.
+   - **Picking it again** adds no second entry, and a Code session in that folder passes the fence.
+4. **An ordinary accented folder:** pick `$T/ok/Projeção Ágil`.
+   - **Page:** resolves `{path: "<$T>/ok/Projeção Ágil"}`, exactly.
+   - **The files:** as in case 3. The list gains the exact text, the marker is written if absent, and `pasta` =
+     `$T/ok`.
+   - This is the behavior of 1.46.16, unchanged.
+5. **Cancel:** open the dialog and cancel.
+   - **Page:** resolves `{path: null, canceled: true}`.
+   - **No file changes:** the list, the marker and `ultimas-pastas.json` keep the same bytes and mtime.
+
+**The tests worth keeping** (Rust, `Locais::em(<temporary folder>)`, Linux-only where they build names with
+`std::os::unix::ffi::OsStrExt`). They cover logic that breaks without anyone seeing:
+- `autorizar` with a non-UTF-8 name, with a link to one, and with a literal `U+FFFD`. Assert the code, and that the
+  list and the marker are byte-identical after a refusal.
+- `gravar_no_mapa` with a non-UTF-8 folder. Assert that the file is left byte for byte, and that a valid parent is
+  still saved.
+
+## Branch and PR (1.47.8)
+
+- **Branch:** `fix/d22-folder-name-utf8`, from `origin/master` `7b7e0d28` (1.47.7).
+- **Commits:**
+  - `d0e995c`: "1.47.8 - «Autorizar esta pasta» refuses a folder whose name cannot be kept exactly, instead of storing
+    and answering an approximation" (code, ADR-031, shim comment, CHANGELOG, version);
+  - the commit that adds this section;
+  - the commit that adds the PR link.
+- **PR:** see the commit after this section.
+- Validation stays pending until the batch runs the cases above.
