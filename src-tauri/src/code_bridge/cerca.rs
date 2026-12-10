@@ -179,4 +179,67 @@ mod tests_cerca {
         let escapou = std::fs::canonicalize(raiz.join("projeto/sub/../../outro")).unwrap();
         assert!(!dentro_de_alguma(&escapou, &bases));
     }
+
+    // ── names that are not valid text (1.47.8, D22) ──────────────────────────
+    //
+    // Linux only: the names are built from raw bytes, which Linux accepts and APFS refuses (so on macOS the
+    // folder could not even be created), and Windows names are not bytes.
+
+    /// A folder named with bytes that are not UTF-8. Until 1.47.8 `to_string_lossy` stored it as `caf�`, a path
+    /// that names another folder or none, and the fence then opened whatever had that name.
+    #[cfg(target_os = "linux")]
+    fn pasta_com_nome_que_nao_e_texto(raiz: &std::path::Path) -> PathBuf {
+        use std::os::unix::ffi::OsStrExt;
+        let p = raiz.join(std::ffi::OsStr::from_bytes(b"caf\xE9"));
+        std::fs::create_dir_all(&p).unwrap();
+        p
+    }
+
+    /// A configuration folder whose list already holds one folder, so "unchanged" is visible.
+    #[cfg(target_os = "linux")]
+    fn configuracao(raiz: &std::path::Path) -> (PathBuf, super::persistencia::Locais) {
+        let config = raiz.join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let locais = super::persistencia::Locais::em(&config);
+        super::persistencia::autorizar(&locais, &raiz.join("projeto")).unwrap();
+        (config, locais)
+    }
+
+    /// Every file in the configuration folder with its bytes: the list, the migration marker, a stray temporary.
+    #[cfg(target_os = "linux")]
+    fn arquivos(config: &std::path::Path) -> Vec<(std::ffi::OsString, Vec<u8>)> {
+        let mut v: Vec<_> = std::fs::read_dir(config)
+            .unwrap()
+            .flatten()
+            .map(|e| (e.file_name(), std::fs::read(e.path()).unwrap()))
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nome_que_nao_e_texto_e_recusado_sem_tocar_a_configuracao() {
+        let raiz = sandbox();
+        let (config, locais) = configuracao(&raiz);
+        let antes = arquivos(&config);
+        let pasta = pasta_com_nome_que_nao_e_texto(&raiz);
+        let recusa = super::persistencia::autorizar(&locais, &pasta).unwrap_err();
+        assert_eq!(recusa.codigo(), "pasta_nome_nao_representavel");
+        assert_eq!(arquivos(&config), antes);
+    }
+
+    /// The real path is what the list keeps: a link with a valid name that leads to such a folder is refused too.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn link_valido_para_pasta_que_nao_e_texto_e_recusado() {
+        let raiz = sandbox();
+        let (config, locais) = configuracao(&raiz);
+        let link = raiz.join("link-valido");
+        std::os::unix::fs::symlink(pasta_com_nome_que_nao_e_texto(&raiz), &link).unwrap();
+        let antes = arquivos(&config);
+        let recusa = super::persistencia::autorizar(&locais, &link).unwrap_err();
+        assert_eq!(recusa.codigo(), "pasta_nome_nao_representavel");
+        assert_eq!(arquivos(&config), antes);
+    }
 }

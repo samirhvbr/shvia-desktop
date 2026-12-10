@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.47.9 - Pin the folder fence's refusal of names that cannot be kept exactly with three Linux tests
+
+Tests and records only; the app behaves as in 1.47.8. 1.47.8 shipped without a test of its own. Its refusal is the kind
+of change that breaks without anyone seeing: a folder approximated with `�` is a folder nobody picked, kept in the
+fence.
+
+- **`cerca.rs` `tests_cerca`:**
+  - `autorizar` refuses a folder named with bytes that are not UTF-8 (`caf\xE9`) with
+    `codigo: pasta_nome_nao_representavel`. Every file in the configuration folder keeps its bytes: the list, which
+    already holds one folder, and the migration marker. No temporary file is left;
+  - a link with a valid name to such a folder is refused the same way.
+- **`dialogos.rs` `tests`:** `gravar_no_mapa` (J5) with such a folder leaves `ultimas-pastas.json` with the same bytes
+  and mtime.
+- **Linux only** (`#[cfg(target_os = "linux")]`):
+  - the names are built from raw bytes, which Linux accepts;
+  - macOS's APFS refuses them, so on the macOS runner the folder could not be created and the test would fail without
+    measuring anything;
+  - Windows names are not bytes.
+- **Proof by reversion:** with 1.47.7's `persistencia.rs` and `dialogos.rs` the three go red. With 1.47.8's code they
+  pass.
+- **The F07/D22 record** (`.continue/20261207-f07-folder-grant-persistence.md`):
+  - **a correction:** an entry an earlier version stored approximated is not harmless. If a folder with that literal `�`
+    name is ever created at that path, the entry authorizes it;
+  - **what was run:** what the review of #313 measured before the merge (build, tests, clippy, provas, a harness with
+    real non-UTF-8 folders);
+  - **the merge:** 1.47.8 landed as `f7530fd`.
+
 ## 1.47.8 - «Autorizar esta pasta» refuses a folder whose name cannot be kept exactly, instead of storing and answering an approximation
 
 **Validation pending.** Static review only: no test, build, native dialog or Desktop was run. The scenarios are in
