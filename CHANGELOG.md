@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.47.6 - docs/build.md says how to investigate a checkout lock refusal at step 4/4 of the Windows build
+
+Documentation only, and the investigation is a hypothesis for the test batch. 1.46.31 made `build-local.ps1` take the
+checkout lock. Its D9 generation (`release-manifest.mjs`) works under that lock only if `heldByParent` holds: the same
+run id (`SHVIA_MANIFEST_RUN_ID`), the generator's parent pid equal to the PowerShell `$PID` that owns the lock, and the
+same host. The P1 record left one case open: a `node` that starts the real `node.exe` through an intermediate process.
+The generator's parent is then the intermediate, and the build is refused by its own lock at step 4/4. CI's Windows
+installer job covers the normal run (`setup-node`'s `node.exe`, started directly).
+
+- **`docs/build.md`,** after "Since 1.46.31 `build-local.ps1` takes the lock too":
+  - how to tell that a step 4/4 refusal names this same build (the holder's pid is `$PID`, its run id
+    `build-local-ps1-<pid>-…`);
+  - the three conditions of `heldByParent`, and which part of the message points at each;
+  - what `Get-Command node -All` shows (aliases and functions, `.cmd`, `.ps1`, the `.exe`'s folder), and what it
+    cannot (a launcher `.exe` looks like Node);
+  - the process evidence still needed, collected without running the build or touching the lock: `$PID` against
+    `node -p "process.ppid"` and `process.execPath`, and the intermediate's `Win32_Process` row;
+  - **keep the lock:**
+    - no removal while a build runs;
+    - no `SHVIA_MANIFEST_RUN_ID` by hand;
+    - no hand generation to finish a refused build;
+    - run from a window where `node`'s parent is `$PID`.
+- **`.continue/20261209-p1-windows-checkout-lock.md`:** this round's request, response and batch steps. The five
+  scenarios and the remaining risks are unchanged.
+- **Unchanged:** `build-local.ps1`, `scripts/checkout-lock.mjs`, `scripts/release-manifest.mjs` and the lock's rules.
+- **Version 1.47.6:** 1.47.5 is held by the draft #310.
+
 ## 1.47.4 - Pin the Pentest engine at 1.2.60, so a resume note reaches the agent on its first resumed turn
 
 A resume note (1.47.0) went to engine 1.2.58, where a headless run read it only when the root agent drained its
