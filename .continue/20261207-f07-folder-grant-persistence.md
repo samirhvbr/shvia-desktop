@@ -538,7 +538,8 @@ that are not UTF-8, a Windows unpaired surrogate). A name that contains `U+FFFD`
 - **Commits:**
   - `d0e995c`: "1.47.8 - «Autorizar esta pasta» refuses a folder whose name cannot be kept exactly, instead of storing
     and answering an approximation" (code, ADR-031, shim comment, CHANGELOG, version);
-  - the commit that adds this section;
+  - `3c47875`: the commit that adds this section;
   - the commit that adds the PR link.
-- **PR:** see the commit after this section.
+- **PR:** [#313](https://github.com/samirhvbr/shvia-desktop/pull/313), draft, no labels, opened on 10/12/2026 at head
+  `3c47875`.
 - Validation stays pending until the batch runs the cases above.
