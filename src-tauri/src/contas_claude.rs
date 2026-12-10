@@ -10,8 +10,9 @@
 //!
 //! ## How the chosen profile reaches the child process
 //!
-//! 1. **The registry.** `contas-claude.json`, in the app's data directory, holds each
-//!    profile as `{id, rotulo, dir, var}`, plus the `selecionada` ID. `do_json()` reads it:
+//! 1. **The registry.** `contas-claude.json`, in the app's configuration directory
+//!    (`app_config_dir()`, see `arquivo()`), holds each profile as `{id, rotulo, dir, var}`,
+//!    plus the `selecionada` ID. `do_json()` reads it:
 //!    - `var` is one of the two names of [`Var`]. It comes from the registered profile:
 //!      from the shell discovery below, or from a hand edit of the file. It never comes
 //!      from the page, and it is never guessed from the directory's name.
@@ -24,8 +25,16 @@
 //!    - [`PADRAO`] resolves to `None`.
 //!    - An unknown ID, or a directory that is gone, is an [`Erro`], never a fallback to the
 //!      default.
-//!    - The turn, the model list, the Usage read and the login all resolve through this one
-//!      function, so they cannot disagree about the account.
+//!    - Every path that runs or configures the client resolves through this one function,
+//!      so none can disagree about the account:
+//!      - the turn (`code_bridge/sessao.rs`);
+//!      - in `code_bridge.rs`: the model list (`claudeModels`), the Usage read (`claudeUsage`),
+//!        the login status query (`claudeAuthStatus`), the login (`claudeAuthLoginStart`) and
+//!        the subscription token terminal (`claudeSubscriptionConnect`);
+//!      - the `settings.json` destination of "Connect my CLI" (`cli_config.rs`). It resolves
+//!        the registry's `selecionada` ID, not one the page sends. A `CLAUDE_CONFIG_DIR`
+//!        profile gets the file in its own directory. A credential-only profile and the
+//!        default get it in the shared `~/.claude`, the configuration they actually read.
 //! 3. **[`aplicar`] puts the pair on one child.** It calls `Command::env(var, dir)` on that
 //!    `Command` only, never on the app's own environment, so two windows can run on two
 //!    accounts at once. It sets exactly one variable, and for `None` it sets nothing.
@@ -50,19 +59,30 @@
 //! It adds one variable and removes nothing. Every other variable of the child is whatever
 //! its caller left there:
 //! - The turn (`code_bridge/sessao.rs`), the model list and the Usage read
-//!   (`code_bridge/motores.rs`), and the login (`code_bridge/login.rs`) start from the app's
-//!   own environment. A `CLAUDE_*` variable the app itself was launched with passes through
-//!   to them.
+//!   (`code_bridge/motores.rs`), and the login status query and the login
+//!   (`code_bridge/login.rs`) start from the app's own environment. A `CLAUDE_*` variable the
+//!   app itself was launched with passes through to them.
 //! - The subscription token terminal (`code_bridge/assinatura/pty.rs`) clears the
-//!   environment first and passes a closed list, which has no `CLAUDE_*` variable.
+//!   environment first and passes a closed list, which has no `CLAUDE_*` variable. Only then
+//!   does [`aplicar`] add the profile's variable. A credential-only profile therefore runs
+//!   there on the shared configuration home, with only its credential key separated.
 //! - The Usage read of a `CLAUDE_SECURESTORAGE_CONFIG_DIR` profile also sets
 //!   `CLAUDE_CONFIG_DIR` to a home of its own in the app cache ([`casa_para_uso`]), because
 //!   such profiles share the client's usage cache.
 //!
-//! [`semente`] still seeds only the two Linux `CLAUDE_CONFIG_DIR` names. On a Mac it offers
-//! only the default, and credential-only profiles come from the shell discovery or a hand
-//! edit. Whether to keep the seed is an open decision, recorded in
-//! `.continue/contas-claude-macos.md`.
+//! ## The seed
+//!
+//! `carregar()` falls back to [`semente`] only when it has no registry to read: no
+//! configuration directory, no file, a file it cannot read, or one that does not parse
+//! (moved aside first).
+//! - The seed offers the default profile.
+//! - It adds each of the two known profiles, `~/.claude-blue3` and `~/.claude-pessoal` (both
+//!   `CLAUDE_CONFIG_DIR`), whose directory exists.
+//! - A valid registry is read as it is, and the seed never replaces it.
+//!
+//! Profiles of any other layout, credential-only ones included, come from the shell discovery
+//! below or a hand edit. Whether to keep or remove the seed is the owner's decision, recorded
+//! in `.continue/contas-claude-macos.md`.
 //!
 //! ## The rule that decides the design: the page sends an ID, never a path
 //!
