@@ -3,8 +3,9 @@
 //! Each one remembers its last folder. Split out of `code_bridge.rs` in 1.6.41.
 
 use super::*;
-// The fence's reader and atomic writer, shared by the last-folder preference below (1.46.25).
-use super::cerca::persistencia::{gravar_atomico, ler, Leitura};
+// The fence's reader and atomic writer, shared by the last-folder preference below (1.46.25), and its failure for
+// a folder name that is not valid text, which `pickFolder` answers with (1.47.8).
+use super::cerca::persistencia::{gravar_atomico, ler, Arquivo, Falha, Leitura, Problema};
 
 /// Teto do artefato salvo pela ponte (50 MB). A página é confiável (host
 /// canônico), mas o base64 vem por `eval` de mensagem — um limite explícito
@@ -169,12 +170,19 @@ pub(super) fn grava_ultima_pasta(window: &WebviewWindow, chave: &str, dir: &std:
 /// - **a malformed, unreadable or non-object file is left as it is.** Nothing is written over what could
 ///   not be read;
 /// - **the write replaces the file atomically** (`gravar_atomico`: a new file beside it, flushed, renamed
-///   over it). A reader sees the old map or the new one, and a write that fails leaves the old file.
+///   over it). A reader sees the old map or the new one, and a write that fails leaves the old file;
+/// - **a folder whose path is not valid text is not saved** (1.47.8, D22). It would be stored approximated
+///   (`U+FFFD` for each bad sequence), a path the next dialog cannot open. The check runs before the lock,
+///   so the file is not read or touched, and the previous preference stays. A name that contains `�` as
+///   real text is exact, and is saved as it is.
 fn gravar_no_mapa(
     arquivo: &std::path::Path,
     chave: &str,
     dir: &std::path::Path,
 ) -> Result<(), String> {
+    let Some(exato) = dir.to_str() else {
+        return Err("not valid UTF-8 text; not saved, the previous preference stays".into());
+    };
     let _trava = ULTIMAS_PASTAS.lock().unwrap_or_else(|e| e.into_inner());
     let mut mapa = match ler::<MapaDePastas>(arquivo) {
         Leitura::Valida(m) => m,
@@ -186,7 +194,7 @@ fn gravar_no_mapa(
             return Err("could not be read; left as it is".into());
         }
     };
-    mapa.insert(chave.to_string(), serde_json::json!(dir.to_string_lossy()));
+    mapa.insert(chave.to_string(), serde_json::json!(exato));
     let texto = serde_json::to_string_pretty(&mapa).map_err(|e| e.to_string())?;
     gravar_atomico(arquivo, texto.as_bytes()).map_err(|e| format!("could not be replaced: {e}"))
 }
@@ -212,6 +220,7 @@ pub(super) fn pick_folder(window: &WebviewWindow, req: String, v: &serde_json::V
         // Keep the PARENT: whoever picked ~/x/TDAH almost always comes back to pick another project
         // in ~/x, not to enter TDAH again. Kept even when the authorization below fails, so a retry
         // opens where the person was. It is a convenience (`ultimas-pastas.json`) and authorizes nothing.
+        // A parent whose path is not valid text is not saved (1.47.8): the previous preference stays.
         if let Some(pai) = escolhido.parent() {
             grava_ultima_pasta(&win, "pasta", pai);
         }
@@ -220,8 +229,19 @@ pub(super) fn pick_folder(window: &WebviewWindow, req: String, v: &serde_json::V
         // 1.46.16 the page hears about the folder only once it is in the list on disk; a list that
         // could not be read or written answers `ok: false` with a `codigo` and a sentence
         // (`cerca/persistencia.rs`), and nothing on disk changed.
+        // Since 1.47.8 (D22) the page hears the exact name or a refusal, never an approximation: `autorizar`
+        // refuses a folder whose picked or real path is not valid text (`pasta_nome_nao_representavel`) before it
+        // touches the list or the migration marker, and an `Ok` therefore always has a `to_str()`.
         match autorizar_pasta(&win, &escolhido) {
-            Ok(()) => reply(&win, &req, true, serde_json::json!({ "path": escolhido.to_string_lossy() })),
+            Ok(()) => match escolhido.to_str() {
+                Some(exato) => reply(&win, &req, true, serde_json::json!({ "path": exato })),
+                None => reply(
+                    &win,
+                    &req,
+                    false,
+                    Falha::new(Arquivo::Pastas, Problema::NomeNaoRepresentavel).json("error"),
+                ),
+            },
             Err(falha) => reply(&win, &req, false, falha.json("error")),
         }
     });

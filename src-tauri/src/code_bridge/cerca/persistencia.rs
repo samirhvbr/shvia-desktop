@@ -17,7 +17,9 @@
 //!   beside the original ([`guardar_ao_lado`]) before a write the person asked for replaces it;
 //! - **serializes every read-modify-write** under one lock, so two windows that authorize folders at once both land.
 //!   The app is single-instance (`tauri-plugin-single-instance`), so this process is the only writer;
-//! - **returns what went wrong** ([`Falha`]) as a code and a sentence for the person, with no path and no OS error.
+//! - **returns what went wrong** ([`Falha`]) as a code and a sentence for the person, with no path and no OS error;
+//! - **stores only exact names** ([`autorizar`], 1.47.8): a folder whose picked or real path is not valid text is
+//!   refused before anything is read or written, instead of being kept as an approximation.
 //!
 //! No window in here: [`Locais`] carries the three paths, so the test batch can drive it in a temporary folder.
 
@@ -112,6 +114,11 @@ pub(crate) enum Problema {
     GravacaoFalhou,
     /// The folder picked in the dialog could not be resolved to its real path (removed, unmounted, no access).
     PastaInacessivel,
+    /// The folder picked, or its real path, is not valid text (1.47.8): a name with bytes that are not UTF-8 on
+    /// Linux, or an unpaired surrogate on Windows. The list holds text, so it could only keep an approximation of the
+    /// name (`U+FFFD` for each bad sequence), which is another path: the fence would then guard a folder nobody
+    /// picked, and the page would hear a name that is not the one chosen.
+    NomeNaoRepresentavel,
 }
 
 /// A persistence failure, as the bridge answers it: a stable `codigo` for the page and a sentence for the person.
@@ -132,6 +139,7 @@ impl Falha {
         use Problema::*;
         match (self.arquivo, self.problema) {
             (_, PastaInacessivel) => "pasta_inacessivel",
+            (_, NomeNaoRepresentavel) => "pasta_nome_nao_representavel",
             (Pastas, LeituraSemPermissao) => "autorizacoes_sem_permissao",
             (Pastas, LeituraFalhou) => "autorizacoes_ilegiveis",
             (Pastas, Vazio) => "autorizacoes_vazias",
@@ -155,6 +163,9 @@ impl Falha {
         match (self.arquivo, self.problema) {
             (_, PastaInacessivel) => {
                 "a pasta escolhida não pôde ser aberta — ela não foi autorizada; confira se ela ainda existe e tente de novo"
+            }
+            (_, NomeNaoRepresentavel) => {
+                "o nome da pasta escolhida, de uma pasta acima dela ou do lugar para onde ela aponta tem caracteres que o ShvIA não consegue guardar exatamente — ela não foi autorizada e a lista de pastas autorizadas ficou como estava; renomeie essa pasta com outros caracteres e tente de novo"
             }
             (Pastas, LeituraSemPermissao) => {
                 "o ShvIA não tem permissão para ler a lista de pastas autorizadas deste computador — nada foi alterado; corrija a permissão da pasta de configuração do app e tente de novo"
@@ -276,9 +287,25 @@ pub(crate) fn lista(locais: &Locais) -> Result<Vec<PathBuf>, Falha> {
 /// when the installation qualifies, or empty. A blank one starts empty. A malformed one is copied beside the original
 /// first, then starts empty: neither the malformed list nor the bindings come back. An unreadable list stops here, and
 /// so does a failed write; in both cases the file on disk is what it was.
+///
+/// **Only exact text is stored** (1.47.8, D22). The folder picked and its real path must both be valid text
+/// ([`Problema::NomeNaoRepresentavel`] otherwise). Until 1.47.8 the real path went in with `to_string_lossy`, which
+/// writes `U+FFFD` for each sequence that is not UTF-8: the list then held a path that names another folder, or none,
+/// and the page heard the approximated name. Both checks run before the lock, so a refusal reads nothing and writes
+/// neither the list nor the migration marker. A name that is valid text and contains `U+FFFD` itself (`�` typed into
+/// the name) is exact text, and is stored as it is.
 pub(crate) fn autorizar(locais: &Locais, dir: &Path) -> Result<(), Falha> {
+    let nome_inexato = Falha::new(Arquivo::Pastas, Problema::NomeNaoRepresentavel);
+    // The folder as picked: the page is answered with it, so it has to be the exact name too.
+    if dir.to_str().is_none() {
+        return Err(nome_inexato);
+    }
     let canon = std::fs::canonicalize(dir)
         .map_err(|_| Falha::new(Arquivo::Pastas, Problema::PastaInacessivel))?;
+    // The real path: what the list keeps. A link with a valid name can resolve to a folder whose name is not.
+    let Some(canon_texto) = canon.to_str() else {
+        return Err(nome_inexato);
+    };
     let _trava = travar();
     // `gravada`: what `atual` holds is already on disk. The seed of a missing list is not, until this write.
     let (mut atual, gravada, guardar_copia) = match ler::<Vec<String>>(&locais.pastas) {
@@ -294,7 +321,7 @@ pub(crate) fn autorizar(locais: &Locais, dir: &Path) -> Result<(), Falha> {
         return Ok(());
     }
     if !presente {
-        atual.push(canon.to_string_lossy().into_owned());
+        atual.push(canon_texto.to_owned());
     }
     if guardar_copia {
         guardar_ao_lado(&locais.pastas).map_err(|e| falha_de_gravacao(Arquivo::Pastas, &e))?;

@@ -1926,7 +1926,9 @@ The rules now (`code_bridge/cerca/persistencia.rs`):
   the bindings come back. A blank file has nothing to keep and is replaced directly.
 - **Failures are answers.** `pickFolder` resolves with the folder only once it is in the list on disk. Otherwise it
   rejects with `{error, codigo}`: `autorizacoes_sem_permissao`, `autorizacoes_ilegiveis`,
-  `autorizacoes_sem_permissao_de_gravacao`, `autorizacoes_nao_gravadas` or `pasta_inacessivel`. A cancel still resolves
+  `autorizacoes_sem_permissao_de_gravacao`, `autorizacoes_nao_gravadas` or `pasta_inacessivel`, and since 1.47.8
+  `pasta_nome_nao_representavel`: the folder picked, or its real path, is not valid text, so only an approximation could
+  be stored, and the folder is refused before the list or the migration marker is touched. A cancel still resolves
   `{path: null}`, now with `canceled: true`. `setBinding` is `ok` only once the binding is on disk; `getBinding` no
   longer reads a broken file as "no binding" (`vinculos_*` codes). The fence's refusal for a blank or malformed list keeps
   `codigo: pasta_nao_autorizada` and adds `motivo`, because picking the folder again is the way out, and that is the

@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.47.8 - «Autorizar esta pasta» refuses a folder whose name cannot be kept exactly, instead of storing and answering an approximation
+
+**Validation pending.** Static review only: no test, build, native dialog or Desktop was run. The scenarios are in
+`.continue/20261207-f07-folder-grant-persistence.md`.
+
+F07/D22's open item. A folder name that is not valid text (bytes that are not UTF-8 on Linux, an unpaired surrogate on
+Windows) went through `to_string_lossy` in three places, which writes `�` for each bad sequence:
+- the real path stored in `pastas-autorizadas.json`;
+- the path `pickFolder` answered;
+- the parent remembered in `ultimas-pastas.json`.
+
+So the fence kept a path that names another folder, or none, and the page heard a name that was not the one chosen.
+
+- **`cerca/persistencia.rs` `autorizar()` checks the name before the lock.** The folder as picked, and its real path
+  after `canonicalize` (a link with a valid name can lead to one that is not), must both be valid text.
+  - If either is not, it returns the new `Falha` `NomeNaoRepresentavel`, with `codigo: pasta_nome_nao_representavel`
+    and a sentence with no path.
+  - The check runs before anything is read or written: the authorized list and the migration marker
+    (`pastas-autorizadas.migrada`) stay as they were.
+  - An accepted folder is stored with its exact text.
+- **`pickFolder` answers through its existing contract.**
+  - A refusal is `ok: false` with `{error, codigo}`, like the other failures since 1.46.16.
+  - Success answers the exact picked path.
+  - A cancel is unchanged: `{path: null, canceled: true}`, nothing touched.
+- **The J5 last-folder preference never stores an approximation.** `gravar_no_mapa` skips a path that is not valid
+  text before it takes its lock or reads the file, so `ultimas-pastas.json` and the previous preference stay as they
+  were.
+  - This applies to every purpose ('pasta', 'arquivos', 'salvar').
+  - A picked folder whose own name is the bad one still has its parent remembered, when the parent's path is valid
+    text.
+- **A name that contains `�` as real text is exact text,** and works as before.
+- **Docs:**
+  - ADR-031's list of `pickFolder` codes and the shim's comment name the new code;
+  - the D22 record gains the request, the answer and five batch scenarios.
+
 ## 1.47.7 - The shvia:// link line tells a real App Translocation from a folder of the person's named AppTranslocation
 
 **Validation pending.** Static review only: no test, build, Desktop or link was run or opened. The scenarios are in

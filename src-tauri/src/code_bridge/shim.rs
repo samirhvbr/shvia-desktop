@@ -195,7 +195,8 @@ pub const BRIDGE_JS: &str = r#"(function () {
     // -> {path} once the folder is in the authorized list on disk | {path:null, canceled:true} when the person cancels.
     // Rejects with {error, codigo} when the list could not be read or written (1.46.16): nothing was authorized and the
     // list on disk is as it was. `codigo`: autorizacoes_sem_permissao, autorizacoes_ilegiveis,
-    // autorizacoes_sem_permissao_de_gravacao, autorizacoes_nao_gravadas, pasta_inacessivel.
+    // autorizacoes_sem_permissao_de_gravacao, autorizacoes_nao_gravadas, pasta_inacessivel, and since 1.47.8
+    // pasta_nome_nao_representavel (the folder's picked or real path is not valid text, so it is not stored).
     pickFolder: function (inicio) { return post('pickFolder', typeof inicio === 'string' && inicio ? { inicio: inicio } : null); },
     // Escolhe arquivos com o diálogo NATIVO, que abre na última pasta usada
     // (o <input type="file"> do WebView não deixa escolher a pasta inicial e
