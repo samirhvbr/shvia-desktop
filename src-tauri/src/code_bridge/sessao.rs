@@ -812,14 +812,20 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
         // (`contém '/'`?), que erraria no primeiro alias novo. Quem sabe de qual
         // catálogo o valor saiu é quem montou o seletor, e ela diz.
         cmd.args(["--cwd", &dir]);
-        // Conta de assinatura (ADR-033). A página manda um `accountId` da lista; quem o
-        // traduz em `CLAUDE_CONFIG_DIR` é o `contas_claude::resolver` — o MESMO que o
-        // `claudeModels` usa, para descoberta e turno não poderem divergir de conta.
+        // Subscription account (ADR-033). The page sends an `accountId` from the list, never a path
+        // or a variable; an empty one means the default (`padrao`). The registry decides what the ID
+        // means: each profile there records its variable and its directory, either
+        // `CLAUDE_CONFIG_DIR` (the whole configuration home) or `CLAUDE_SECURESTORAGE_CONFIG_DIR`
+        // (the credentials only, with the configuration shared). `contas_claude::resolver` turns the
+        // ID into that pair. It is the SAME resolver `claudeModels` uses, so discovery and the turn
+        // cannot end up on different accounts. `contas_claude::aplicar` then sets that one variable
+        // on this child only; the default sets none.
         //
-        // 🔴 Falha ALTO, sem fallback. Cair na conta padrão quando o id não resolve seria
-        // rodar o turno numa assinatura que o usuário não escolheu, com a tela mostrando o
-        // nome da que ele escolheu — e sob assinatura isso gasta a cota da conta errada.
-        // Um erro na hora é barato; a sessão silenciosa na conta errada não é.
+        // 🔴 Fails LOUDLY, with no fallback. An unknown ID is refused (`conta_desconhecida`), and so is
+        // a profile whose directory is gone (`conta_indisponivel`). Falling back to the default would
+        // run the turn on a subscription the person did not choose while the screen shows the name of
+        // the one they did, and under a subscription that spends the wrong account's quota. An error
+        // now is cheap; a silent session on the wrong account is not.
         let (contas, _) = crate::contas_claude::registro(window.app_handle());
         let account_id = v.get("accountId").and_then(|x| x.as_str()).unwrap_or_default();
         let conta_dir = match crate::contas_claude::resolver(&contas, account_id) {
