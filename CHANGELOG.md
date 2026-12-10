@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.47.7 - The shvia:// link line tells a real App Translocation from a folder of the person's named AppTranslocation
+
+**Validation pending.** Static review only: no test, build, Desktop or link was run or opened. The scenarios are in
+`.continue/20261205-j5-macos-link-handler.md`.
+
+The macOS Diagnostics line «Destino dos links shvia://» (1.46.9) took any path containing `/AppTranslocation/` as a copy
+macOS was running through App Translocation. Two checks in `src-tauri/src/diagnostico/links.rs` did that:
+- **the location of the target** (`onde`);
+- **the check of the running copy** (`item`).
+
+So with `~/Projetos/AppTranslocation/ShvIA.app`, an ordinary folder of the person's:
+- **opened from there,** the copy was never compared with what macOS would pick, and the line said «não foi possível
+  determinar: esta cópia roda num local temporário do macOS» even when macOS pointed to that very copy;
+- **another ShvIA there** was described as «num local temporário do macOS» instead of «numa pasta do usuário».
+
+**Now both checks use one test, `translocada()`.** A path counts as translocated only inside macOS's per-user temporary
+area, where Gatekeeper mounts a translocated app (`/private/var/folders/…`, or `/var/folders/…` when the path could not
+be resolved). It must also have a whole path component named `AppTranslocation`. With that folder:
+- **macOS pointing to the copy that runs:** «esta instalação (versão X)».
+- **another copy there:** «outra instalação do ShvIA (versão Y, numa pasta do usuário)».
+- **a real translocation** keeps its warning and its hint to move the app to Aplicativos.
+
+**Unchanged:**
+- the development build line;
+- the read-only query to macOS (`URLForApplicationToOpenURL:`, nothing is opened);
+- the default application;
+- the locations by kind, so the panel and the copied report still carry no personal path;
+- the other platforms.
+
+**Docs:** the J5 record gains the request, the answer and the batch scenarios.
+
 ## 1.47.6 - docs/build.md says how to investigate a checkout lock refusal at step 4/4 of the Windows build
 
 Documentation only, and the investigation is a hypothesis for the test batch. 1.46.31 made `build-local.ps1` take the

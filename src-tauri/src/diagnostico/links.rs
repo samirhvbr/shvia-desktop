@@ -54,12 +54,31 @@ pub(crate) enum Destino {
     Indeterminado(String),
 }
 
+/// Whether `caminho` is a copy macOS runs through App Translocation: a quarantined app opened where
+/// it was downloaded, which Gatekeeper runs from a randomised read-only mount in the per-user
+/// temporary area, `$TMPDIR/AppTranslocation/<id>/d/<App>.app`. `$TMPDIR` lives under `/var/folders/`,
+/// which is `/private/var/folders/` once the `/var` symlink is resolved. `canonico()` resolves it, and
+/// its fallback, when the path cannot be resolved, keeps the path as macOS gave it.
+///
+/// Both the location of the target (`onde`) and the check of this copy (`item`) use this one test.
+/// Until 1.47.7 both asked only whether the path contained `/AppTranslocation/`. A person's own folder
+/// with that name (`~/Projetos/AppTranslocation/ShvIA.app`) then read as a temporary macOS location:
+/// the copy running from it was never compared, so the panel never said «esta instalação», and
+/// another copy there was named as temporary instead of «numa pasta do usuário». Now the name counts
+/// only as a whole path component inside macOS's temporary area, never inside the home folder.
+fn translocada(caminho: &str) -> bool {
+    caminho
+        .strip_prefix("/private/var/folders/")
+        .or_else(|| caminho.strip_prefix("/var/folders/"))
+        .is_some_and(|resto| resto.split('/').any(|parte| parte == "AppTranslocation"))
+}
+
 /// A location by kind. `home` is the person's home folder, used only to recognise it.
 fn onde(caminho: &str, home: Option<&str>) -> &'static str {
     let home = home
         .map(|h| h.trim_end_matches('/'))
         .filter(|h| !h.is_empty());
-    if caminho.contains("/AppTranslocation/") {
+    if translocada(caminho) {
         return "num local temporário do macOS";
     }
     if caminho.starts_with("/Applications/") {
@@ -136,8 +155,10 @@ pub(crate) fn item(
     };
 
     // Run from a quarantined download, macOS moves the app to a temporary place, and the registered
-    // copy is the one in the download folder: the paths differ even when it is the same app.
-    if atual.caminho.contains("/AppTranslocation/") {
+    // copy is the one in the download folder: the paths differ even when it is the same app. Only a
+    // real translocation (`translocada`) stops the comparison; a folder of the person's that happens
+    // to be called AppTranslocation is compared like any other.
+    if translocada(&atual.caminho) {
         return Item::novo(
             ROTULO,
             Veredito::Aviso,
