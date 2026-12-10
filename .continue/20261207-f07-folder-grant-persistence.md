@@ -454,14 +454,24 @@ that are not UTF-8, a Windows unpaired surrogate). A name that contains `U+FFFD`
 - no existing test reads the changed lines (the only `include_str!("dialogos.rs")`, in `aparelho.rs`, checks
   `files.pick`'s deadline).
 
-**Not run:** no `cargo` build, test or clippy, no native dialog, no Desktop.
+**Not run by this round:** no `cargo` build, test or clippy, no native dialog, no Desktop. The review of #313
+(10/12/2026, Linux) ran them before the merge, except the native dialog and the Desktop:
+- `cargo test --locked`, whole crate: 548 passed, 0 failed;
+- `cargo clippy --all-targets --locked -- -D warnings`: clean, except the pre-existing `nonminimal_bool` that the local
+  rustc 1.96 reports in `resume_owner.rs`, which this change does not touch;
+- every `prova:*` script CI runs: 25/25;
+- a 16-test harness with real non-UTF-8 folders: green on 1.47.8, and 12 red on 1.47.7's code.
+
+Since 1.47.9, three smaller tests drawn from that harness are in the crate (below).
 
 **Remaining risks:**
 - **What the native dialog returns for such a name is not measured.** If a backend (GTK, the XDG portal, macOS,
   Windows) already hands back an approximated path, that path does not exist, and the answer is `pasta_inacessivel`,
   not the new code. Either way nothing approximated is stored. Cases 1 and 2 below measure it.
 - **Entries stored approximated by an earlier version stay in the list.** No migration rewrites them. They name a path
-  that does not exist, so they authorize nothing.
+  that normally does not exist. If a folder with that literal `�` name is ever created there, the entry authorizes it.
+  (Corrected in 1.47.9. This round first said they authorize nothing. The review of #313 measured it on 1.47.7's code:
+  picking `caf\xE9` stored `caf\u{FFFD}`, and the fence then let in a sibling folder really named `caf�`.)
 - **The Web still treats every `pickFolder` rejection as a cancel** (`code-mode.js`, *Risks and pending items* above).
   The page receives the new `{error, codigo}`, but it may show nothing until that SHVIA-WEB item is done.
 - **On macOS** APFS refuses names that are not valid UTF-8, so cases 1 and 2 are Linux cases (and, with an unpaired
@@ -532,6 +542,9 @@ that are not UTF-8, a Windows unpaired surrogate). A name that contains `U+FFFD`
 - `gravar_no_mapa` with a non-UTF-8 folder. Assert that the file is left byte for byte, and that a valid parent is
   still saved.
 
+Three of them are in the crate since 1.47.9: the non-UTF-8 name, the link to one, and `gravar_no_mapa`'s refusal
+(section *Tests that pin the refusal* below).
+
 ## Branch and PR (1.47.8)
 
 - **Branch:** `fix/d22-folder-name-utf8`, from `origin/master` `7b7e0d28` (1.47.7).
@@ -541,5 +554,29 @@ that are not UTF-8, a Windows unpaired surrogate). A name that contains `U+FFFD`
   - `3c47875`: the commit that adds this section;
   - the commit that adds the PR link.
 - **PR:** [#313](https://github.com/samirhvbr/shvia-desktop/pull/313), draft, no labels, opened on 10/12/2026 at head
-  `3c47875`.
+  `3c47875`. Merged on 10/12/2026 at head `d764c9d`, as `f7530fd`, after a review that found nothing blocking.
 - Validation stays pending until the batch runs the cases above.
+
+## Tests that pin the refusal (10/12/2026, 1.47.9)
+
+1.47.8 shipped without a test of its own. Its refusal is the kind of change that breaks without anyone seeing: a folder
+approximated with `�` is a folder nobody picked, kept in the fence. Three tests, Linux only:
+
+- **`cerca.rs`, `tests_cerca`:**
+  - `nome_que_nao_e_texto_e_recusado_sem_tocar_a_configuracao`: `autorizar` refuses a folder named `caf\xE9` with
+    `pasta_nome_nao_representavel`. Every file in the configuration folder keeps its bytes: the list, which already
+    holds one folder, and the marker. No temporary file is left.
+  - `link_valido_para_pasta_que_nao_e_texto_e_recusado`: a link named `link-valido` to such a folder is refused the
+    same way.
+- **`dialogos.rs`, `tests`:** `pasta_que_nao_e_texto_nao_troca_a_ultima_pasta`. `gravar_no_mapa` with such a folder
+  leaves `ultimas-pastas.json` with the same bytes and the same mtime.
+
+**Why `#[cfg(target_os = "linux")]` and not `#[cfg(unix)]`:** the names are built from raw bytes. Linux accepts them.
+macOS's APFS refuses names that are not valid UTF-8, so on the macOS runner the folder could not be created and the test
+would fail without measuring anything. Windows names are not bytes.
+
+**Proof by reversion:** with 1.47.7's `persistencia.rs` and `dialogos.rs` (#313's code diff applied in reverse), the
+three go red, each on its refusal assertion. With 1.47.8's code they pass.
+
+- **Branch:** `test/fence-non-utf8-names`, from `origin/master` `f7530fd` (1.47.8). Not pushed by the session that
+  wrote it.

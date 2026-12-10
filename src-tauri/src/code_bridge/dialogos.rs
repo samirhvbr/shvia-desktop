@@ -469,4 +469,30 @@ mod tests {
         assert_eq!(sanitize_filename("a\nb*c?.png"), "abc.png");
         assert!(sanitize_filename(&"x".repeat(500)).len() <= 120);
     }
+
+    /// 1.47.8 (D22): a folder whose path is not valid text is not remembered as the last folder, and the file that
+    /// holds the previous preference is not even rewritten: same bytes, same mtime. Linux only, as in `tests_cerca`:
+    /// the name is built from raw bytes.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn pasta_que_nao_e_texto_nao_troca_a_ultima_pasta() {
+        use std::os::unix::ffi::OsStrExt;
+        let raiz =
+            std::env::temp_dir().join(format!("shvia-ultimas-pastas-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&raiz);
+        let pasta = raiz.join(std::ffi::OsStr::from_bytes(b"caf\xE9"));
+        std::fs::create_dir_all(&pasta).unwrap();
+        let arquivo = raiz.join("ultimas-pastas.json");
+        std::fs::write(&arquivo, "{\n  \"pasta\": \"/x/anterior\"\n}").unwrap();
+        let bytes = std::fs::read(&arquivo).unwrap();
+        let mtime = std::fs::metadata(&arquivo).unwrap().modified().unwrap();
+
+        assert!(super::gravar_no_mapa(&arquivo, "pasta", &pasta).is_err());
+        assert_eq!(std::fs::read(&arquivo).unwrap(), bytes);
+        assert_eq!(
+            std::fs::metadata(&arquivo).unwrap().modified().unwrap(),
+            mtime
+        );
+        let _ = std::fs::remove_dir_all(&raiz);
+    }
 }
