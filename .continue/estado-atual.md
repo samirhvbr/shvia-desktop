@@ -12,16 +12,19 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > **Ler primeiro.** Notas de continuidade: o que está **em aberto**. O que já
 > está implementado mora em [`../docs/funcionalidades.md`](../docs/funcionalidades.md),
 > e o porquê das decisões em [`../docs/decisoes.md`](../docs/decisoes.md).
-> Last updated: **09/12/2026** (version 1.47.0). Versions here are integrated into master (`version.md`) unless a
+> Last updated: **10/12/2026** (version 1.47.4). Versions here are integrated into master (`version.md`) unless a
 > line names a platform's package: what each platform has received, and what Anna a package carries, is in *Onde
 > estamos*, 05/12/2026 (not reviewed since). From 1.46.6 to 1.46.31, all on 07–09/12/2026, the functional validation
 > of each item below is pending unless it says otherwise; the CHANGELOG has the detail and each `.continue/` record the
 > test batch:
+> - **1.47.4** = the pin moves to engine 1.2.60 (Release `shvia-v1.2.60`): a resume note reaches the root agent on its
+>   first resumed turn, also on a completed run, and the run keeps its start instruction (fork 1.2.59); the local viewer
+>   refuses to be framed (1.2.60). Open: a real resume with a note on the packaged binary.
 > - **1.47.0** = a Pentest run takes a test context: the person attaches an instruction file (or a note before a
 >   resume) through the Desktop's own picker; the engine gets the path of a private copy, the page only name and size
 >   (ADR-055, `docs/PENTEST/authorization.md` "Test context"). Open: the SHVIA-WEB screen (second stage), the native
->   dialogs on a Mac, a real model, and two engine limits that need a fork change (a resume note is read only when the
->   root agent checks its messages; phase 2, a secret channel not kept in clear).
+>   dialogs on a Mac, a real model, and phase 2, a secret channel not kept in clear (fork #70, open). The late resume
+>   note was fixed in the fork's 1.2.59 and is pinned since 1.47.4.
 > - **1.46.31** = `build-local.ps1` takes the checkout lock before it changes the checkout (P1;
 >   [20261209-p1-windows-checkout-lock.md](20261209-p1-windows-checkout-lock.md)); this update of the header is part of it.
 > - **1.46.27 to 1.46.30** = N5: after a Homebrew upgrade, «em dia» only with the same version confirmed; an old runner's

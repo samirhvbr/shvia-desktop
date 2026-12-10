@@ -203,6 +203,10 @@ The first long runs on the owner's Mac (30/10 and 02/11/2026) found what a Linux
 - **Engine 1.2.58 (1.45.6)** keeps a completed run's result when the run is resumed: the status, the end time and the scan
   results stay until a new `finish_scan` replaces them. Until 1.2.57 every resume reopened the record first, so a resume that only
   looked, or died, left a finished run `running` with no summary for good, and `savePentestReport()` then wrote a PDF without it.
+- **Engine 1.2.60 (1.47.4)** gives a resume note (1.47.0) to the root agent on its first resumed turn, also on a run that had
+  already completed, and keeps the start's text as the run's instruction, with each note in `resume_instructions` (fork 1.2.59).
+  On 1.2.58 the note waited until the agent drained its messages, and a completed run never read it. 1.2.60 also tells browsers
+  not to frame the local viewer (backported from upstream v1.8.0).
 - **Open Docker (1.39.0)**: on a Mac whose Docker is installed and not answering, `pentestPreflight().docker.canOpen` is `true`
   and `pentestOpenDocker()` hands Docker Desktop to the system (`/usr/bin/open` with the app's own path). It asks Docker first,
   launches only for a daemon that verifiably does not answer, and answers `starting` for 45 s afterwards instead of launching

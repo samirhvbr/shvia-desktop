@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.47.4 - Pin the Pentest engine at 1.2.60, so a resume note reaches the agent on its first resumed turn
+
+A resume note (1.47.0) went to engine 1.2.58, where a headless run read it only when the root agent drained its
+messages, and a completed run never read it. That engine also replaced `run.json` `instruction` with the note. The
+fork fixed both in 1.2.59 (fork #68), and 1.2.60 (fork #69) adds the local viewer's frame protection from upstream
+v1.8.0. Release `shvia-v1.2.60` carries both; 1.2.59 has no Release of its own.
+
+- **`pentest-engine.json`** moves from 1.2.58 to 1.2.60. The floor (`PENTEST_MINIMO`) does not move.
+- **The consent's resume line** (`pentest/context.rs`) now says the main agent gets the note on the first turn of the
+  resume, also on a run that had already finished. The start line is unchanged.
+- **Docs:**
+  - `docs/PENTEST/authorization.md`, "Resume": 1.2.60's behavior, with 1.2.58's kept as measured history;
+  - ADR-055, "Amendment, 1.47.4";
+  - `docs/funcionalidades.md`, the engine pin lines in `docs/PENTEST/activity.md` and `auto-resume.md`;
+  - `.continue/estado-atual.md`.
+- **Version 1.47.4:** 1.47.3 is held by the draft #308.
+
+| Asset | Bytes | sha256 |
+|---|---|---|
+| `pentest-aarch64-apple-darwin` | 95,449,408 | `37d131fc…b116` |
+| `pentest-x86_64-unknown-linux-gnu` | 118,905,080 | `0c0add53…3fe2` |
+
+- **Where the binaries come from.** The Mac binary was built on the owner's Mac from the tag with the fork's
+  `scripts/build-pentest-local.sh --upload`: twice, the fork's `Pentest binaries` workflow got no hosted macOS arm64
+  runner. The Linux binary is that workflow's build of the same tag, checked inside the job with `--fork-version`, and
+  attached by hand from the run's artifacts. It is about 11 MB larger than 1.2.58's, which was built on another Linux.
+- **Checked:** each digest and size on the file downloaded back from the Release. The Mac file answered
+  `--fork-version` 1.2.60 with an empty environment. Both lines are in the Release's `SHA256SUMS`.
+- **Not measured:**
+  - a real resume with a note on the packaged binary;
+  - the Linux binary run on a Linux computer;
+  - `cargo test`, which on a Mac needs the staged engine, and the macOS and Windows CI jobs.
+
 ## 1.47.2 - Update rustls to 0.23.48 and keep the ring provider, with its new deprecation allowed where it is installed
 
 Dependabot's #286 moved `rustls` from 0.23.46 to 0.23.48, and CI refused it: 0.23.48 deprecates
