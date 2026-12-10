@@ -377,7 +377,8 @@ checkout `C:\x\shvia-desktop`.
     build" (guide, CHANGELOG, version);
   - the commit that adds this section;
   - the commit that adds the PR link.
-- **PR:** draft, no labels. The link is added once it exists. The published head is in the chat answer.
+- **PR:** [#311](https://github.com/samirhvbr/shvia-desktop/pull/311), draft, no labels, opened on 10/12/2026 at head
+  `1d326fb`. The published head is in the chat answer.
 - The functional acceptance stays pending, and so does the intermediate hypothesis.
 
 ## Branch and PR
