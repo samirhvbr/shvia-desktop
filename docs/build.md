@@ -806,6 +806,67 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    - **Unchanged:** `build-local.sh`, the hand generation (`npm run release:manifest`) and the lock's
      rules.
 
+   **Investigating a refusal at step 4/4 on Windows (1.47.6).** The D9 generation can be refused by the lock of the
+   very build that started it.
+   - **What is covered and what is a hypothesis.** CI covers the normal run: `windows-installer.yml` runs
+     `build-local.ps1` in Windows PowerShell with `actions/setup-node`'s `node.exe`, and it passed on #304. The case
+     below is a hypothesis from the 1.46.31 record, not reproduced, and is left for the test batch.
+   - **The symptom.** Step 4/4 ends with `release-manifest falhou (exit 1)`. Just before it, `checkout-lock.mjs` prints
+     "Another run is using this checkout: pid <P> on <host>, run <id>, build, since …".
+     - When `<P>` is this window's `$PID` and `<id>` starts with `build-local-ps1-<P>-`, the holder is this same build:
+       its own generator did not recognise the lock.
+     - The script's `finally` then releases the lock as usual.
+   - **What recognition takes.** `release-manifest.mjs` calls `heldByParent` in `scripts/checkout-lock.mjs`, and it
+     needs all three of these:
+     - **the run id:** the owner's run id equals `SHVIA_MANIFEST_RUN_ID`, which `build-local.ps1` sets to its own run
+       id (`build-local-ps1-<pid>-<12 hex>`) for the D9 call only;
+     - **the parent pid:** the owner's pid equals the generator's parent pid (`process.ppid`). The owner pid is the
+       PowerShell `$PID`, so `node` must be started by this PowerShell directly;
+     - **the host:** the owner's host equals the generator's `os.hostname()`.
+
+     If any of the three fails, the generator tries to take the lock itself, finds the build's, and refuses.
+     - A refusal that names "another machine" points at the host.
+     - One that names this window points at the parent pid or the run id.
+   - **The suspected cause: an intermediate process.**
+     - **What it is:** `node` resolves to a launcher that starts the real `node.exe` as its own child. Examples are
+       some version managers' shims, or a `node.cmd` run through `cmd.exe`.
+     - **Why it breaks:** the generator's parent is then the launcher, not `$PID`.
+     - **What still works:** the `acquire` at the start of the build, which gets `--pid $PID` explicitly. Only the
+       generator's own `process.ppid` changes.
+   - **First, `Get-Command node -All`,** in the window that runs the build. It lists every command named `node` that
+     PowerShell can run, in the order it resolves them: aliases and functions (from the profile) before applications,
+     and applications in `PATH` order. The first line is the one the script runs. Its `CommandType` and `Source`
+     show:
+     - **an alias or a function:** a wrapper from the profile. Read it with `(Get-Command node).Definition`;
+     - **a `.cmd` or `.bat`:** started through `cmd.exe`, so an intermediate by construction;
+     - **a `.ps1`:** runs inside this PowerShell, so not an intermediate by itself;
+     - **an `.exe`:** the folder it comes from, such as the official installer's `C:\Program Files\nodejs`, an
+       nvm-windows link, a Scoop or Chocolatey shim folder, or a Volta folder.
+
+     It does not show whether that `.exe` is Node itself or a launcher. Both appear as an `Application` with a path,
+     and a folder name is a hint, not proof.
+   - **The process evidence still needed.** Collect it without running the build and without touching the lock:
+     - **The parent of `node`.** In the same window, read `$PID`, then `node -p "process.ppid"` and
+       `node -p "process.execPath"`.
+       - A `ppid` equal to `$PID` means `node` starts directly here.
+       - A different one is the intermediate's pid. `execPath` then names the real `node.exe`, which may differ from
+         `Get-Command`'s `Source`.
+     - **The intermediate itself:**
+       `Get-CimInstance Win32_Process -Filter "ProcessId=<ppid>" | Select-Object ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine`.
+       Its `ParentProcessId` should be `$PID`.
+     - **The failing run's holder line,** as printed in the refusal: pid, host, run id and mode.
+
+     Without this evidence, a refusal at step 4/4 is not attributed to an intermediate.
+   - **Keep the lock.**
+     - Do not remove `src-tauri\target\.build-local.lock` while a build runs.
+     - Do not set `SHVIA_MANIFEST_RUN_ID` by hand.
+     - Do not finish a refused build with `npm run release:manifest`. That is a hand generation with its own lock and
+       its own run id, not this build's D9 step.
+     - If the evidence shows an intermediate, run the build from a window where `node -p "process.ppid"` equals
+       `$PID`, for example with the real `node.exe`'s folder first in that window's `PATH`. The generator then
+       recognises the lock as designed.
+     - Changing what `heldByParent` accepts needs its own measured change.
+
    **Since 1.45.4 a Mac publish checks that the app carries anna.** Before the upload, the `.app` inside the
    `.app.tar.gz` that goes up must have `Contents/MacOS/anna` with both slices, unless `--no-anna`
    (`verify_macos_anna`, next to the `lipo` check). The reuse path passes through it too. It is the second line
