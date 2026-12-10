@@ -73,8 +73,13 @@
 //! ## The seed
 //!
 //! `carregar()` falls back to [`semente`] only when it has no registry to read: no
-//! configuration directory, no file, a file it cannot read, or one that does not parse
-//! (moved aside first).
+//! configuration directory, no file, a file it cannot read, or one that does not parse.
+//! A file that does not parse has two possible outcomes:
+//! - **It is moved aside.** The original is kept next to it as
+//!   `contas-claude.json.unreadable-<seconds>`, and the Desktop tries to write the seed in
+//!   its place.
+//! - **Moving it aside fails.** The original stays where it is, untouched, and the seed is
+//!   answered for that read only, without being written.
 //! - The seed offers the default profile.
 //! - It adds each of the two known profiles, `~/.claude-blue3` and `~/.claude-pessoal` (both
 //!   `CLAUDE_CONFIG_DIR`), whose directory exists.

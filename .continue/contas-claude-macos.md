@@ -328,7 +328,11 @@ Tests, real accounts and functional acceptance are for the batch.
   - no configuration directory (answered, not written);
   - no file (written);
   - an unreadable file (answered, not written);
-  - a file that does not parse (moved aside as `.unreadable-<seconds>`, then written).
+  - a file that does not parse, with two possible outcomes:
+    - **moved aside:** the original is kept next to it as `contas-claude.json.unreadable-<seconds>`, and the Desktop
+      tries to write the seed in its place;
+    - **the move fails:** the original stays where it is, untouched, and the seed is answered for that read only,
+      not written.
 - **What the seed holds.** `semente()` is the default plus `~/.claude-blue3` and `~/.claude-pessoal` when each
   directory exists, both `CLAUDE_CONFIG_DIR`.
 - **The callers of `resolver()`:**
@@ -367,6 +371,11 @@ Not touched:
 
 No test, build or real account. The PR number and the published SHA are reported in the session's answer and on the
 PR.
+
+**Amended in the same PR (10/12/2026).** The header and the list above now give the two outcomes of a file that does
+not parse. Before, they said only «moved aside first» and «then written», which covered neither a failed move nor a
+failed write. The *Decision brief* above is unchanged. Its table already gives that outcome for a registry that cannot
+be loaded (the file left untouched, the seed shown and not written), in its «no read permission» row.
 
 ---
 
