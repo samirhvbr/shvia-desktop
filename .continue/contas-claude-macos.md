@@ -294,6 +294,91 @@ published SHA are reported in the session's answer and on the PR.
 
 ---
 
+## Three review points on the module header (10/12/2026, 1.47.5)
+
+> Documentation only, on branch `docs/claude-accounts-header-review`, from `origin/master` `0247bc3` (1.47.3, with #306
+> and #308 merged). The two sections above stay as written.
+
+**The request** (translated from Portuguese): on shvia-desktop on samirb3, finish the three documentation points from
+the review of #306 that are still in the header of `src-tauri/src/contas_claude.rs` after #308 merged:
+1. correct where `contas-claude.json` lives, since `arquivo()` uses `app_config_dir()`;
+2. describe `semente()` without tying it to an operating system: when `carregar()` has to fall back to the seed, it
+   offers the default profile and adds each of the two known profiles whose directory exists, a valid registry is
+   still read normally, and keeping or removing the seed stays with the owner;
+3. complete who uses `resolver()`, checking the login status query, the token terminal and the `settings.json`
+   destination in `cli_config.rs`. The terminal clears the environment before applying the profile's variable, and a
+   credential-only profile keeps using the shared configuration.
+
+The rest of the request:
+- add the request and the answer here, briefly, keeping #306's and #308's history;
+- re-check master, PRs, worktrees and the next free version;
+- publish a single documentation draft with no labels;
+- review by reading, check the links and run `git diff --check`;
+- keep the code and `sessao.rs`'s merged comment.
+
+Tests, real accounts and functional acceptance are for the batch.
+
+**What was checked.**
+- **The state.** Master `0247bc3`; no open PR and no worktree on these files.
+- **The version.** 1.47.4 was free at the start, but the check right before the push found #309 (pinning the Pentest
+  engine), opened at 10:14:02Z, already on 1.47.4. This delivery moved to 1.47.5 before anything was published.
+- **The registry's location.** `arquivo()` uses `app.path().app_config_dir()`.
+- **When the seed is used.** `carregar()` answers [`semente`] in these cases, and reads a valid file through
+  `do_json()` and `normalizar()`, never replacing it:
+  - no configuration directory (answered, not written);
+  - no file (written);
+  - an unreadable file (answered, not written);
+  - a file that does not parse, with two possible outcomes:
+    - **moved aside:** the original is kept next to it as `contas-claude.json.unreadable-<seconds>`, and the Desktop
+      tries to write the seed in its place;
+    - **the move fails:** the original stays where it is, untouched, and the seed is answered for that read only,
+      not written.
+- **What the seed holds.** `semente()` is the default plus `~/.claude-blue3` and `~/.claude-pessoal` when each
+  directory exists, both `CLAUDE_CONFIG_DIR`.
+- **The callers of `resolver()`:**
+  - `sessao.rs` (the turn);
+  - in `code_bridge.rs`: `claudeModels`, `claudeUsage`, `claudeAuthStatus`, `claudeAuthLoginStart` and
+    `claudeSubscriptionConnect` (the token terminal, `assinatura/pty.rs`: `env_clear()`, a closed list, then
+    `aplicar()`);
+  - `cli_config.rs`, which resolves the registry's `selecionada` and keeps a `CLAUDE_CONFIG_DIR` profile's
+    directory as the destination. Anything else goes to `~/.claude/settings.json`.
+
+**The answer.** Only the module's top comment, plus the version and the CHANGELOG:
+1. **The registry** is in the app's configuration directory (`app_config_dir()`, see `arquivo()`).
+2. **A new «The seed» section** replaces the paragraph that tied the seed to Linux and the Mac. It states:
+   - when `carregar()` falls back;
+   - what the seed offers;
+   - that a valid registry is read as it is, and that other layouts come from discovery or a hand edit;
+   - that keeping or removing it is the owner's decision.
+3. **«Every path that runs or configures the client»** now lists all of the callers above, including the
+   `cli_config.rs` destination rule.
+   - «What `aplicar` does not do» adds the login status query to the children that inherit the app's environment.
+   - It also says the token terminal clears the environment before `aplicar()` adds the profile's variable, so a
+     credential-only profile runs there on the shared configuration.
+
+The version is 1.47.5, with the six carriers synced by `scripts/sync-version.mjs` and a CHANGELOG entry.
+
+Not touched:
+- the code, and `sessao.rs`'s comment from #308;
+- the `semente()` decision;
+- the WEB `claude_accounts_empty` copy.
+
+**Checks.**
+- Review by reading.
+- The cited files, verbs and linked public items exist.
+- `git diff --check`.
+- `sync-version --verificar`.
+
+No test, build or real account. The PR number and the published SHA are reported in the session's answer and on the
+PR.
+
+**Amended in the same PR (10/12/2026).** The header and the list above now give the two outcomes of a file that does
+not parse. Before, they said only «moved aside first» and «then written», which covered neither a failed move nor a
+failed write. The *Decision brief* above is unchanged. Its table already gives that outcome for a registry that cannot
+be loaded (the file left untouched, the seed shown and not written), in its «no read permission» row.
+
+---
+
 ## Historical proposal (08–09/09/2026, unchanged)
 
 > **Status: proposed, not decided.** WIP under `.continue/` per `CLAUDE.md`. If it is

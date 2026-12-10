@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.47.5 - The Claude accounts header names where the registry lives, what the seed does, and every caller of `resolver()`
+
+Documentation only; no behavior changes. It finishes three points from the review of #306 that were still in the
+header of `src-tauri/src/contas_claude.rs` after #308:
+- **Where the registry lives.** `contas-claude.json` is in the app's configuration directory (`arquivo()` uses
+  `app_config_dir()`), not its data directory.
+- **The seed, described by what it does, not by operating system.**
+  - When `carregar()` has no registry to read (no configuration directory, no file, an unreadable file, or one that
+    does not parse), `semente()` offers the default profile plus each of the two known profiles whose directory exists.
+  - A valid registry is read as it is.
+  - Keeping or removing the seed stays the owner's decision.
+- **Every caller of `resolver()`:**
+  - the turn;
+  - the model list, the Usage read, the login status query, the login and the subscription token terminal;
+  - the `settings.json` destination in `cli_config.rs`, which resolves the registry's selected ID and writes a
+    credential-only profile's file to the shared `~/.claude`.
+
+The header also says that the token terminal clears the environment before `aplicar()` adds the profile's variable.
+A credential-only profile therefore runs there on the shared configuration.
+
+Version: 1.47.5, because #309 (pinning the Pentest engine) published 1.47.4 while this delivery was being prepared.
+
 ## 1.47.4 - Pin the Pentest engine at 1.2.60, so a resume note reaches the agent on its first resumed turn
 
 A resume note (1.47.0) went to engine 1.2.58, where a headless run read it only when the root agent drained its
