@@ -3783,3 +3783,11 @@ That rule holds here too.
 The engine source of 1.2.58, with only the WEB authorization fetch replaced, a local scripted model and the real
 sandbox, guard and two disposable targets. The full table is in `docs/PENTEST/authorization.md`, "Where the text ends up".
 Not measured: the packaged binary, the native dialogs on a Mac, a real model, and the WEB page.
+
+### Amendment, 1.47.4: engine 1.2.60
+
+The pin moves to engine 1.2.60, which carries the fork's 1.2.59 (fork #68), the fork change the resume-note consequence
+above asked for. A headless engine now gives the note to the root agent as the last message of its first resumed turn,
+also on a run that had already completed. `run.json` `instruction` keeps the start's text, and each note is appended to
+`resume_instructions`. The consent's resume line says so. 1.2.60 itself adds the local viewer's frame protection (fork
+#69). Measured by the fork with its own scripted model; not measured here with the packaged binary.
