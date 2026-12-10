@@ -267,7 +267,8 @@ Services (`lsregister`) are the tester's choice and must be written down with th
 - **Commits:**
   - `15bd46d`: "1.47.7 - The shvia:// link line tells a real App Translocation from a folder of the person's named
     AppTranslocation" (`links.rs`, CHANGELOG, version);
-  - the commit that adds this section;
+  - `dbe5a20`: the commit that adds this section;
   - the commit that adds the PR link.
-- **PR:** see the commit after this section.
+- **PR:** [#312](https://github.com/samirhvbr/shvia-desktop/pull/312), draft, no labels, opened on 10/12/2026 at head
+  `dbe5a20`.
 - Validation stays pending until the batch runs the script above.
