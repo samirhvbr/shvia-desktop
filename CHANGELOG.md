@@ -33,6 +33,22 @@ v1.8.0. Release `shvia-v1.2.60` carries both; 1.2.59 has no Release of its own.
   - the Linux binary run on a Linux computer;
   - `cargo test`, which on a Mac needs the staged engine, and the macOS and Windows CI jobs.
 
+## 1.47.3 - The turn's account comment in `sessao.rs` covers both account variables
+
+Documentation only; no behavior changes. Next to the `contas_claude::resolver()` and `aplicar()` calls in
+`src-tauri/src/code_bridge/sessao.rs`, the comment on `accountId` was in Portuguese and said the resolver turns the ID
+"into `CLAUDE_CONFIG_DIR`", which has been incomplete since profiles record their variable (1.4.28).
+
+It now says, in English, that:
+- the page sends only the ID;
+- the registry decides each profile's variable and directory, either `CLAUDE_CONFIG_DIR` (the whole configuration
+  home) or `CLAUDE_SECURESTORAGE_CONFIG_DIR` (the credentials only, with the configuration shared);
+- `aplicar()` sets that one variable on this child, and the default sets none;
+- an unknown ID (`conta_desconhecida`) or a profile whose directory is gone (`conta_indisponivel`) is refused, with no
+  fallback.
+
+The record is in `.continue/contas-claude-macos.md`.
+
 ## 1.47.2 - Update rustls to 0.23.48 and keep the ring provider, with its new deprecation allowed where it is installed
 
 Dependabot's #286 moved `rustls` from 0.23.46 to 0.23.48, and CI refused it: 0.23.48 deprecates

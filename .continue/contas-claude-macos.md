@@ -249,6 +249,51 @@ reported in that answer and on the PR, since a file cannot name the commit that 
 
 ---
 
+## The turn's account comment in `sessao.rs` (10/12/2026, 1.47.3)
+
+> Documentation only, on branch `docs/session-account-comment`, from `origin/master` `08a9b9f` (1.47.2, with #306
+> merged). It closes the first item of *Seen while reading, left alone* in the section above, which stays as written.
+
+**The request** (translated from Portuguese): on shvia-desktop on samirb3, correct in English (US) the comment on
+`accountId` in `src-tauri/src/code_bridge/sessao.rs`, next to the `contas_claude::resolver()` and `aplicar()` calls.
+- It should say that the page sends the ID, the registry decides the profile's variable and directory, and an unknown
+  ID is refused, covering both `CLAUDE_CONFIG_DIR` and `CLAUDE_SECURESTORAGE_CONFIG_DIR`.
+- Documentation only: the `semente()` decision, the inherited-environment behavior and the WEB copy stay in their
+  fronts.
+- Save the request and the answer in a brief section here, keeping #306's history.
+- Check master and any equivalent fix first, then publish a single draft PR with no labels, following the Desktop's
+  documentation convention.
+- Review by reading and `git diff --check`; tests and real accounts are for the batch.
+
+**What was checked.**
+- **The pending item was still there.** `origin/master` `08a9b9f` still carried the Portuguese comment, which said
+  the resolver turns the ID «into `CLAUDE_CONFIG_DIR`». No PR was open.
+- **The code:**
+  - `achar()` reads an empty ID as `padrao`, and `resolver()` returns `None` for it, so `aplicar()` sets nothing;
+  - `resolver()` refuses an unknown ID (`conta_desconhecida`) and a profile whose directory is gone
+    (`conta_indisponivel`), and the turn replies with that error.
+
+**The answer.**
+- **The comment is rewritten in English, as comments only.** It says that:
+  - the page sends an `accountId`, never a path or a variable, and an empty one means `padrao`;
+  - the registry records each profile's variable and directory: `CLAUDE_CONFIG_DIR` for the whole configuration
+    home, or `CLAUDE_SECURESTORAGE_CONFIG_DIR` for the credentials only, with the configuration shared;
+  - `resolver()` is the same one `claudeModels` uses;
+  - `aplicar()` sets that one variable on this child only, and none for the default;
+  - both errors are refused with no fallback, keeping the original reason.
+- **Version and changelog:** 1.47.3, with the six carriers synced by `scripts/sync-version.mjs` and checked with
+  `--verificar`, and a CHANGELOG entry.
+- **Not touched:**
+  - the inherited environment, which the module header (#306) documents and does not change;
+  - `semente()`;
+  - the WEB `claude_accounts_empty` copy;
+  - every line of code.
+
+**Checks.** Review by reading, and `git diff --check`. No test, build or real account. The PR number and the
+published SHA are reported in the session's answer and on the PR.
+
+---
+
 ## Historical proposal (08–09/09/2026, unchanged)
 
 > **Status: proposed, not decided.** WIP under `.continue/` per `CLAUDE.md`. If it is
