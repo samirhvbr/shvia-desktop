@@ -63,6 +63,12 @@ a compatibility check. It is `anna` 0.16.5: gateway/memory requests must not fol
 and this also includes 0.16.3's Auto shell approval fixes. Both staging and bundle reuse
 reject an engine below that floor. A build machine whose PATH `anna` is older stops the build: install the current one
 from SHVIA-CODE (`./install.sh` builds it from source) or pass `--anna <path>`.
+**`install.sh` builds whatever its checkout holds, so update the checkout first (1.47.10).** Every refusal that says to
+install prints the whole command, run from this repository's root: `git -C ../shvia-code pull --ff-only &&
+../shvia-code/install.sh`, naming `../SHVIA-CODE` instead when that is the folder beside this one. The latest-Release
+refusal, and the `fix:` line of `--source-check`, also say when that checkout's own `version.md` is behind the Release.
+On samirb3 (11/12/2026) the checkout was 7 commits behind 0.17.0, and the old hint, `cd ../shvia-code && ./install.sh`,
+would have installed the old engine again.
 **A published build also requires the latest anna Release (1.44.1).** `./build-local.sh --publish` passes
 `--exigir-ultima`, and both staging and bundle reuse then compare the engine with the latest Release of
 `samirhvbr/shvia-code` (public GitHub API): an older one stops the publish, and so does not being able to read the
