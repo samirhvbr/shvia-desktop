@@ -33,7 +33,7 @@
 // é que não tem leitor. **Aviso perde para gesto** — por isso agora existe um
 // PISO DE VERSÃO que derruba o build (ver `ANNA_MINIMO`, mais abaixo), e a
 // impressão da versão virou conferência, não proteção.
-import { chmodSync, copyFileSync, existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -91,10 +91,54 @@ async function atrasDaUltima(partes, texto) {
     return `could not read the latest shvia-code Release (${e.message}); SHVIA_ANNA_ANTIGO_OK=1 publishes without checking`;
   }
   if (compara(partes, ultima) < 0) {
-    return `${texto} is older than the latest anna Release ${ultima.join(".")}; install it (cd ../shvia-code && ./install.sh), `
-      + "pass --anna with it, or set SHVIA_ANNA_ANTIGO_OK=1 to publish the older one on purpose";
+    return `${texto} is older than the latest anna Release ${ultima.join(".")}; ${comoInstalarAUltima(ultima)}. `
+      + "Or pass --anna with the latest anna, or set SHVIA_ANNA_ANTIGO_OK=1 to publish the older one on purpose";
   }
   return null;
+}
+
+// ── The way out names the whole command (1.47.10) ─────────────────────────────────────────────────────────────────
+// shvia-code's install.sh builds and installs whatever is checked out. On samirb3, 11/12/2026, `./build-local.sh
+// --publish` of 1.47.9 stopped here with anna 0.16.8 installed while the sibling checkout was 7 commits behind the
+// 0.17.0 Release. The message then said `cd ../shvia-code && ./install.sh`, which would have built 0.16.x again, and
+// the next publish would have stopped the same way. Every hint to install now names the pull first, from this
+// repository's root, and the refusal says when the sibling checkout's own version.md is behind the latest Release.
+// The checkout is only read here, never pulled.
+
+/** The shvia-code checkout beside this repository, and the version its version.md states (null if unreadable). */
+function checkoutIrmao() {
+  for (const nome of ["shvia-code", "SHVIA-CODE"]) {
+    const pasta = join(ROOT, "..", nome);
+    if (!existsSync(join(pasta, "install.sh"))) continue;
+    let partes = null;
+    try {
+      const primeira = readFileSync(join(pasta, "version.md"), "utf8").split(/\r?\n/)[0].trim();
+      const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(primeira);
+      if (m) partes = [Number(m[1]), Number(m[2]), Number(m[3])];
+    } catch {
+      /* no readable version.md: the command is still named, without the comparison */
+    }
+    return { rel: `../${nome}`, partes };
+  }
+  return null;
+}
+
+/** Updates the sibling checkout's branch and installs its anna, run from this repository's root. */
+function comandoDeInstalacao(irmao = checkoutIrmao()) {
+  const rel = irmao?.rel ?? "../shvia-code";
+  return `git -C ${rel} pull --ff-only && ${rel}/install.sh`;
+}
+
+/** How to install the `ultima` anna: the command, with a warning when the sibling checkout is behind it too. */
+function comoInstalarAUltima(ultima) {
+  const irmao = checkoutIrmao();
+  if (!irmao) return "install it from a shvia-code checkout at that Release (none found at ../shvia-code or ../SHVIA-CODE)";
+  const comando = comandoDeInstalacao(irmao);
+  if (irmao.partes && compara(irmao.partes, ultima) < 0) {
+    return `the checkout ${irmao.rel} is at ${irmao.partes.join(".")}, behind that Release too, so its install.sh alone `
+      + `would install an older anna again; update it and install: ${comando}`;
+  }
+  return `install it: ${comando}`;
 }
 
 /** Target triple do Rust — o sufixo que o Tauri exige no nome do sidecar. */
@@ -233,6 +277,8 @@ if (args.includes("--source-check")) {
   linha("latest:", ultima
     ? `${ultima.join(".")} (shvia-code Release Latest) → ${atrasDaUltimaRelease ? "OLDER than the latest: a --publish would refuse it" : "the latest or newer"}`
     : motivoSemUltima);
+  // 1.47.10: the way out, with the pull, and whether the sibling checkout is itself behind that Release.
+  if (atrasDaUltimaRelease) linha("fix:", comoInstalarAUltima(ultima));
   listarOutros();
 
   const buildOk = !abaixoDoPiso;
@@ -336,7 +382,7 @@ if (!origem || !existsSync(origem)) {
     console.error("[stage-anna] no anna found, and a published build must carry it: this one would ship without the Code engine.");
     console.error("            Looked in --anna, then $SHVIA_ANNA_BIN, then PATH; none of them gave an anna.");
     console.error("            Three ways out:");
-    console.error("              install it with shvia-code's install.sh:  cd ../shvia-code && ./install.sh");
+    console.error(`              install it with shvia-code's install.sh:  ${comandoDeInstalacao()}`);
     console.error("              name it:                                  ./build-local.sh --publish --anna /path/to/anna");
     console.error("              publish without it, on purpose:           ./build-local.sh --publish --no-anna");
     process.exit(1);
@@ -457,7 +503,7 @@ if (menor !== -1 && partes[menor] < ANNA_MINIMO[menor]) {
   console.error(`[stage-anna] ${origem} é "${versao}", abaixo do piso ${ANNA_MINIMO.join(".")}.`);
   console.error("            Packaging it ships a Code engine without the fixes the floor exists for (see ANNA_MINIMO).");
   console.error("            Conserte instalando o anna atual e rodando de novo:");
-  console.error("              cd ../SHVIA-CODE (ou ../shvia-code) && ./install.sh   # ou: --from /caminho/para/anna");
+  console.error(`              ${comandoDeInstalacao()}   # ou: --from /caminho/para/anna`);
   process.exit(1);
 }
 

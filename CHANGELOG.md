@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.47.10 - The anna staging's install hint updates the shvia-code checkout first and says when it is behind the Release
+
+Build script only (`scripts/stage-anna.mjs`); the app is unchanged.
+
+- **What happened.** On samirb3 on 11/12/2026, `./build-local.sh --publish` of 1.47.9 stopped at the anna staging (D5):
+  the installed anna was 0.16.8 and the latest shvia-code Release was 0.17.0. The guard was right. Its hint,
+  `cd ../shvia-code && ./install.sh`, was not enough: that checkout was 7 commits behind the Release, and `install.sh`
+  builds whatever is checked out, so following the hint would have installed 0.16.x again and the next publish would
+  have stopped the same way.
+- **The hint now names the whole command,** run from this repository's root: `git -C ../shvia-code pull --ff-only &&
+  ../shvia-code/install.sh`. It names `../SHVIA-CODE` instead when that is the folder beside this repository. The same
+  command is in the three places that say to install: the latest-Release refusal, the floor refusal, and a publish
+  that finds no anna.
+- **The latest-Release refusal says when the checkout is behind too.** It reads the sibling checkout's `version.md`.
+  When that is older than the Release, it says so, since its `install.sh` alone would install an older anna again.
+  With no sibling checkout, it says none was found. The checkout is only read, never pulled from here.
+- **`--source-check`** (`npm run anna:check`) prints the same advice on a `fix:` line when the anna is older than the
+  latest Release. Its other lines and its exit codes are unchanged.
+- `docs/build.md` says why the pull comes first.
+
+Checked: `node --check`, the read-only `--source-check` with the installed anna (no change) and with an old one, and a
+throwaway copy of the script beside a fake sibling checkout (0.16.8, then 0.17.0, then the `SHVIA-CODE` spelling) and a
+fake anna answering 0.16.8. Every refusal exits 1 before anything is copied. Not run: the CI's tests and a full build.
+
 ## 1.47.9 - Pin the folder fence's refusal of names that cannot be kept exactly with three Linux tests
 
 Tests and records only; the app behaves as in 1.47.8. 1.47.8 shipped without a test of its own. Its refusal is the kind
