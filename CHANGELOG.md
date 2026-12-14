@@ -1,5 +1,31 @@
 # Changelog
 
+## 1.47.11 - Land the dependency updates Dependabot proposed on 14/12/2026: `serde` 1.0.230, `claude-agent-sdk` 0.3.345 and `vite` 8.4.2
+
+Dependabot opened three PRs on 14/12/2026 (#316, #317, #318). Their changes land here as one versioned commit, never as a
+merge of the PRs (the rule from 1.6.35, `docs/build.md`, "Dependabot"). All three were cut from master 1.47.10, and no
+two touch the same file.
+
+- **`serde` 1.0.230 in the app (#316)**, in `src-tauri/Cargo.lock` only (`serde`, `serde_core`, `serde_derive`).
+- **`@anthropic-ai/claude-agent-sdk` 0.3.345 in the Claude runner (#317), with a lockfile regenerated here.** The
+  lockfile on #317's branch dropped the `@anthropic-ai/claude-agent-sdk-win32-arm64` entry that 0.3.345 still lists as
+  an optional dependency, so `npm ci` refused it ("Missing ... from lock file"), and `install.sh` uses `npm ci`. This
+  commit takes the range from #317 and rebuilds the lock with `npm run runner:sdk-bump -- 0.3.345`, which keeps every
+  platform package. Its changelog (0.3.337 to 0.3.345) does not reach the runner:
+  - The runner keeps `permissionMode: "default"` and decides through its own hook, so the `acceptEdits` change for `mv`
+    (0.3.340) and the auto-mode changes (0.3.337, 0.3.339) do not apply.
+  - It passes no `sandbox`, no inline `settings` and no `mcpServers`, so the `sandbox` `allowRead` change and the
+    `settingsDelivery` deprecation (0.3.345), and the MCP SDK v1 deprecation (0.3.340), do not apply either.
+  - Its `streamInput` sends `user` messages only, never the `assistant` or `compact_boundary` messages that 0.3.345
+    deprecates.
+  - The model catalogue the SDK offers (`--modelos`) is unchanged at the top: Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5.
+- **`vite` 8.4.2 at the root (#318).** The range in `package.json` and the lock, with `rolldown` 1.4.0 (and its bindings),
+  `@rolldown/pluginutils` 1.1.2 and `@oxc-project/types` 0.161.0, which it asks for.
+- Measured locally: `npm run build`, `prova:bump`, `prova:dependabot`, `prova:tauri-par`, `prova:runner`,
+  `prova:runner-version`, `prova:politica` (152 passed) and `prova:cd` (the real runner and SDK against a local stand-in
+  for the API) pass. Clippy and the Rust tests run in CI.
+- #316, #317 and #318 stay open; Dependabot closes them itself once master no longer needs them.
+
 ## 1.47.10 - The anna staging's install hint updates the shvia-code checkout first and says when it is behind the Release
 
 Build script only (`scripts/stage-anna.mjs`); the app is unchanged.
