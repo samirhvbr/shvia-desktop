@@ -1,5 +1,54 @@
 # Changelog
 
+## 1.47.12 - Land the dependency updates Dependabot proposed on 21/12/2026: `claude-agent-sdk` 0.3.352, `typescript` 7.1.2, `vite` 8.4.4 and `rustls` 0.23.49
+
+Dependabot opened three PRs on 21/12/2026 (#322, #323, #324). Their changes land here as one versioned commit, never as
+a merge of the PRs (the rule from 1.6.35, `docs/build.md`, "Dependabot"). All three were cut from master 1.47.11, and no
+two touch the same file.
+
+- **`@anthropic-ai/claude-agent-sdk` 0.3.352 in the Claude runner (#322).** The range comes from #322, and the lock is
+  regenerated with `npm run runner:sdk-bump -- 0.3.352`, as in 1.47.11. This time #322's lock kept all eight platform
+  packages (`win32-arm64` included), and the regenerated lock equals it except for the runner's own version. Its
+  changelog (0.3.346 to 0.3.352) against the runner:
+  - **The breaking change in 0.3.347 does not reach it.** Read-only or `acceptEdits` Bash commands with `$`, brackets,
+    comments, assignments, newlines or non-ASCII letters now go to `canUseTool`, and with no callback they are denied.
+    The runner passes no `canUseTool`, but its `PreToolUse` hook answers `allow` or `deny` for every call, so the SDK's
+    read-only shortcut is never asked. Measured with a scratch copy of `prova:cd` (the real runner and SDK against the
+    local stand-in for the API): `echo "dollar=$PWD"`, `ls [p]* && echo bracket-ok # a comment`, `X=1; echo "assign=$X"`,
+    a two-line command and `echo ção-ok` all ran, at the `manual` level (five approved cards) and at `auto` (no card).
+  - Its steer (`orientacao.mjs`) sends only `user` messages through `streamInput`, so the refusal of control messages
+    there (0.3.346) does not apply. It has no custom `spawnClaudeCodeProcess` (the newline rule in 0.3.347), builds a new
+    `options` object for each turn and never changes it after `query()` (0.3.349 copies them), and sends no
+    cross-session messages (0.3.349, `CLAUDE_CONFIG_DIR` with `settingSources` lacking `'user'`).
+  - Three fixes in 0.3.352 are on paths the runner takes. `--modelos` and `--uso` end the process right after one
+    control request, the case that could sign a subscription login out during a token refresh. Every turn opens with
+    `resume`, and resumed sessions could lose earlier conversation. `result`, which the runner shows only as the text
+    of a failed turn, held only the last text block.
+  - The `subscriptionType` change (0.3.352) is in `AccountInfo`. The Usage tab reads `subscription_type` from the usage
+    control response, which that change does not touch.
+  - The model catalogue (`--modelos`) is unchanged at the top: Opus 5.5, Fable 5.2, Sonnet 5.5, Haiku 5.5.
+- **`typescript` 7.1.2 and `vite` 8.4.4 at the root (#323).** The ranges from #323, and a lock npm regenerated that
+  equals #323's except for the app's version: `rolldown` 1.5.1 (and its bindings), `@oxc-project/types` 0.163.0,
+  `postcss` 8.5.35, `source-map-js` 1.3.0, and the TypeScript platform packages at 7.1.2 (with a new `android-arm64`).
+  A plain `npm install` resolved `vite` 8.4.5, published at 08:26 UTC on 21/12, about an hour before this commit. The
+  lock pins the 8.4.4 that #323 proposed and its CI ran, and Dependabot proposes 8.4.5 on its next run. `tsc` and
+  `vite build` pass with no change to the source.
+- **`rustls` 0.23.49 in the app (#324)**, in `src-tauri/Cargo.lock` only: `cargo update -p rustls --precise 0.23.49`
+  gives #324's lock exactly, apart from the app's version. Its headline change, a post-quantum and a classical key share
+  by default, leaves the app's handshake as it was. The app builds `rustls` with the `ring` provider only (`reqwest` with
+  `rustls-no-provider`), whose groups (`secp384r1`, `x25519`, `secp256r1`) hold no post-quantum one, so the new default
+  still sends the one classical share 0.23.48 sent. This was read from the crate source, not captured on the wire. The
+  capture sidecar has no `rustls`.
+- Measured locally: `npm run build`, `cargo test --locked` (551 passed, 4 ignored), `cargo deny check`, the `cargo check`
+  without sidecars, `prova:bump`, `prova:guarda`, `prova:doc`, `prova:dependabot`, `prova:tauri-par`, `prova:runner`,
+  `prova:runner-version`, `prova:politica` (152 passed), `prova:bootstrap` (10 passed), `prova:cd` and every other
+  `prova:*` step of `ci.yml` pass. `cargo clippy` on this machine's toolchain (1.96) stops on one `nonminimal_bool` in
+  `src/code_bridge/resume_owner.rs`, which this commit does not touch. CI's 1.100.1 passed the same code on 1.47.11, and
+  with that one lint allowed the local run is clean. Not measured here: `prova:instaladores-ps1` and `prova:ps1` (no
+  `pwsh`), the package step of `prova:pacman` (no `fakeroot`), the capture sidecar's crate (unchanged), and the Windows
+  and macOS jobs. CI runs them.
+- #322, #323 and #324 stay open; Dependabot closes them itself once master no longer needs them.
+
 ## 1.47.11 - Land the dependency updates Dependabot proposed on 14/12/2026: `serde` 1.0.230, `claude-agent-sdk` 0.3.345 and `vite` 8.4.2
 
 Dependabot opened four PRs on 14/12/2026 (#316, #317, #318, #320). Their changes land here as one versioned commit, never
