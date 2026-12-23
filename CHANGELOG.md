@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.47.13 - Update `hono` to 4.13.28 in the Claude runner's lock, for the security fixes Dependabot flagged
+
+Dependabot opened #326 on 23/12/2026. Its change lands here as one versioned commit, never as a merge of the PR (the
+rule from 1.6.35, `docs/build.md`, "Dependabot").
+
+- **What moves:** `hono` 4.13.18 to 4.13.28, in `claude-runner/package-lock.json` only. The lock equals #326's apart
+  from the runner's own version, and it keeps the eight `claude-agent-sdk` platform packages.
+- **The app was not exposed.** The runner has no HTTP server and never imports `hono`. It is installed only because
+  `@modelcontextprotocol/sdk`, a peer of `@anthropic-ai/claude-agent-sdk`, depends on it. Loading the agent SDK with a
+  module trace on opens no package but the SDK itself, which bundles what it uses.
+- **Why update anyway:** `npm audit` on the 1.47.12 lock reports one low advisory (GHSA-fchq-xxfc-3c5m, `hono` below
+  4.13.26, in its AWS Lambda adapters), and releases 4.13.27 and 4.13.28 fix others. On the new lock it reports none.
+- Measured locally: `npm ci` and `npm audit` in the runner, `prova:politica`, `prova:bootstrap`, `prova:cd` (the real
+  runner and SDK against the local stand-in for the API), `prova:runner`, `prova:runner-version`, `prova:bump`,
+  `prova:guarda`, `prova:doc`, `prova:dependabot` and the other `prova:*` steps of `ci.yml` that need no `pwsh` or
+  `fakeroot`. No Rust or front-end source changes; the Rust checks and the platform builds run in CI.
+
 ## 1.47.12 - Land the dependency updates Dependabot proposed on 21/12/2026: `claude-agent-sdk` 0.3.352, `typescript` 7.1.2, `vite` 8.4.4 and `rustls` 0.23.49
 
 Dependabot opened three PRs on 21/12/2026 (#322, #323, #324). Their changes land here as one versioned commit, never as
