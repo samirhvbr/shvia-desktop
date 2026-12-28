@@ -62,10 +62,12 @@ ignore = [
 
     # ── zbus_names / zvariant / zvariant_derive: unmaintained, merged into zbus 6 (16/10/2026) ──
     # No flaw is reported; the advisory is that the standalone crates stopped. They are the D-Bus
-    # layer of the Linux notification, single-instance and opener plugins (zbus 5.16 under
-    # notify-rust 4.18, tauri-plugin-single-instance 2.5.3 and tauri-plugin-opener 2.7.2), and we
-    # also name `zbus = "5"` ourselves. Moving to zbus 6 needs those plugins to move first, or the
-    # tree carries both versions. Re-check when notify-rust and the two plugins take zbus 6.
+    # layer of the Linux notification, single-instance and opener plugins (zbus 5.19 under
+    # notify-rust 4.18, tauri-plugin-notification 2.8.1, tauri-plugin-single-instance 2.5.5 and
+    # tauri-plugin-opener 2.7.3), and we also name `zbus = "5"` ourselves. Moving to zbus 6 needs
+    # those plugins to move first, or the tree carries both versions. Checked 28/12/2026: notify-rust
+    # 4.19 takes zbus 6, and the latest release of each of the three plugins still asks for zbus 5.
+    # Re-check when they take zbus 6.
     { id = "RUSTSEC-2026-0370", reason = "zvariant — unmaintained (merged into zbus 6), no flaw reported, Linux D-Bus layer under Tauri plugins" },
     { id = "RUSTSEC-2026-0371", reason = "zbus_names — unmaintained (merged into zbus 6), no flaw reported, Linux D-Bus layer under Tauri plugins" },
     { id = "RUSTSEC-2026-0372", reason = "zvariant_derive — unmaintained (merged into zbus 6), no flaw reported, Linux D-Bus layer under Tauri plugins" },

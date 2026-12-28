@@ -1,5 +1,56 @@
 # Changelog
 
+## 1.47.14 - Close four RustSec advisories and land the dependency updates Dependabot proposed on 28/12/2026: `zbus` 5.19.1, `tao` 0.37.3, `etherparse` 0.21.2, `claude-agent-sdk` 0.3.358 (Opus 5.6 and Sonnet 5.6), `vite` 8.4.6, `uuid` 1.30.0 and `libc` 0.2.192
+
+Dependabot opened four PRs on 28/12/2026 (#328, #329, #330, #331). Their changes land here as one versioned commit, never
+as a merge of the PRs (the rule from 1.6.35, `docs/build.md`, "Dependabot"). All four failed in CI, as any PR would have:
+`cargo deny` reads the RustSec database at run time, and since 1.47.13 it gained four advisories that master's own lock
+files match. An update closes all four; the `ignore` list gained nothing.
+
+- **`zbus` 5.16.0 to 5.19.1 in the app (RUSTSEC-2026-0724, Linux).** A single D-Bus message that `zbus` did not understand
+  made it stop reading that connection. The one that matters most here is the single-instance service: it stays open for
+  the app's whole life, and any program of the same user can write to it. Measured with the real app in a private session,
+  with one message carrying an unknown flag: 1.47.13 stopped answering, and a second launch with a `shvia://` link was
+  still waiting after 12 s. This version answered the message, and the second launch handed over in under 0.1 s. 5.19.1,
+  of 28/12/2026, is the fix on the 5 series, named by the project's own advisory (GHSA-pw6x-mf6v-82h4). `zbus` 6 has to
+  wait: three Tauri plugins still ask for 5. The update brings `zvariant` 5.15.1, `zbus_names` 4.3.5 and one new crate by
+  the same author, `zcheapstr`.
+- **`tao` 0.37.1 to 0.37.3 in the app (RUSTSEC-2026-0717, Linux).** Asking for the display handle when no X display could be
+  opened followed a null pointer and ended the process. It now returns an error.
+- **`etherparse` 0.21.2 in the capture sidecar (#331; RUSTSEC-2026-0720 and RUSTSEC-2026-0721).** The flaws are in
+  `ArpPacket::read` and `IpDefragBuf`. The sidecar uses neither: it only slices the packets it captured.
+- **Two crates withdrawn from crates.io move as well.** `async-executor` 1.14.0, which only `zbus` uses here, could touch
+  freed memory when a D-Bus connection closed; 1.14.1 fixes that. `pin-project-lite` goes from 0.2.17 to 0.2.19, which
+  refuses more invalid code at compile time. `field-offset` 0.3.6 (under GTK 3) is withdrawn too and stays for now: its
+  replacement came out the day before this commit.
+- **`@anthropic-ai/claude-agent-sdk` 0.3.358 in the Claude runner (#328).** The lock was rebuilt with
+  `npm run runner:sdk-bump -- 0.3.358` and equals #328's except for the runner's own version.
+  - **The model list moves.** In the client's own list, `opus` and the default model are now Opus 5.6, and `sonnet` is
+    Sonnet 5.6. An account can bring its own list: with the one signed in on the machine that measured this, both SDK
+    versions gave the same list, with `opus` and `sonnet` still on 5.5 and the two 5.6 models as separate entries.
+  - **With no effort picked, the client asks for `medium` on every current model.** Measured against a local stand-in for
+    the API. 0.3.352 already did so for Opus 5.5, Sonnet 5.5, Haiku 5.5 and Fable 5.2, but asked for `high` on the two 5.6
+    models, which it did not know yet. A project that already picked a 5.6 model and left the effort alone therefore goes
+    from `high` to `medium`. The runner's comment said the default was `high`; it now says what was measured.
+  - The rest of its changelog (0.3.353 to 0.3.358) asks nothing of the runner. It passes hooks, so the ten-minute limit on
+    background subagents stays as it was. The `SubagentStop` changes reach only the ai-memory capture, which decides
+    nothing. `persistSession: false` is used only by `--uso`, which runs no task. The first request offers the model the
+    same tools as before.
+- **`vite` 8.4.6 at the root (#329)**, with `rolldown` 1.6.0 (and its bindings) and `@oxc-project/types` 0.164.0. The lock
+  equals #329's except for the app's version. The stylesheet it builds is identical, and the script differs in one spot:
+  the module-preload helper now ignores a preload that fails.
+- **`uuid` 1.30.0 and `libc` 0.2.192 in the app (#330).** The new order of random sources in `uuid` does not apply: the app
+  enables neither `rng-rand` nor `fast-rng`, so its ids still come from the operating system's generator.
+- Measured locally: `npm run build`, `cargo test --locked` (551 passed, 4 ignored), the sidecar's tests (23 passed) and
+  clippy, the `cargo check` without sidecars, `npm audit` on both npm locks (none), `prova:politica` (152 passed),
+  `prova:bootstrap` (10 passed), `prova:cd` and every other `prova:*` step of `ci.yml` that needs no `pwsh` or `fakeroot`.
+  `scripts/medir-navegador-local.sh`, which drives the real app on a virtual display, passed its 67 checks. `cargo deny`
+  is clean on both Rust locks from the moment RustSec lists 5.19.1 among the fixed versions of `zbus` (its #3841, opened
+  by the author of `zbus`); until then it stops on that one advisory.
+  `cargo clippy` on this machine's toolchain (1.96) stops on the same `nonminimal_bool` as in 1.47.12, in a file this
+  commit does not touch; with that lint allowed the run is clean. macOS and Windows run in CI only.
+- #328, #329, #330 and #331 stay open; Dependabot closes them itself once master no longer needs them.
+
 ## 1.47.13 - Update `hono` to 4.13.28 in the Claude runner's lock, for the security fixes Dependabot flagged
 
 Dependabot opened #326 on 23/12/2026. Its change lands here as one versioned commit, never as a merge of the PR (the
