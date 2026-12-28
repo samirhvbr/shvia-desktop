@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.47.15 - Starting a process no longer makes a free Pentest run look busy, or a program just written look broken
+
+A process the app starts holds a copy of every file the app has open, until it begins to run a few milliseconds later. Two
+places did not expect that copy.
+
+- **A free Pentest run looked busy.** Before it takes a saved run back, the app looks at the engine's lock and lets it go at
+  once. It let go by closing the file, and the lock lived on in the copy: the next look answered "Outro processo está usando
+  esta execução agora", with nobody using the run. The app looks again by itself within about 30 s, so the message would
+  have gone away. Letting go now unlocks the file explicitly, which frees it for every copy. Measured on Linux with other
+  threads starting processes without pause: 712 of 20,000 looks at a free run found it busy before, none of 40,000 after.
+- **A program just written looked broken.** Linux refuses to start a file that is still open for writing (error 26), and the
+  copy counts. The app writes the Pentest engine and starts it to check its version, so an install could have ended in "não
+  executou (erro 26)". Starting a program now waits for the file to close, for up to a second.
+- **How they were found.** The first failed one test on macOS in the CI of 1.47.14 on master, which passed when run again.
+  The second failed 4 of 100 runs of the whole test suite on one Linux machine, and none of 140 now.
+- Each has one short test that keeps such a copy open on purpose, and fails without its fix.
+
 ## 1.47.14 - Close four RustSec advisories and land the dependency updates Dependabot proposed on 28/12/2026: `zbus` 5.19.1, `tao` 0.37.3, `etherparse` 0.21.2, `claude-agent-sdk` 0.3.358 (Opus 5.6 and Sonnet 5.6), `vite` 8.4.6, `uuid` 1.30.0 and `libc` 0.2.192
 
 Dependabot opened four PRs on 28/12/2026 (#328, #329, #330, #331). Their changes land here as one versioned commit, never

@@ -169,6 +169,21 @@ fn encerrar(filho: &mut std::process::Child, grupo: Option<std::time::Duration>)
     let _ = filho.wait();
 }
 
+/// Starts `cmd`, waiting out a program file that is still open for writing (`ETXTBSY`). A file this app wrote a moment
+/// ago can be: a process that another thread is starting holds a copy of the writer's descriptor until its exec. That
+/// lasts milliseconds, and it read as "não executou (erro 26)", a Pentest engine that does not run (1.47.15).
+fn iniciar(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let limite = std::time::Instant::now() + std::time::Duration::from_secs(1);
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.kind() == std::io::ErrorKind::ExecutableFileBusy && std::time::Instant::now() < limite => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            resultado => return resultado,
+        }
+    }
+}
+
 fn executar(
     mut cmd: Command,
     prazo: std::time::Duration,
@@ -182,7 +197,7 @@ fn executar(
         cmd.process_group(0);
     }
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut filho = cmd.spawn()?;
+    let mut filho = iniciar(&mut cmd)?;
     let drenar = |cano: Option<Box<dyn Read + Send>>| {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
@@ -909,6 +924,27 @@ mod tests_fora_da_ui {
             unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
         }
         sumiu
+    }
+
+    /// A program file written a moment ago can still be open for writing, in a process that another thread is starting.
+    /// The start waits for that to close instead of answering that the program does not run.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_still_open_for_writing_is_started_once_it_closes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = pasta_da_arvore("escrita");
+        let file = dir.join("programa");
+        std::fs::write(&file, "#!/bin/sh\nprintf ok\n").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let writer = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        let closes = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(writer);
+        });
+        let r = saida_com_prazo(crate::processo::comando(&file), Duration::from_secs(10));
+        closes.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(r.expect("the program was not started").stdout, b"ok");
     }
 
     /// 🔴 The case from a Mac (29/10/2026): the engine that was started runs its Python in a child, so ending only
