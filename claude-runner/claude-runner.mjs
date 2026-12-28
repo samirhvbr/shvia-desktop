@@ -584,10 +584,12 @@ async function runTurn(text, images, plano = false) {
     // SDK threw "Reached maximum number of turns (100)" on iteration 2 of a Run capped at 100.
     ...(orcamento ? { maxBudgetUsd: orcamento } : {}),
     ...(MODEL ? { model: MODEL } : {}),
-    // `effort` guia a profundidade do raciocínio ('low'…'max'). Só entra quando
-    // pedido: sem a flag, vale o default do modelo (`high`) — mandar um valor
-    // inventado seria escolher por quem não pediu. Quais níveis cada modelo
-    // aceita vem de `supportedModels()` (ver `--modelos`), não de uma lista nossa.
+    // `effort` guides how deeply the model reasons ('low'…'max'). It goes in only when asked for:
+    // without the flag Claude Code applies its default for the model, and sending an invented value
+    // would be choosing for someone who did not ask. That default moves with the client: this said
+    // `high`, and SDK 0.3.358 asks for `medium` on Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2
+    // (measured 28/12/2026 against a local stand-in for the API). Which levels each model accepts
+    // comes from `supportedModels()` (see `--modelos`), not from a list of ours.
     ...(EFFORT ? { effort: EFFORT } : {}),
     ...(sessionId ? { resume: sessionId } : {}),
   };
