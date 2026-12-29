@@ -22,6 +22,13 @@ scheme and effective port. Another service on the same hostname does not inherit
 
 ## Reading the current product
 
+- **Continue after a plan reset** (`1.51.0`). On a compatible Web pilot the
+  person may authorize one new message during a local Claude or Codex
+  plan pause. A wait can last up to 12 hours, survives reload and app restart,
+  and requires an OS sleep inhibitor. Since `1.51.1`, macOS launches the
+  inhibitor through the shared process helper. The Desktop checks the account, plan,
+  session and project before sending. See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
+
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`
   uses the window's current document, verified account and exact origin.
   It returns `{source: "desktop", observed_at, sessions: [{id, status}]}`.

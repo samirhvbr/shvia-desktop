@@ -101,8 +101,83 @@ no verified account ID. A meter cannot fill a missing account or prove a remote
 Workspace reset. Neither runner offers a checkpoint that can resume the same
 step exactly once. Sending a new message remains a separate action.
 
+## One new turn after a plan reset
+
+Desktop 1.51.0 adds optional `quotaNewTurn` and `quotaContinuation` capabilities.
+The Web pilot requests the former on a named, resumable local session with a
+selected catalog model. This enables eligibility checks only. The person must
+still choose to wait for that interruption. A successful wait sends one new
+message in the same conversation asking the agent to review current progress,
+respect approvals and avoid repeating completed work. The original message,
+attachments and tool calls are never replayed.
+
+### Eligibility
+
+- Claude requires a rejected plan bucket and a failed assistant result with
+  a typed rate limit. A first-party personal Pro or Max account must expose
+  its identity, organization, subscription and matching usage window. A
+  credential-only profile gets its separate usage home. A default profile
+  sharing its usage cache with a registered credential-only profile is
+  ineligible. Restoring uses the original session ID and requires matching
+  local session metadata in the project directory. The SDK receives no
+  continuation input until its account check passes.
+- Codex requires a [confirmed plan limit](#interrupted-turns) for the
+  failed turn in a persistent first-party thread. The app-server must confirm the selected model,
+  project, sandbox and approval policy, a personal ChatGPT account and a
+  closed five-hour or seven-day plan window. Codex identifies the principal
+  with the email and plan returned by `account/read`. Shared plans cannot
+  establish a unique organization through that API. The Web sees the
+  generic label `codex`. After a restart, `thread/resume` must return the same
+  thread and the same last failed turn before `turn/start` can run.
+- No automatic continuation is offered for a capped Run, a plan-only
+  turn, an authentication or balance failure, a budget stop, a retry by
+  the provider, another engine or a remote Workspace. A normal Claude host
+  stop callback remains enabled. Missing usage data, an ambiguous identity,
+  paid overage and an unresolved approval prevent automatic spending.
+
+### Wait lifecycle
+
+1. A typed plan error can be followed by `quota_offer`. The page receives a
+   random attempt ID, the local session name, project ID, engine, account
+   label, model, window, reset and deadline. The deadline stays fixed at
+   12 hours from the offer. A missing Git HEAD keeps the pause manual.
+2. Only an explicit `quotaCheck({action: "arm", session, attempt})` can start
+   the wait. The Desktop requires an OS sleep inhibitor from logind on
+   Linux, caffeinate on macOS or the execution state API on Windows. It
+   releases the inhibitor on cancellation, expiry or claim. An app that
+   is closed cannot keep the computer awake or start work.
+3. A private record under the application's data directory stores the
+   session handle, account and history fingerprints, Git HEAD and the
+   minimum launch settings. It omits prompts, titles and credentials.
+   A verified page can list its waits through `quotaCheck({action: "pending"})`.
+   After an app restart, the first verified window of the same account
+   and origin can recover them. A `resumeQuota` request with `action: "restore"`
+   reopens the runner with its original settings. It sends no user input.
+4. At the reset time, `resumeQuota({session, attempt})` asks the runner
+   to recheck identity, session and plan. A closed window produces
+   `quota_wait` and a later check within the original deadline. A stale
+   reset gets at least a minute of backoff. `cancelQuota({session, attempt})`
+   or Stop can withdraw consent while the check runs.
+5. The Desktop rechecks the bound owner, authorized canonical folder,
+   Git HEAD, process generation and absence of open gates or competing
+   work. It consumes the durable wait before writing the new message.
+   A lost acknowledgment cannot cause a duplicate. The Web sees
+   `quota_started` after the runner accepts the message or `quota_refused`
+   on a failed check. A later provider error is a separate turn result.
+
+The authorization covers one new turn. Individual operations remain subject
+to the engine's existing approval rules. The checks cannot guarantee how a
+model interprets the new instruction or when a provider will renew a plan.
+
 ## Tests
 
+- `claude-runner/quota.test.mjs` runs the local runners against a synthetic
+  SDK and app-server. It covers live and restarted sessions, account changes,
+  stale history, cancellations, duplicate confirmations and the bridge payload.
+- `code_bridge::quota::tests` exercises a disposable local journal with a
+  simulated inhibitor. It checks owner binding, claims, cancellation,
+  malformed records, caps and the fixed total deadline. OS inhibitors and
+  real provider renewals still require installed-client validation.
 - `claude-runner/uso.test.mjs`, `codex-runner/uso.test.mjs` — the normalisers, on the real answers of
   13/10/2026 (`npm run prova:politica`).
 - `contas_claude::tests::a_leitura_de_uso_so_isola_o_perfil_que_divide_a_casa` and

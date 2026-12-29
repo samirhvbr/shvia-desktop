@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.51.1 - Start the macOS Code sleep inhibitor through the shared process helper
+
+The plan wait launches `caffeinate` through the Desktop process helper,
+preserving its existing arguments and lifetime.
+
+## 1.51.0 - Continue local Code in one new turn after a plan reset
+
+With a compatible Web pilot, people can opt in during a plan pause and
+cancel while waiting. The Desktop can recover the wait after a restart,
+keeps the computer awake while the app holds the wait and checks again
+for up to 12 hours. The local Claude and Codex runners require a confirmed
+subscription, the same recoverable session and an open plan window. The
+Desktop verifies the owner, folder and Git revision before authorizing a
+single new message. Capped Runs and uncertain readings stay manual.
+
 ## 1.50.3 - Require a confirmed plan limit before pausing Code
 
 Claude must name a rejected plan window. Codex must report the plan limit

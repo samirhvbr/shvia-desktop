@@ -82,6 +82,7 @@ const fonte = readFileSync(new URL("./claude-runner.mjs", import.meta.url), "utf
 test("the runner wires it: steer is read from stdin, every SDK message is observed, the turn end defers", () => {
   const leitor = fonte.slice(fonte.indexOf('rl.on("line"'));
   assert.match(leitor, /msg\.type === "steer"[\s\S]{0,200}orientacao\.orientar\(String\(msg\.text \?\? ""\), busy \? consultaAtual : null, sessionId\)/);
-  assert.match(fonte, /consultaAtual = query\(\{ prompt: montarPrompt\(text, images\), options \}\);\s*for await \(const message of consultaAtual\) \{\s*orientacao\.observar\(message\);/);
+  assert.match(fonte, /consultaAtual = held\?\.q \?\? query\(\{ prompt: montarPrompt\(text, images\), options: turnOptions\(\) \}\);/);
+  assert.match(fonte, /for await \(const message of consultaAtual\) \{\s*orientacao\.observar\(message\);/);
   assert.match(fonte, /finally \{\s*consultaAtual = null;\s*orientacao\.encerrarTurno\(\);\s*busy = false;/);
 });

@@ -233,7 +233,7 @@ impl Registro {
             }
             // Output of a turn in flight. `model` (announced at start), `usage` and `warn` say
             // nothing about whether one is.
-            "text" | "tool_call" | "tool_result" => self.ocupado = true,
+            "text" | "tool_call" | "tool_result" | "quota_started" => self.ocupado = true,
             _ => {}
         }
         self.bytes += linha.len();
@@ -315,11 +315,18 @@ fn sessao_da_chave<'a>(chave: &'a str, label: &str) -> Option<&'a str> {
 #[derive(Default)]
 pub struct Sidecars {
     map: Mutex<HashMap<String, Option<Sidecar>>>,
+    pub(super) quota: quota::Ledger,
     next_gen: AtomicU64,
     regs: Mutex<HashMap<String, Registro>>,
 }
 
 impl Sidecars {
+    pub(super) fn idle_for_quota(&self, key: &str, gen: u64) -> bool {
+        self.regs.lock().ok().is_some_and(|r| r.get(key).is_some_and(|s| {
+            s.gen == gen && s.retomavel && s.anexada && !s.encerrada && !s.ocupado && s.abertos.is_empty()
+        }))
+    }
+
     /// Ends ONE session (the page's "Parar", "Novo chat", a new engine for that project).
     pub(super) fn kill_sessao(&self, chave: &str) {
         // Remove sob o lock, mas mata/espera FORA dele — child.wait() pode bloquear
@@ -664,7 +671,7 @@ impl Sidecars {
     /// Importante: o `writeln!+flush` acontece FORA do Mutex global — se o pipe
     /// do anna encher (tool longa, gate bloqueante), só esta chamada trava;
     /// outras janelas e o spawn/kill continuam funcionando.
-    fn send_line(&self, chave: &str, line: &str) -> bool {
+    pub(super) fn send_line(&self, chave: &str, line: &str) -> bool {
         self.write_line(chave, line, None)
     }
 
@@ -782,7 +789,8 @@ fn anna_requires_a_compatible_binary_and_receives_one_credential_line() {
     );
 }
 
-pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, owner_window: &str, owner_scope: String) {
+pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, owner_window: &str, grant: resume_owner::Grant, restore: Option<quota::Restore>) {
+    let owner_scope = grant.scope;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let Ok(sessao) = sessao_do_pedido(v) else {
         return reply(window, req, false, serde_json::json!({ "error": "nome de sessão inválido", "codigo": "sessao_invalida" }));
@@ -873,6 +881,7 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     // Conta resolvida, para a resposta ecoar o que de fato valeu. Só o motor Claude tem
     // conta; no `anna` fica `None` e o campo não sai.
     let mut resolvida: Option<(String, String)> = None;
+    let mut quota_profile = true;
     if is_claude {
         // Assinatura via cliente oficial: NADA de SHVIA_API_KEY nem `--url` — este
         // motor não passa pelo gateway, então chave e endpoint do ShvIA não se
@@ -920,6 +929,23 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             }
         };
         crate::contas_claude::aplicar(&mut cmd, conta_dir.as_ref());
+        if v["quotaNewTurn"] == true {
+            // A credential-only profile shares the default client's usage
+            // cache. Consult its isolated usage home, exactly as the Usage tab
+            // does. The shared default itself cannot prove whose meter it is.
+            use crate::contas_claude::{casa_para_uso, Var};
+            if conta_dir.as_ref().is_some_and(|a| a.var == Var::SecureStorage) {
+                let home = window.app_handle().path().app_cache_dir().ok()
+                    .and_then(|cache| casa_para_uso(conta_dir.as_ref(), account_id, &cache));
+                if let Some(dir) = home {
+                    cmd.arg("--quota-read-home").arg(dir);
+                } else {
+                    quota_profile = false;
+                }
+            } else if conta_dir.is_none() && contas.iter().any(|c| c.var == Var::SecureStorage) {
+                quota_profile = false;
+            }
+        }
         resolvida = contas
             .iter()
             .find(|c| c.id == if account_id.trim().is_empty() { crate::contas_claude::PADRAO } else { account_id.trim() })
@@ -983,6 +1009,16 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             }));
         }
     }
+    let motor = if engine.is_empty() { "gateway" } else { engine.as_str() };
+    let info = info_da_sessao(v.get("meta"), &dir, motor, &s("approval"));
+    let account = resolvida.as_ref().map(|c| c.0.as_str()).unwrap_or("codex");
+    let launch = quota::Launch::new(v, &info, account, &grant.quota_owner).filter(|_| quota_profile);
+    if !window.state::<Sidecars>().quota.allow_launch(&grant.quota_owner, &sessao, launch.as_ref(), restore.as_ref()) {
+        return reply(window, req, false, serde_json::json!({"codigo":"quota_conflict"}));
+    }
+    if launch.is_some() {
+        cmd.arg("--quota-new-turn");
+    }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = match cmd.spawn() {
@@ -1003,6 +1039,13 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
     let mut stdin = child.stdin.take().expect("stdin piped");
+    if let Some(ref saved) = restore {
+        if !saved.bind(&mut stdin) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return reply(window, req, false, serde_json::json!({"codigo":"quota_refused"}));
+        }
+    }
     if exe_base == "anna" && credencial_inicial(&mut stdin, &key).is_err() {
         drop(stdin);
         let _ = child.kill();
@@ -1017,13 +1060,14 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     // nothing of its own needs to serve the session again (1.8.2). Only a named session can be
     // resumed: the single session of before has no name to be picked up by.
     let retomavel = !sessao.is_empty() && v.get("retomavel").and_then(|x| x.as_bool()).unwrap_or(false);
-    let motor = if engine.is_empty() { "gateway" } else { engine.as_str() };
-    let info = info_da_sessao(v.get("meta"), &dir, motor, &s("approval"));
 
     // Guarda no state, matando um sidecar anterior da MESMA sessão (respawn). As outras
     // sessões da janela seguem trabalhando (1.8.0). A geração desta sessão acompanha a
     // thread de stdout (guarda o 'exited').
     let gen = window.app_handle().state::<Sidecars>().insert_com(chave_sessao.clone(), child, stdin, retomavel, info);
+    if let Some(ref saved) = restore {
+        window.state::<Sidecars>().quota.restored(saved, gen);
+    }
     iniciar_vigia(window.app_handle());
     // Every event carries the session it came from, so the page can file it under its project
     // while another one is on screen. Empty for the single session of before 1.8.0: the shim
@@ -1051,6 +1095,12 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             if line.trim().is_empty() {
                 continue;
             }
+            let line = if line.contains("__quota_") {
+                let Some(line) = quota::runner_event(&win, &owner_scope, &exit_chave, gen, launch.as_ref(), line) else { continue };
+                line
+            } else {
+                line
+            };
             let Some((seq, anexada, aviso)) = app.state::<Sidecars>().anotar_saida(&exit_chave, gen, &line) else {
                 continue;
             };
@@ -1095,6 +1145,8 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     if let Some((id, rotulo)) = resolvida {
         resposta["accountId"] = serde_json::json!(id);
         resposta["accountLabel"] = serde_json::json!(rotulo);
+    } else if engine == "codex" && v["quotaNewTurn"] == true {
+        resposta["accountId"] = serde_json::json!("codex");
     }
     reply(window, req, true, resposta);
 }
@@ -1120,7 +1172,7 @@ pub(super) fn send_approval(window: &WebviewWindow, req: &str, v: &serde_json::V
     true
 }
 
-pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: &str) -> bool {
+pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: &str, owner: &str) -> bool {
     let Ok(sessao) = sessao_do_pedido(v) else {
         return false;
     };
@@ -1130,6 +1182,9 @@ pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: 
     };
     let k = chave(owner_window, &sessao);
     let sidecars = window.app_handle().state::<Sidecars>();
+    if !sidecars.quota.allow_page_input(owner, &sessao, &v["payload"]) {
+        return false;
+    }
     let ok = sidecars.send_line(&k, &line);
     if ok {
         sidecars.anotar_entrada(&k, &line);

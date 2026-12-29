@@ -46,6 +46,7 @@ pub use login::cancelar_login;
 mod assinatura;
 pub use assinatura::cancelar_assinatura;
 mod sessao;
+mod quota;
 use sessao::*;
 pub(crate) mod resume_owner;
 mod atualizacao;
@@ -322,7 +323,8 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
             let stopped = ipv4_search::stop(window.label());
             reply(window, &req, true, serde_json::json!({"stopped": stopped}));
         }
-        "bindAgentOwner" | "clearAgentOwner" | "saveAgentResumeState" | "spawn" | "send" | "kill" | "sessions" | "sessionSummaries" | "attach" =>
+        "bindAgentOwner" | "clearAgentOwner" | "saveAgentResumeState" | "spawn" | "send" | "kill" | "sessions" | "sessionSummaries" | "attach"
+        | "quotaCheck" | "resumeQuota" | "cancelQuota" =>
             local_agent_action(window, &req, &v, action),
         "pickFolder" => pick_folder(window, req, &v),
         "pickFiles" => pick_files(window, req),
@@ -820,7 +822,7 @@ fn local_agent_action(window: &WebviewWindow, req: &str, value: &serde_json::Val
                     return resume_owner::refused(window, req);
                 }
             }
-            spawn(window, req, value, &owner_window, grant.scope);
+            spawn(window, req, value, &owner_window, grant, None);
         }
         "send" => {
             if let Some(payload) = value.get("payload").filter(|p| p.get("type").and_then(|v| v.as_str()) == Some("credential")) {
@@ -832,17 +834,20 @@ fn local_agent_action(window: &WebviewWindow, req: &str, value: &serde_json::Val
             if send_approval(window, req, value, &owner_window) {
                 return;
             }
-            let ok = send(window, value, &owner_window);
+            let ok = send(window, value, &owner_window, &grant.quota_owner);
             reply(window, req, ok, serde_json::json!({ "ok": ok }));
         }
         "kill" => {
             let Ok(sessao) = sessao_do_pedido(value) else {
                 return reply(window, req, false, serde_json::json!({ "error": "nome de sessão inválido", "codigo": "sessao_invalida" }));
             };
+            window.state::<Sidecars>().quota.stop(&grant.quota_owner, &sessao);
             window.state::<Sidecars>().kill_sessao(&chave(&owner_window, &sessao));
             reply(window, req, true, serde_json::json!({ "ok": true }));
         }
         "sessions" => listar_sessoes(window, req, &owner_window, &grant),
+        "quotaCheck" | "resumeQuota" | "cancelQuota" =>
+            quota::request(window, req, &value["quota"], action, &owner_window, grant),
         "sessionSummaries" => {
             let summary = window.state::<Sidecars>().session_summaries(&owner_window);
             if !owners.grant(window.label(), nonce, &origin).is_some_and(|current| current.scope == grant.scope) {

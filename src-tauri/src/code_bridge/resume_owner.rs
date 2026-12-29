@@ -1,6 +1,7 @@
 //! A local Code agent belongs to the server-verified account and origin that opened it.
 //! A new document must prove that identity before it can use the window's agents.
 use super::{js_str, reply, Sidecars, WebviewWindow};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io::Read, sync::Mutex, time::{Duration, Instant}};
@@ -17,6 +18,7 @@ struct Page {
 pub(super) struct Grant {
     page: Page,
     pub(super) scope: String,
+    pub(super) quota_owner: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,10 +228,13 @@ impl ResumeOwners {
         {
             return None;
         }
-        let (_, scope) = w.owner.as_ref()?;
+        let (owner, scope) = w.owner.as_ref()?;
         Some(Grant {
             page: w.page.clone()?,
             scope: scope.clone(),
+            // Session permissions still require the current document's grant. This stable
+            // partition only lets that owner rediscover a wait after the app restarts.
+            quota_owner: format!("{}:{label}", URL_SAFE_NO_PAD.encode(Sha256::digest(json!([owner.origin, owner.id]).to_string()))),
         })
     }
 
@@ -286,6 +291,10 @@ impl ResumeOwners {
             .filter(|w| Self::matches(w, grant))?
             .snapshot
             .clone()
+    }
+
+    pub(super) fn still_bound(&self, label: &str, scope: &str) -> bool {
+        self.delivery(label, scope).is_some()
     }
 
     fn delivery(&self, label: &str, scope: &str) -> Option<Page> {

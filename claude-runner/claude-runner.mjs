@@ -49,6 +49,8 @@ import { EDICAO, LEITURA, PATH_ARG, decidirSeguro, previa, decidirNoPlano } from
 import { encerrarPendentes, esperarDecisao, montarStopRequest, opcoesDaRun, orcamentoDoTurno, saidaDoHook } from "./parada.mjs";
 // Steering the turn in flight (1.11.0): pure for the same reason, proved by `orientacao.test.mjs`.
 import { criarOrientacao } from "./orientacao.mjs";
+import { accountKey, boundedRead, claudeMarker, claudeWindows, continuation, renewal } from "./quota.mjs";
+import { metodoDeUso } from "./uso.mjs";
 
 // ---------------------------------------------------------------- saída NDJSON
 function emit(obj) {
@@ -130,7 +132,7 @@ if (process.env.ANTHROPIC_API_KEY) {
 // ERR_MODULE_NOT_FOUND e o desktop lia isso como "binário corrompido", quando o
 // diagnóstico certo é "está lá, faltam as dependências". Agora `--version`
 // responde mesmo sem o SDK, que é exatamente quando o diagnóstico é mais útil.
-const { query } = await import("@anthropic-ai/claude-agent-sdk");
+const { query, getSessionInfo } = await import("@anthropic-ai/claude-agent-sdk");
 
 const MODEL = argOf("--model"); // 'opus'|'sonnet'|'haiku'|'fable'|id completo
 const EFFORT = argOf("--effort"); // 'low'|'medium'|'high'|'xhigh'|'max'
@@ -178,7 +180,7 @@ if (process.argv.includes("--modelos")) {
  * from the desktop — measured 13/10/2026: without it the second account got the first one's numbers.
  */
 if (process.argv.includes("--uso")) {
-  const { metodoDeUso, normalizarUso } = await import("./uso.mjs");
+  const { normalizarUso } = await import("./uso.mjs");
   const q = query({ prompt: "", options: { cwd: PROJECT_DIR, settingSources: [], persistSession: false } });
   try {
     const metodo = metodoDeUso(q);
@@ -588,10 +590,9 @@ function traduzirMensagem(message, estado, modelo) {
 // executes is the same session, with the plan in its memory.
 let turnoPlano = false;
 
-async function runTurn(text, images, plano = false) {
-  turnoPlano = plano === true;
+function turnOptions() {
   const orcamento = orcamentoDoTurno(RUN.maxBudgetUsd, custoDaSessao);
-  const options = {
+  return {
     cwd: PROJECT_DIR,
     includePartialMessages: true, // deltas de texto via stream_event
     permissionMode: "default",
@@ -627,23 +628,126 @@ async function runTurn(text, images, plano = false) {
     ...(EFFORT ? { effort: EFFORT } : {}),
     ...(sessionId ? { resume: sessionId } : {}),
   };
+}
+
+const quotaEnabled = process.argv.includes("--quota-new-turn") && !!MODEL &&
+  !argOf("--teto-iteracoes") && !argOf("--teto-custo") && typeof getSessionInfo === "function";
+const usageHome = argOf("--quota-read-home");
+let restored;
+
+async function marker() {
+  if (!sessionId) return null;
+  return claudeMarker(sessionId, PROJECT_DIR, await getSessionInfo(sessionId, { dir: PROJECT_DIR }));
+}
+
+// An empty input stream holds back the new user message until the *same*
+// query has identified its account and the native host commits its wait.
+function heldQuery(signal) {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const prompt = (async function* () {
+    const text = await pending;
+    if (text) yield {
+      type: "user", message: { role: "user", content: text },
+      parent_tool_use_id: null, session_id: sessionId,
+    };
+  })();
+  const q = query({ prompt, options: turnOptions() });
+  const close = () => { release(null); q.close?.(); };
+  signal?.addEventListener("abort", close, { once: true });
+  return { q, release, close };
+}
+
+const quotaControl = continuation({
+  enabled: quotaEnabled, emit,
+  idle: () => !busy && !queue.length && !pendingGates.size && !pendingStops.size,
+  restore(proof) {
+    if (!sessionId && proof?.session) {
+      restored = proof;
+      sessionId = proof.session;
+      custoDaSessao = proof.spent;
+    }
+  },
+  async prepare(proof, signal) {
+    if (sessionId !== proof.session || proof.marker !== await marker() || signal.aborted) return null;
+    const held = heldQuery(signal);
+    const account = await held.q.accountInfo();
+    if (signal.aborted || accountKey("claude", account) !== proof.identity) return null;
+    const meter = usageHome ? query({ prompt: "", options: {
+      cwd: PROJECT_DIR, settingSources: [], persistSession: false,
+      env: { ...process.env, CLAUDE_CONFIG_DIR: usageHome },
+    } }) : held.q;
+    let reading;
+    try {
+      const method = metodoDeUso(meter);
+      if (!method || (usageHome && accountKey("claude", await meter.accountInfo()) !== proof.identity)) return null;
+      reading = claudeWindows(account, await meter[method]({ skipBehaviors: true }), proof.window);
+    } finally {
+      if (usageHome) meter.close?.();
+    }
+    const result = renewal(proof, { identity: accountKey("claude", account), marker: proof.marker, reading }, Date.now());
+    return result?.ready ? { ...result, held } : result;
+  },
+  start(text, proof, { held }) {
+    queue.push({ text, held });
+    pump();
+  },
+});
+
+async function runTurn(text, images, plano = false, held = null) {
+  turnoPlano = plano === true;
 
   // O estado atravessa as mensagens do turno: `sessionId` para o `resume` do
   // turno seguinte, `sawTextDelta` para o fallback de texto do bloco assistant.
   let estado = { sessionId, sawTextDelta: false, custoDaSessao };
   stopsNoTurno = 0; // `iteration` of the stop_request counts within the turn
 
-  consultaAtual = query({ prompt: montarPrompt(text, images), options });
+  const automatic = !!held;
+  if (restored && !held) {
+    // A manual message after canceling a restored wait also belongs to the
+    // original session. Never fall through to a brand-new one.
+    if (images?.length || await marker() !== restored.marker) throw new Error("The original Code session changed.");
+    held = heldQuery();
+    try {
+      if (accountKey("claude", await held.q.accountInfo()) !== restored.identity) throw new Error("The Code account changed.");
+    } catch (error) { held.close(); throw error; }
+  }
+  restored = null;
+  consultaAtual = held?.q ?? query({ prompt: montarPrompt(text, images), options: turnOptions() });
+  held?.release(text);
+  const mayOffer = quotaEnabled && !automatic && !turnoPlano;
+  const identity = mayOffer ? boundedRead(() => consultaAtual.accountInfo())
+    .then(account => accountKey("claude", account)).catch(() => null) : null;
+  let plan, rejected = false, denied = false;
   for await (const message of consultaAtual) {
     orientacao.observar(message);
+    if (message.type === "assistant" && message.error) {
+      if (message.error === "rate_limit") rejected = true;
+      else denied = true;
+    }
     const r = traduzirMensagem(message, estado, MODEL);
     estado = r.estado;
     sessionId = estado.sessionId;
     custoDaSessao = estado.custoDaSessao;
-    for (const ev of r.eventos) emit(ev);
+    for (const ev of r.eventos) {
+      if (ev.type === "error" && ev.interruption?.kind === "plan_limit") plan = ev.interruption;
+      emit(ev);
+    }
     // SDK 0.3.358 can throw the same failure on the next iteration. The
     // result already delivered the provider message, usage and turn_done.
     if (message.type === "result" && message.is_error) break;
+  }
+  // A typed plan rejection and a recoverable, unchanged local session are
+  // both required. A bare 429, credential failure or budget stop stays manual.
+  if (mayOffer && rejected && !denied && plan?.window && plan.resets_at && !queue.length) {
+    try {
+      const owner = await identity;
+      const state = owner && await marker();
+      if (state && !queue.length) emit({ type: "__quota_offer", proof: {
+        session: sessionId, marker: state, identity: owner,
+        window: plan.window, reset: Date.parse(plan.resets_at), spent: custoDaSessao,
+      } });
+    } catch { /* Missing history keeps the pause manual. */ }
   }
 }
 
@@ -653,7 +757,7 @@ async function pump() {
   if (item === undefined) return;
   busy = true;
   try {
-    await runTurn(item.text, item.images, item.plano);
+    await runTurn(item.text, item.images, item.plano, item.held);
   } catch (e) {
     emit({ type: "error", message: String(e?.message ?? e) });
     emit({ type: "turn_done" });
@@ -685,6 +789,7 @@ rl.on("line", (raw) => {
     emit({ type: "warn", message: "linha stdin que não é objeto ignorada" });
     return;
   }
+  if (quotaControl(msg)) return;
   if (msg.type === "approval") {
     APROVACAO = approvalLevel(msg.level === "full" ? "auto" : msg.level);
     // A write to stdin alone cannot prove an older runner understood the request.

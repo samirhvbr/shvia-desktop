@@ -56,6 +56,7 @@ import { comandosDaProva, resolverCodex } from "./plataforma.mjs";
 // motores porque é a MESMA lista — duas cópias divergem no dia em que alguém acrescenta
 // um padrão a uma delas, e a que fica para trás segue verde sem proteger nada.
 import { caminhoProibido } from "../claude-runner/politica.mjs";
+import { accountKey, boundedRead, codexMarker, codexWindows, continuation, renewal } from "../claude-runner/quota.mjs";
 import {
   PEDIDOS_QUE_BLOQUEIAM,
   decisaoParaResposta,
@@ -306,6 +307,67 @@ child.on("exit", (code, signal) => {
 // puts back (see `sandboxDoTurno`). And whether the last turn was a plan one.
 let politicaDaThread = null;
 let ultimoFoiPlano = false;
+const quotaEnabled = !!MODEL && !EXTERNO_FORA && process.argv.includes("--quota-new-turn");
+let restored, rejectedTurn, confirmedThread = false;
+const quiet = { silencioso: true };
+async function account() {
+  return (await boundedRead(() => pedir("account/read", { refreshToken: false }, quiet)))?.account;
+}
+async function readThread(session) {
+  return (await boundedRead(() => pedir("thread/read", { threadId: session, includeTurns: true }, quiet)))?.thread;
+}
+function confirmed(r) {
+  return r?.model === MODEL && r.modelProvider === "openai" && r.cwd === PROJECT_DIR
+    && r.approvalPolicy === askForApproval && r.sandbox?.type === "workspaceWrite";
+}
+async function inspect(proof) {
+  const owner = await account();
+  if (accountKey("codex", owner) !== proof.identity) return null;
+  const thread = await readThread(proof.session);
+  if (codexMarker(proof.session, PROJECT_DIR, thread) !== proof.marker) return null;
+  return owner;
+}
+async function reconnect(proof) {
+  if (threadId) return threadId === proof.session && confirmedThread;
+  if (restored?.session !== proof.session) return false;
+  const r = await pedir("thread/resume", {
+    threadId: proof.session, cwd: PROJECT_DIR, model: MODEL, sandbox: sandboxMode, approvalPolicy: askForApproval,
+  }, quiet);
+  if (!confirmed(r) || codexMarker(proof.session, PROJECT_DIR, r.thread) !== proof.marker) return false;
+  threadId = proof.session;
+  politicaDaThread = r.sandbox;
+  confirmedThread = true;
+  return true;
+}
+const quotaControl = continuation({
+  enabled: quotaEnabled, emit,
+  idle: () => !ocupado && !fila.length && !gatesPendentes.size,
+  restore(proof) { if (!threadId && !restored) restored = proof; },
+  async prepare(proof, signal) {
+    const owner = await inspect(proof);
+    if (!owner || signal.aborted) return null;
+    const reading = codexWindows(owner, await pedir("account/rateLimits/read", null, quiet), proof.window);
+    const result = renewal(proof, { identity: accountKey("codex", owner), marker: proof.marker, reading }, Date.now());
+    if (!result?.ready) return result;
+    if (signal.aborted || !await reconnect(proof)) return null;
+    return accountKey("codex", await account()) === proof.identity ? result : null;
+  },
+  start(text, proof, prepared, expires) { rodarTurno(text, false, proof, expires); },
+});
+
+async function offer(owner, tid, turn) {
+  if (!owner || !confirmedThread || !turn || fila.length || gatesPendentes.size) return;
+  const identity = accountKey("codex", owner);
+  if (!identity || accountKey("codex", await account()) !== identity) return;
+  const reading = codexWindows(owner, await boundedRead(() => pedir("account/rateLimits/read", null, quiet)));
+  if (!reading?.blockedUntil) return;
+  const thread = await readThread(tid);
+  const marker = codexMarker(tid, PROJECT_DIR, thread);
+  if (!marker || thread.turns.at(-1).id !== turn || fila.length) return;
+  emit({ type: "__quota_offer", proof: {
+    session: tid, marker, identity, window: reading.window, reset: reading.blockedUntil, spent: null,
+  } });
+}
 
 async function garantirThread() {
   if (threadId) return threadId;
@@ -316,6 +378,7 @@ async function garantirThread() {
     sandbox: sandboxMode,
   });
   threadId = r?.threadId ?? r?.thread?.id ?? null;
+  confirmedThread = confirmed(r);
   politicaDaThread = r?.sandbox && typeof r.sandbox === "object" ? r.sandbox : null;
   if (!threadId) {
     emit({ type: "error", message: "app-server did not return a threadId on thread/start." });
@@ -323,7 +386,7 @@ async function garantirThread() {
   return threadId;
 }
 
-async function rodarTurno(texto, plano = false) {
+async function rodarTurno(texto, plano = false, continuationProof = null, expires = null) {
   // A plan turn is read-only by Codex's own sandbox, which the external mode does not run: refused, said
   // so, and the queue goes on. Nothing was started, so the runner is not busy.
   if (EXTERNO_FORA && plano === true) {
@@ -333,10 +396,21 @@ async function rodarTurno(texto, plano = false) {
     return;
   }
   ocupado = true;
+  rejectedTurn = null;
   turnoIdentificado = new Promise((resolve) => { avisarTurno = resolve; });
   try {
+    const proof = continuationProof || restored;
+    if (proof) {
+      if (!await inspect(proof) || !await reconnect(proof) || (continuationProof && Date.now() >= expires)) {
+        emit({ type: "error", message: "The original Code account or session could not be confirmed." });
+        emit({ type: "turn_done" });
+        return;
+      }
+      restored = null;
+    }
     const tid = await garantirThread();
     if (!tid) return;
+    const owner = quotaEnabled && confirmedThread && !plano && !continuationProof ? await account() : null;
     emit({ type: "model", model: MODEL || "codex", server: "chatgpt" });
     turnRateLimits = null;
     const acabou = new Promise((resolve) => { fimDoTurno = resolve; });
@@ -359,6 +433,7 @@ async function rodarTurno(texto, plano = false) {
     ultimoFoiPlano = plano === true;
     // The ack came back; now WAIT for the turn itself.
     await acabou;
+    if (rejectedTurn && rejectedTurn === turnoAtual) await offer(owner, tid, turnoAtual);
   } catch (e) {
     emit({ type: "error", message: String(e?.message ?? e) });
   } finally {
@@ -463,6 +538,7 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
   if (terminal && !fimDoTurno) return;
   const current = fimDoTurno && turnId && turnId === turnoAtual && msg.params?.threadId === threadId;
   const evento = traduzirNotificacao(msg, current ? limits : null);
+  if (current && evento?.interruption?.kind === "plan_limit") rejectedTurn = turnId;
   if (evento) emit(evento);
 
   // The turn ends on `turn/completed`, and `turn/failed`/`error` has to release it
@@ -492,6 +568,7 @@ readline.createInterface({ input: process.stdin })
     // `null` is valid JSON and not a message: reading `.type` of it threw here (1.6.18).
     if (!msg || typeof msg !== "object") return;
 
+    if (quotaControl(msg)) return;
     if (ehDecisao(msg)) {
       const resolve = gatesPendentes.get(String(msg.id));
       if (resolve) { gatesPendentes.delete(String(msg.id)); resolve(msg.decision); }

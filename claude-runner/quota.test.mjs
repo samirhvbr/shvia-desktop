@@ -1,0 +1,305 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { runInNewContext } from "node:vm";
+import { fileURLToPath } from "node:url";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { accountKey, claudeWindows, codexWindows, continuation, renewal } from "./quota.mjs";
+
+const session = "f61ac3de-58a5-4d77-a8d3-99568ed5fc43";
+const attempt = "one-authorization";
+const text = "Continue the interrupted development task in this session.";
+const input = { type: "user", text: "Original request" };
+const reset = Math.floor(Date.now() / 1000) - 30;
+
+const fakeClaude = `
+import { readFileSync, appendFileSync } from "node:fs";
+const state = () => JSON.parse(readFileSync("state.json"));
+export async function getSessionInfo(sessionId, {dir}) {
+  return { sessionId, cwd: dir, lastModified: state().changed ? 22 : 11 };
+}
+export function query({ prompt, options }) {
+  return {
+    accountInfo: async () => ({ email: state().account, apiProvider: "firstParty", organization: "example", subscriptionType: "pro" }),
+    getUsage: async () => ({subscription_type:"pro",rate_limits_available:true,rate_limits:{
+      five_hour: { utilization:state().used, resets_at:new Date(state().reset*1000).toISOString() }
+    }}),
+    close() {},
+    async *[Symbol.asyncIterator]() {
+      let content=prompt;
+      if (typeof prompt !== "string") {
+        const {value} = await prompt.next();
+        if (!value) return;
+        content=value.message.content;
+      }
+      appendFileSync("calls.jsonl", JSON.stringify({content,resume:options.resume})+"\\n");
+      yield {type:"system",subtype:"init",session_id:state().session,model:"test"};
+      if (!options.resume) {
+        yield { type:"rate_limit_event",rate_limit_info:{status:"rejected",rateLimitType:"five_hour",resetsAt:state().reset} };
+        yield { type:"assistant",error:state().error || "rate_limit" };
+        yield { type:"result",subtype:"success",is_error:true,total_cost_usd:0.12,result:"Limit" };
+        throw new Error("Claude Code returned an error result: Limit");
+      } else {
+        yield { type:"result",subtype:"success",total_cost_usd:0.21,result:"Done" };
+      }
+    },
+  };
+}`;
+
+const fakeCodex = `#!${process.execPath}
+const { readFileSync,appendFileSync }=require("node:fs");
+const state=()=>JSON.parse(readFileSync("state.json"));
+const send = o => process.stdout.write(JSON.stringify(o)+"\\n");
+require("node:readline").createInterface({input:process.stdin}).on("line",raw=>{
+  const {id,method,params} = JSON.parse(raw);
+  const answer = result => send({id,result});
+  const s=state();
+  const thread={id:s.session,cwd:process.cwd(),ephemeral:false,modelProvider:"openai",status:{type:"idle"},
+    turns:[{id:s.changed?"different":"failed-id",status:"failed",error:{codexErrorInfo:"usageLimitExceeded"},completedAt:10}]};
+  if(method==="initialize") return answer({});
+  if(method==="command/exec") return answer({exitCode:JSON.stringify(params.command).includes("shvia-sandbox-controle")?0:2});
+  if(method==="thread/start" || method==="thread/resume") {
+    if(method==="thread/resume" && params.threadId!==s.session) process.exit(4);
+    return answer({thread,model:params.model,approvalPolicy:params.approvalPolicy,modelProvider:"openai",cwd:process.cwd(),sandbox:{type:"workspaceWrite"}});
+  }
+  if(method==="thread/read") return answer({thread});
+  if(method==="account/read") return answer({account:{type:"chatgpt",email:s.account,planType:"plus"}});
+  if(method==="account/rateLimits/read") return answer({rateLimits:{planType:"plus",primary:{
+    windowDurationMins:300,usedPercent:s.used,resetsAt:s.reset}}});
+  if(method==="turn/start") {
+    const content=params.input[0].text;
+    appendFileSync("calls.jsonl",JSON.stringify({content,resume:params.threadId})+"\\n");
+    answer({turn:{id:"failed-id"}});
+    if(content==="Original request") send({method:"account/rateLimits/updated",params:{rateLimits:{
+      limitId:"codex",rateLimitReachedType:s.denial || "rate_limit_reached"
+    }}});
+    if(content==="Original request") return send({method:"error",params:{threadId:s.session,turnId:"failed-id",willRetry:false,
+      error:{message:"Limit",codexErrorInfo:s.error || "usageLimitExceeded"}}});
+    return send({method:"turn/completed",params:{threadId:s.session,turn:{status:"completed"}}});
+  }
+  process.exit(5);
+});`;
+
+function sandbox(t, engine) {
+  const home = mkdtempSync(join(tmpdir(), "code-quota-"));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const state = { account: "demo@example.invalid", session, reset, used: 100 };
+  const update = patch => writeFileSync(join(home, "state.json"), JSON.stringify(Object.assign(state, patch)));
+  update({});
+  const base = join(home, "claude-runner");
+  mkdirSync(base);
+  for (const file of readdirSync(new URL("./", import.meta.url))) {
+    if (file.endsWith(".mjs") && !file.endsWith(".test.mjs")) copyFileSync(new URL(file, import.meta.url), join(base, file));
+  }
+  const sdk = join(base, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+  mkdirSync(sdk, {recursive:true});
+  writeFileSync(join(sdk, "package.json"), JSON.stringify({type:"module",main:"index.mjs"}));
+  writeFileSync(join(sdk, "index.mjs"), fakeClaude);
+  const binary = join(home, "codex");
+  writeFileSync(binary, fakeCodex, {mode:0o755});
+  const calls = () => existsSync(join(home, "calls.jsonl"))
+    ? readFileSync(join(home, "calls.jsonl"), "utf8").trim().split("\n").map(line=>JSON.parse(line)) : [];
+  function open(args=[]) {
+    const runner = engine === "claude" ? join(base,"claude-runner.mjs") : fileURLToPath(new URL("../codex-runner/codex-runner.mjs",import.meta.url));
+    const child = spawn(process.execPath, [runner,"--cwd",home,"--model","test","--quota-new-turn",...args], {
+      cwd:home, env:{HOME:home,USERPROFILE:home,SHVIA_CODEX_BIN:binary,SHVIA_AI_MEMORY:"0"},
+    });
+    t.after(() => { if (child.exitCode == null) child.kill(); });
+    let stderr = "";
+    child.stderr.on("data", b => { stderr += b; });
+    const reader = createInterface({input:child.stdout})[Symbol.asyncIterator]();
+    const send = msg => child.stdin.write(JSON.stringify(msg)+"\n");
+    const until = async type => {
+      const seen = [];
+      for (;;) {
+        const {value,done} = await reader.next();
+        assert.ok(!done, "runner closed " + stderr + JSON.stringify(seen));
+        const ev = JSON.parse(value);
+        if (ev.type===type) return ev;
+        seen.push(ev);
+      }
+    };
+    const close = async () => {
+      send({type:"exit"});
+      assert.equal((await once(child,"exit"))[0],0,stderr);
+    };
+    return {send,until,close};
+  }
+  return {open,calls,update};
+}
+
+for (const engine of ["claude", "codex"]) {
+  const options={ timeout:10000, skip:engine==="codex" && process.platform==="win32" };
+  test(engine+" confirms renewal after restarting and sends one new message to the same session",options,async t=>{
+    const {open,calls,update}=sandbox(t,engine);
+    const first=open();
+    first.send(input);
+    const error=await first.until("error");
+    assert.equal(error.interruption.kind,"plan_limit");
+    await first.until("turn_done");
+    const {proof}=await first.until("__quota_offer");
+    assert.equal(proof.session,session);
+    assert.equal(proof.window,"five_hour");
+    assert.equal(JSON.stringify(proof).includes("demo@"),false);
+    await first.close();
+    const next=open();
+    const probe={type:"__quota_check",attempt,proof};
+    next.send({type:"__quota_restore",proof});
+    next.send(probe);
+    await next.until("__quota_blocked");
+    update({account:"other@example.invalid",used:2,reset:reset+7200});
+    next.send(probe);
+    await next.until("__quota_refused");
+    update({account:"demo@example.invalid",changed:true});
+    next.send(probe);
+    await next.until("__quota_refused");
+    update({changed:false});
+    next.send(probe);
+    await next.until("__quota_ready");
+    next.send({type:"__quota_cancel",attempt});
+    const commit={type:"__quota_commit",attempt,text,expires:Date.now()+10000};
+    next.send(commit);
+    next.send(probe);
+    await next.until("__quota_ready");
+    assert.equal(calls().length,1);
+    next.send(commit);
+    next.send(commit);
+    assert.equal((await next.until("__quota_started")).attempt,attempt);
+    await next.until("turn_done");
+    await next.close();
+    assert.deepEqual(calls().map(c=>c.content),[input.text,text]);
+    assert.equal(calls().at(-1).resume,session);
+  });
+
+  test(engine+" keeps one live session and confirms the new turn after the plan reopens",options,async t=>{
+    const {open,calls,update}=sandbox(t,engine);
+    const client=open(engine==="claude"?["--quota-read-home","meter-only"]:[]);
+    client.send(input);
+    const {proof}=await client.until("__quota_offer");
+    update({used:1,reset:reset+7200});
+    client.send({type:"__quota_check",attempt,proof});
+    await client.until("__quota_ready");
+    assert.equal(calls().length,1);
+    client.send({type:"__quota_commit",attempt,text,expires:Date.now()+3000});
+    assert.equal((await client.until("__quota_started")).attempt,attempt);
+    await client.until("turn_done");
+    await client.close();
+    assert.deepEqual(calls().map(c=>c.content),[input.text,text]);
+    assert.equal(calls().at(-1).resume,session);
+  });
+
+  test(engine+" keeps a credit denial out of the renewal path", options, async t => {
+    const {open, calls, update} = sandbox(t, engine);
+    update({denial:"workspace_owner_credits_depleted", error:engine==="claude"?"billing_error":"usageLimitExceeded"});
+    const client = open();
+    client.send(input);
+    const failure = await client.until("error");
+    assert.equal(failure.interruption, undefined);
+    await client.until("turn_done");
+    client.send({type:"user", text:"Manual follow-up"});
+    const next = await client.until(["__quota_offer", "error", "turn_done"]);
+    assert.equal(next.type, "turn_done");
+    await client.close();
+    assert.deepEqual(calls().map(call => call.content), [input.text, "Manual follow-up"]);
+  });
+
+  test(engine+" declines a credential error without starting any new turn",options,async t=>{
+    const {open,calls,update}=sandbox(t,engine);
+    update({error:engine==="claude"?"authentication_failed":"unauthorized"});
+    const client=open();
+    client.send(input);
+    assert.equal((await client.until("error")).interruption,undefined);
+    await client.until("turn_done");
+    await client.close();
+    assert.equal(calls().length,1);
+  });
+}
+
+test("account, plan, overage, sibling windows and unknown readings fail closed",()=>{
+  const c={email:"a@example.invalid",type:"chatgpt",planType:"plus"};
+  assert.equal(accountKey("codex",{...c,planType:"business"}),null);
+  assert.equal(accountKey("codex",{type:"apiKey"}),null);
+  const primary={usedPercent:2,windowDurationMins:300,resetsAt:reset+3600};
+  const secondary={usedPercent:100,windowDurationMins:10080,resetsAt:reset+7200};
+  const read=patch=>codexWindows(c,{rateLimits:{planType:"plus",primary,...patch}},"five_hour");
+  for(const patch of [{planType:"free"},{rateLimitReachedType:"workspace_owner_credits_depleted"},
+    {credits:{hasCredits:true}},{primary:{...primary,usedPercent:null}}, {primary:{...primary,resetsAt:null}},
+    {primary:{...primary,windowDurationMins:999}}])assert.equal(read(patch),null);
+  assert.equal(read({secondary}).blockedUntil,secondary.resetsAt*1000);
+  const claude={apiProvider:"firstParty",email:c.email,organization:"test",subscriptionType:"max"};
+  assert.equal(accountKey("claude",{...claude,apiProvider:"gateway"}),null);
+  assert.equal(claudeWindows(claude,{subscription_type:"max",rate_limits_available:true,rate_limits:{
+    extra_usage:{is_enabled:true},five_hour:{utilization:10,resets_at:new Date().toISOString()}
+  }},"five_hour"),null);
+  const proof={identity:"one",marker:"stable",window:"five_hour",reset:reset*1000};
+  const fresh={identity:"one",marker:"stable",reading:read({})};
+  assert.equal(renewal(proof,fresh,proof.reset-1),null);
+  assert.equal(renewal(proof,{...fresh,identity:"other"},Date.now()),null);
+  assert.equal(renewal(proof,{...fresh,marker:"changed"},Date.now()),null);
+  assert.deepEqual(renewal(proof,fresh,Date.now()),{ready:true});
+});
+
+test("cancellation during an in-flight check cannot be undone by its late response",async()=>{
+  const events=[];
+  let done;
+  const control=continuation({enabled:true,emit:e=>events.push(e),idle:()=>true,
+    prepare:()=>new Promise(resolve=>{done=resolve;}),start:()=>assert.fail("spent after cancel")});
+  control({type:"__quota_check",attempt,proof:{}});
+  control({type:"__quota_cancel",attempt});
+  done({ready:true});
+  await Promise.resolve();
+  control({type:"__quota_commit",attempt,text,expires:Date.now()+100});
+  assert.deepEqual(events,[]);
+});
+
+test("bridge operations keep the native method separate from the nested wait action",()=>{
+  const shim=readFileSync(new URL("../src-tauri/src/code_bridge/shim.rs",import.meta.url),"utf8");
+  const post=shim.match(/function post\(action, data\) \{[\s\S]*?\n  \}/)[0];
+  const methods=shim.split("\n").filter(line=>/^\s*(quotaCheck|resumeQuota|cancelQuota):/.test(line));
+  const sent=[];
+  const bridge=runInNewContext(post+"\n({"+methods.join("\n")+"})",{
+    reqs:{},seq:0,documento:"demo",sendNative:s=>sent.push(JSON.parse(s)),
+  });
+  for (const [method, action] of [["quotaCheck","pending"],["quotaCheck","arm"],["resumeQuota","restore"],
+    ["resumeQuota",undefined],["cancelQuota",undefined]]) {
+    bridge[method]({action,session:"name",attempt});
+    const msg=sent.pop();
+    assert.equal(msg.action,method);
+    assert.equal(msg.quota.action,action);
+    assert.equal(msg.quota.attempt,attempt);
+  }
+});
+
+test("a model-specific Claude window keeps a still-blocked plan paused",()=>{
+  const account={email:"x@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"max"};
+  const meter={subscription_type:"max",rate_limits_available:true,rate_limits:{
+    model_scoped:[{display_name:"Opus",utilization:100,resets_at:new Date((reset+3600)*1000).toISOString()}],
+  }};
+  const reading=claudeWindows(account,meter,"seven_day_opus");
+  assert.equal(reading.blockedUntil,(reset+3600)*1000);
+});
+
+test("a live runner can only start a new turn after a recent unexpired confirmation",async()=>{
+  const events=[];
+  let busy=false, started=0;
+  const control=continuation({enabled:true,emit:e=>events.push(e),idle:()=>!busy,
+    prepare:async()=>({ready:true}),start:()=>started++});
+  const probe={type:"__quota_check",attempt,proof:{}};
+  const commit={type:"__quota_commit",attempt,text,expires:Date.now()-1};
+  control(probe);
+  await Promise.resolve();
+  control(commit);
+  assert.equal(events.at(-1).type,"__quota_refused");
+  control(probe);
+  await Promise.resolve();
+  busy=true;
+  control({...commit,expires:Date.now()+1000});
+  assert.equal(events.at(-1).type,"__quota_refused");
+  control({...probe,attempt:"second"});
+  assert.deepEqual(events.at(-1),{type:"__quota_refused",attempt:"second"});
+  assert.equal(started,0);
+});

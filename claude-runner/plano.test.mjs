@@ -20,8 +20,8 @@ test("the host reader keeps `plano` only when it is literally true", () => {
 });
 
 test("the pump hands `plano` to runTurn, and runTurn sets the turn's mode", () => {
-  assert.match(fonte, /await runTurn\(item\.text, item\.images, item\.plano\)/);
-  assert.match(fonte, /async function runTurn\(text, images, plano = false\) \{\s*turnoPlano = plano === true;/);
+  assert.match(fonte, /await runTurn\(item\.text, item\.images, item\.plano, item\.held\)/);
+  assert.match(fonte, /async function runTurn\(text, images, plano = false, held = null\) \{\s*turnoPlano = plano === true;/);
 });
 
 test("the hook asks the plan rule before decidir", () => {
