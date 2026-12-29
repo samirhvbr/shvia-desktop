@@ -206,6 +206,17 @@ test("a symlink out of the project is outside, and one into .ssh is protected", 
     fs.writeFileSync(path.join(projeto, "CLAUDE.md"), "x");
     fs.symlinkSync(path.join(projeto, "CLAUDE.md"), path.join(projeto, "instrucoes.md"));
     assert.equal(w("instrucoes.md").politica, "always", "a link writes what CLAUDE.md shows");
+    fs.mkdirSync(path.join(projeto, ".vscode"));
+    fs.symlinkSync(".vscode/tasks.json", path.join(projeto, "atalho.json"));
+    fs.symlinkSync("normal.txt", path.join(projeto, ".envrc"));
+    assert.equal(w("atalho.json").politica, "always", "a link to a file that runs later, not there yet");
+    assert.equal(w(".envrc").politica, "always", "the name asked for counts too");
+    // Codex and Claude Code keep worktrees inside their own folders: where the project lives says nothing about its files.
+    const emCodex = path.join(base, ".codex/worktrees/a/proj");
+    fs.mkdirSync(path.join(emCodex, "src"), { recursive: true });
+    const la = (p) => decidir({ projectDir: emCodex, toolName: "Write", toolInput: { file_path: p, content: "x" }, nivel: "edit", leitura: LEITURA, edicao: EDICAO });
+    assert.equal(la(path.join(emCodex, "src/a.js")).acao, "allow");
+    assert.equal(la(path.join(emCodex, ".vscode/tasks.json")).politica, "always");
   } finally {
     fs.rmSync(base, { recursive: true, force: true });
   }
@@ -884,6 +895,10 @@ test("a write is fenced like a read, and outside the project it always asks", ()
     ["Edit", { file_path: "CLAUDE.md", old_string: "a", new_string: "b" }],
     ["Write", { file_path: "app/AGENTS.md", content: "x" }],
     ["Write", { file_path: ".claude/settings.json", content: "{}" }],
+    // Files that run code later, as in `anna` 0.17.1: by the relative name, by the absolute one, in a package of the project.
+    ...[".vscode/tasks.json", ".mcp.json", ".husky/pre-commit", ".claude/commands/x.md", ".envrc", ".idea/workspace.xml",
+      ".VSCode/launch.json", "packages/a/.vscode/settings.json", `${RAIZ}/.cursor/mcp.json`, "src/../.githooks/pre-push"]
+      .map((file_path) => ["Write", { file_path, content: "x" }]),
   ];
   for (const nivel of ["auto", "edit", "manual"]) {
     for (const [t, i] of sempre) {
@@ -895,6 +910,9 @@ test("a write is fenced like a read, and outside the project it always asks", ()
   for (const nivel of ["auto", "edit"]) {
     assert.equal(decide("Write", { file_path: "src/a.rs", content: "x" }, nivel).acao, "allow");
     assert.equal(decide("Edit", { file_path: "docs/README.md", old_string: "a", new_string: "b" }, nivel).acao, "allow");
+    for (const file_path of ["tasks.json", ".vscode.md", "husky.js", ".claude/worktrees/x/a.js", ".claude/notas.md", "mcp.json"]) {
+      assert.equal(decide("Write", { file_path, content: "x" }, nivel).acao, "allow", `${nivel}: ${file_path} only looks like one`);
+    }
   }
 });
 

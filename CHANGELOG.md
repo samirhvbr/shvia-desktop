@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.47.16 - The Claude engine always asks before writing a file that runs code later
+
+- At the Edit and Auto levels, Claude's file tools wrote these with no card. They run without anybody running the project: it is
+  enough to open the folder in an editor, enter it, make a commit or start an agent.
+- They now show a card at every level: a task of the editor (`.vscode/`, `.idea/`), a commit hook (`.husky/`, `.githooks/`,
+  `.pre-commit-config.yaml`), an agent's configuration (`.mcp.json`, `.claude/` commands, agents, hooks and skills, `.cursor/`,
+  `.codex/`, `.gemini/`), `.envrc`, `.gitmodules`, `.gitconfig`, `.ripgreprc` and the start-up files of the shells.
+- The name asked for and the file a link leads to both count. Where the project itself lives does not: one inside
+  `~/.codex/worktrees/` works as before.
+- A shell command that writes one of these files is still judged as a command. `anna` has the same rule from 0.17.1.
+
 ## 1.47.15 - Starting a process no longer makes a free Pentest run look busy, or a program just written look broken
 
 A process the app starts holds a copy of every file the app has open, until it begins to run a few milliseconds later. Two

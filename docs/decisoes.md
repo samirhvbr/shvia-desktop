@@ -2001,7 +2001,9 @@ Nada disso **bloqueia**: o que sai do automático vira **cartão**, e quem decid
 > the reason it was extracted in the first place; **it did not refuse a write outside the project**,
 > and the first version of this note said it did. From 1.36.6 a write by `Write`, `Edit`,
 > `MultiEdit` or `NotebookEdit` passes the read's fence first and asks as `always` for a protected
-> path, an instruction file, Claude Code's settings or any path outside the project.
+> path, an instruction file, Claude Code's settings or any path outside the project. Since 29/12/2026 the list also has the
+> files that run code later without anybody running the project (`rodaDepois()`): `.vscode/tasks.json`, `.mcp.json` and
+> `.husky/pre-commit` were written with no card at `edit` and `auto`.
 > **A `Bash` command is not fenced that way**: at `auto`, `echo PWNED > CLAUDE.md` and
 > `echo x >> ~/.bashrc` run with no card, on 1.36.5, 1.36.6 and after. The title and the CHANGELOG
 > entry of 1.36.6 ("no level writes … unasked") said more than the code does; 1.42.6 corrects them.

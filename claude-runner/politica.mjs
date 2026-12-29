@@ -1246,6 +1246,25 @@ export const ALVO_DA_EDICAO = {
 };
 
 /**
+ * Files that run code later without anybody running the project: opening the folder in an editor, entering it, making a commit or
+ * starting an agent is enough. A write to one, by the requested name or by where it really leads, asks as `always`: at `edit` and
+ * `auto` the four writing tools used to plant one with no card.
+ *
+ * The same list as `anna`'s `guard::roda_depois` (SHVIA-CODE 0.17.1): a change here is a change there. It starts from the files
+ * anthropics/sandbox-runtime never lets a command write (`sandbox-utils.ts`, Apache-2.0). `.git/` is not on it because
+ * `caminhoProibido` has it, and not all of `.claude/` is, because Claude Code keeps whole worktrees under `.claude/worktrees/`.
+ *
+ * `rel` is relative to the project: where the project itself lives says nothing about its files.
+ */
+export function rodaDepois(rel) {
+  const segs = String(rel ?? "").replace(/\\/g, "/").toLowerCase().split("/").filter((s) => s && s !== ".");
+  const base = segs.at(-1) ?? "";
+  if (/^\.(mcp\.json|envrc|pre-commit-config\.yaml|gitmodules|gitconfig|ripgreprc|bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)$/.test(base)) return true;
+  if (segs.slice(0, -1).some((s) => /^\.(vscode|idea|husky|githooks|cursor|codex|gemini)$/.test(s))) return true;
+  return segs.some((s, i) => s === ".claude" && /^(commands|agents|hooks|skills|settings\.json|settings\.local\.json)$/.test(segs[i + 1] ?? ""));
+}
+
+/**
  * Files an agent loads as its own instructions or configuration in every later session: the
  * same four names as `anna`'s `eh_arquivo_de_instrucao` (SHVIA-CODE 0.15.4), and the Claude Code
  * settings files, whose `hooks` run commands with no card at all. A write to one of them, by the
@@ -1321,6 +1340,9 @@ export function decidir({ projectDir, toolName, toolInput = {}, nivel = "manual"
     }
     if (arquivoDeInstrucao(alvo) || arquivoDeInstrucao(cerca.real)) {
       return { acao: "gate", motivo: `escrita em arquivo de instrução do agente (${cerca.alvo})`, politica: "always" };
+    }
+    if (!cerca.fora && (rodaDepois(cerca.pedido) || rodaDepois(cerca.real))) {
+      return { acao: "gate", motivo: `escrita em arquivo que executa código depois (${cerca.alvo})`, politica: "always" };
     }
     // `always`, not the read's `confirm`: `anna` refuses a write outside the project outright
     // (`guard`), and this policy never denies, so the nearest it comes is a card the page never
@@ -1405,7 +1427,7 @@ export function decidirSeguro(args) {
  */
 export function cercaDoCaminho(projectDir, alvo) {
   if (alvo === undefined || alvo === null || alvo === "") {
-    return { alvo, real: "", protegido: false, fora: false, politicaFora: "confirm" };
+    return { alvo, real: "", pedido: "", protegido: false, fora: false, politicaFora: "confirm" };
   }
   const raiz = caminhoReal(path.resolve(projectDir));
   const lexico = path.resolve(projectDir, expandirHome(alvo));
@@ -1417,6 +1439,7 @@ export function cercaDoCaminho(projectDir, alvo) {
   return {
     alvo,
     real,
+    pedido: pareceDentro ? path.relative(raizLexica, lexico) : lexico,
     protegido: caminhoProibido(alvo) || caminhoProibido(real),
     fora,
     politicaFora: pareceDentro ? "always" : "confirm",
