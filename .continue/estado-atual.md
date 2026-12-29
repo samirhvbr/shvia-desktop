@@ -1,5 +1,9 @@
 # ShvIA Desktop — Estado e Continuidade
 
+> Local development, 2026-12-29 (version 1.48.0). Code can check a local review
+> against its HEAD and patch. The Git tests use temporary repositories. A signed
+> build with the Web review screen still needs validation on each platform.
+
 Local validation on 2026-12-30 (version 1.47.18) covers a stale approval level in open Claude sessions. The Web page must check
 `recursos.claudeApproval`, send the level and await confirmation. The standalone Desktop
 change leaves Codex and the quota work separate. No rollout is included.

@@ -253,7 +253,7 @@ pub const BRIDGE_JS: &str = r#"(function () {
     gitStatus: function (path) { return post('gitStatus', { path: path }); },
     listTree: function (path) { return post('listTree', { path: path }); },
     // Diff de UM arquivo, para a aba "Alterações" do painel abrir ao clique.
-    // → {ok:true, diff, truncated, staged} | {ok:false, erro}
+    // → {ok:true, diff, truncated, staged, revision: string | null} | {ok:false, erro}
     // `staged`: o arquivo pode estar no índice (git add) e aí o diff da árvore de
     // trabalho vem VAZIO — a página precisa saber que "vazio" ali significa
     // "já preparado", não "sem mudança".

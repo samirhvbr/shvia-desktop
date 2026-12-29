@@ -62,6 +62,7 @@ mod tests_git_diff {
                      RM novo nome.txt\0velho.txt\0?? n\u{e3}o rastreado.txt\0";
         let v = parse_git_status(saida);
         assert_eq!(v["branch"], "master");
+        assert_eq!(v["truncated"], false);
         let arquivos: Vec<(String, String)> = v["files"]
             .as_array()
             .unwrap()
@@ -145,6 +146,9 @@ mod tests_git_diff {
         assert!(d.contains("+linha DOIS"), "faltou a linha adicionada: {d}");
         assert_eq!(r["truncated"], false);
         assert_eq!(r["staged"], false);
+        let head = crate::processo::comando("git").current_dir(&dir).args(["rev-parse", "HEAD"]).output().unwrap();
+        assert_eq!(r["revision"], String::from_utf8(head.stdout).unwrap().trim());
+        assert!(d.lines().any(|l| l.starts_with("index ") && l.contains("..") && l.len() >= 88));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -458,9 +462,16 @@ pub(super) fn git_status(path: &str) -> serde_json::Value {
     // repository listed every changed file of the whole repository. The paths stay relative to the repository's
     // top, as porcelain always gives them, and that is what `git_diff` takes.
     let mut st = crate::processo::comando("git");
-    st.args(["-C", path, "status", "--porcelain=v1", "-z", "-b", "--", "."]);
+    st.args(["-C", path, "status", "--porcelain=v1", "--untracked-files=all", "-z", "-b", "--", "."]);
     match saida_com_prazo(st, PRAZO_GIT) {
-        Ok(o) if o.status.success() => parse_git_status(&String::from_utf8_lossy(&o.stdout)),
+        Ok(o) if o.status.success() => match std::str::from_utf8(&o.stdout) {
+            Ok(text) => parse_git_status(text),
+            Err(_) => {
+                let mut result = parse_git_status(&String::from_utf8_lossy(&o.stdout));
+                result["truncated"] = serde_json::Value::Bool(true);
+                result
+            }
+        },
         _ => serde_json::json!({ "repo": false }), // não é repo git
     }
 }
@@ -490,7 +501,15 @@ pub(super) fn parse_git_status(text: &str) -> serde_json::Value {
         }
         files.push(serde_json::json!({ "status": status.trim(), "path": path }));
     }
-    serde_json::json!({ "repo": true, "branch": branch, "files": files })
+    serde_json::json!({ "repo": true, "branch": branch, "files": files, "truncated": false })
+}
+
+fn review_head(root: &str) -> Option<String> {
+    let mut cmd = crate::processo::comando("git");
+    cmd.args(["-C", root, "rev-parse", "--verify", "HEAD"]);
+    let output = saida_com_prazo(cmd, PRAZO_GIT).ok().filter(|o| o.status.success())?;
+    let oid = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (matches!(oid.len(), 40 | 64) && oid.bytes().all(|b| b.is_ascii_hexdigit())).then_some(oid)
 }
 
 /// Teto do diff devolvido à página, em bytes.
@@ -571,12 +590,13 @@ pub(super) fn git_diff(path: &str, file: &str) -> serde_json::Value {
         return serde_json::json!({ "ok": false, "erro": "arquivo fora da pasta autorizada" });
     }
 
+    let before = review_head(&raiz);
     let rodar = |staged: bool| -> Option<String> {
         let mut args: Vec<&str> = vec!["--literal-pathspecs", "-C", &raiz, "diff"];
         if staged {
             args.push("--staged");
         }
-        args.extend_from_slice(&["--no-color", "--", file]);
+        args.extend_from_slice(&["--no-color", "--full-index", "--", file]);
         let mut diff = crate::processo::comando("git");
         diff.args(&args);
         match saida_com_prazo(diff, PRAZO_GIT) {
@@ -613,7 +633,9 @@ pub(super) fn git_diff(path: &str, file: &str) -> serde_json::Value {
         texto
     };
 
-    serde_json::json!({ "ok": true, "diff": texto, "truncated": truncated, "staged": staged })
+    // A concurrent checkout still permits a preview but cannot anchor a review.
+    let revision = before.filter(|oid| review_head(&raiz).as_ref() == Some(oid));
+    serde_json::json!({ "ok": true, "diff": texto, "truncated": truncated, "staged": staged, "revision": revision })
 }
 
 /// Um nível da árvore (lazy-load ao expandir). Ignora pastas de build/deps.

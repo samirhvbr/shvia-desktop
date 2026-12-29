@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.48.0 - Identify the revision behind each local Code review
+
+The Changes panel can distinguish a complete local Git listing from an older shell that
+does not report coverage. Local diffs carry full blob identifiers and the checked-out
+commit when it is stable across the read. This lets Code recheck comments before sending
+a batch, even when a file has moved on since its drawer opened.
+
 ## 1.47.19 - What the person approves in a card of the Claude engine happens
 
 - **A yes that did nothing.** Claude Code protects some files by itself: `.git`, `.vscode/`, `.idea/`, `.claude/`, `.mcp.json` and the like. After

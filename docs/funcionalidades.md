@@ -520,6 +520,12 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
   `--modelos` asks `supportedModels()` instead.
 - **`gitDiff` on the bridge** (`1.2.0`) and **`readFile`** (`1.3.0`): the "Changes" tab and the
   "Files" tree have something to open. Both are read-only and confined — see the fence below.
+- **Local review identity** (`1.48.0`): `gitStatus` lists individual untracked files and reports
+  `truncated` for incomplete path decoding. `gitDiff` includes full index blob identifiers and
+  the current HEAD in `revision` if two checks around the read agree. An unborn branch,
+  failed check or concurrent checkout leaves it null. A working-tree patch still compares
+  against the index, a staged patch against HEAD. The Web checks the patch and its side as
+  well as the commit. The read does not create a commit or acquire a working-tree lock.
 - 🔒 **Authorised-folder fence** (`1.4.0`, finding F-12): `gitStatus`, `listTree`, `gitDiff`,
   `readFile` and `spawn` only reach paths the user picked through the **native dialog**. Before
   this, the bridge reached any path the process could.
