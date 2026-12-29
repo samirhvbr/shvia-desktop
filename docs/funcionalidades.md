@@ -22,6 +22,10 @@ scheme and effective port. Another service on the same hostname does not inherit
 
 ## Reading the current product
 
+- **Code interruption reasons** (`1.49.0`). The bundled Claude and Codex runners expose
+  [structured interruption metadata](code/USO-DAS-CONTAS.md#interrupted-turns).
+  Engines installed separately must be updated to expose this data to the Web.
+
 - The app shares ShvIA Web's interface and adds native integration. **Local Code** runs anna,
   Claude Code or Codex beside an authorized folder. **Remote Code** runs through the Web's
   Workspace channel; local file bindings and provider profiles are not uploaded for it.

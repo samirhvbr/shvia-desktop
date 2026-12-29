@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.49.0 - Tell Code why a local engine interrupted a turn
+
+Claude and Codex now distinguish a plan limit from an internal retry, an unavailable
+provider and a spending cap. The runner only includes a reset time when the engine
+reported one. No prompt is resubmitted and no additional usage request runs.
+
 ## 1.48.0 - Identify the revision behind each local Code review
 
 The Changes panel can distinguish a complete local Git listing from an older shell that

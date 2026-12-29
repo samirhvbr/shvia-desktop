@@ -320,7 +320,11 @@ export function traduzirNotificacao(msg) {
       const msg = String(e.message ?? p.summary ?? "");
       const det = String(e.additionalDetails ?? "");
       const texto = [msg, det && det !== msg ? det : ""].filter(Boolean).join(" — ");
+      const kind = p.willRetry ? "provider_retry"
+        : e.codexErrorInfo === "usageLimitExceeded" ? "plan_limit"
+        : e.codexErrorInfo === "serverOverloaded" ? "unavailable" : null;
       return {
+        ...(kind ? { interruption: { kind, engine: "codex", window: null, resets_at: null } } : {}),
         // A retry is not a failure yet: it is reported as a warning so the
         // timeline says something is happening, without claiming the turn died.
         type: p.willRetry ? "warn" : "error",

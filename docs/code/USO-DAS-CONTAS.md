@@ -68,6 +68,22 @@ the duplicate card; it does not repair the default client's shared cache or veri
 Details and the 14/10/2026 measurement belong to
 [the Web Usage tab contract](https://github.com/samirhvbr/shvia-web/blob/master/docs/FRONTEND/ABA-USO.md).
 
+## Interrupted turns
+
+As of 1.49.0 an optional `interruption` on a local runner's error or warning has
+`engine`, `kind`, `window` and `resets_at` (UTC, ISO 8601). Codex identifies
+`usageLimitExceeded` and `serverOverloaded` on an error without a retry. Those
+map to `plan_limit` and `unavailable`. Both window fields are null. Claude
+reports a rejected plan window on a failed result and marks its separate
+`error_max_budget_usd` warning as `budget_limit`. A Claude SDK `api_retry`
+or Codex `willRetry` is a `provider_retry` warning while the turn is still live.
+No message matching, account lookup or inference is involved.
+
+The effective Claude profile comes from the spawn acknowledgement. Codex gives
+no verified account ID. A meter cannot fill a missing account or prove a remote
+Workspace reset. Neither runner offers a checkpoint that can resume the same
+step exactly once. Sending a new message remains a separate action.
+
 ## Tests
 
 - `claude-runner/uso.test.mjs`, `codex-runner/uso.test.mjs` — the normalisers, on the real answers of

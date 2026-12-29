@@ -207,6 +207,19 @@ const teto = traduzir({ type: "result", subtype: "error_max_turns", is_error: tr
 conferir("error_max_turns é AVISO + turn_done, não erro", tipos(teto) === "usage,warn,turn_done", teto.eventos);
 const custo = traduzir({ type: "result", subtype: "error_max_budget_usd", is_error: true, errors: [] });
 conferir("error_max_budget_usd é AVISO + turn_done, não erro", tipos(custo) === "usage,warn,turn_done", custo.eventos);
+conferir("A spending cap differs from a plan window", custo.eventos[1].interruption?.kind === "budget_limit", custo.eventos);
+const rejected = traduzir({ type: "rate_limit_event", rate_limit_info: {
+  status: "rejected", rateLimitType: "five_hour", resetsAt: 1800000000,
+} });
+const limited = traduzir({ type: "result", is_error: true }, rejected.estado);
+conferir("A rejected plan window survives until a failed result",
+  limited.eventos[1].interruption?.kind === "plan_limit" && limited.eventos[1].interruption?.window === "five_hour"
+  && limited.eventos[1].interruption?.resets_at === new Date(1800000000000).toISOString(), limited.eventos);
+const retry = traduzir({ type: "system", subtype: "api_retry", usage_limit: { resets_at: 1800000000 } });
+conferir("An internal retry does not close a turn", tipos(retry) === "warn" &&
+  retry.eventos[0].interruption?.kind === "provider_retry", retry.eventos);
+const ordinary = traduzir({ type: "result", is_error: true, result: "rate limit" });
+conferir("Error text cannot identify a quota", !ordinary.eventos[1].interruption, ordinary.eventos);
 // E o turno normal continua limpo: `success` sem `is_error` não ganha nem aviso.
 const limpo = traduzir({ type: "result", subtype: "success", is_error: false, result: "pronto" });
 conferir("success sem is_error fecha limpo (só usage e turn_done)", tipos(limpo) === "usage,turn_done", limpo.eventos);
@@ -256,4 +269,4 @@ if (falhas.length) {
   for (const f of falhas) console.error(`  ✗ ${f}`);
   process.exit(1);
 }
-console.log("[prova-runner] OK: 8 réguas do montarPrompt + 35 da traduzirMensagem + 3 do `--version` (forma de cada evento, o fallback de texto e o turn_done que destrava a tela).");
+console.log("[prova-runner] OK: prompt, SDK events, interruption reasons and version.");

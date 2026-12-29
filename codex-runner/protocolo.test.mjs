@@ -183,6 +183,18 @@ test("erro do servidor chega COM o texto, que vem aninhado", () => {
   );
 });
 
+test("Only a typed terminal usage limit interrupts the Codex queue", () => {
+  const outcome = (codexErrorInfo, willRetry = false) => traduzirNotificacao({
+    method: "error", params: { error: { message: "usage limit", codexErrorInfo }, willRetry },
+  });
+  assert.deepEqual(outcome("usageLimitExceeded").interruption, {
+    kind: "plan_limit", engine: "codex", window: null, resets_at: null,
+  });
+  assert.equal(outcome("usageLimitExceeded", true).interruption.kind, "provider_retry");
+  assert.equal(outcome("serverOverloaded").interruption.kind, "unavailable");
+  assert.equal(outcome("other").interruption, undefined);
+});
+
 test("a decisão do cartão de id ZERO é aceita", () => {
   // 🔴 O app-server numera os pedidos DELE a partir de zero, então o primeiro
   // cartão de toda sessão chega com `id: 0`. A versão anterior testava

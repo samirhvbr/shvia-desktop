@@ -444,9 +444,29 @@ function traduzirMensagem(message, estado, modelo) {
   let sessionId = estado.sessionId;
   let sawTextDelta = estado.sawTextDelta;
   let custoDaSessaoAgora = estado.custoDaSessao ?? 0;
+  let interruption = estado.interruption;
+  function reason(kind, bucket, seconds) {
+    const windows = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included", "overage"];
+    return {
+      kind, engine: "claude", window: windows.includes(bucket) ? bucket : null,
+      resets_at: Number.isSafeInteger(seconds) && seconds > 0 && seconds < 1e11
+        ? new Date(seconds * 1000).toISOString() : null,
+    };
+  }
 
   switch (message?.type) {
+    case "rate_limit_event": {
+      const info = message.rate_limit_info;
+      interruption = info?.status === "rejected" && !info.isUsingOverage && !info.overageInUse
+        ? reason("plan_limit", info.rateLimitType, info.resetsAt) : null;
+      break;
+    }
     case "system":
+      if (message.subtype === "api_retry") {
+        const limit = message.usage_limit;
+        eventos.push({ type: "warn", message: "O provedor está tentando novamente.",
+          interruption: reason("provider_retry", limit?.rate_limit_type, limit?.resets_at) });
+      }
       if (message.subtype === "init") {
         sessionId = message.session_id ?? sessionId;
         eventos.push({
@@ -467,6 +487,9 @@ function traduzirMensagem(message, estado, modelo) {
     }
 
     case "assistant": {
+      if (message.error === "rate_limit") interruption ??= reason("plan_limit");
+      else if (message.error === "overloaded") interruption = reason("unavailable");
+      else if (message.error) interruption = null;
       for (const block of message.message?.content ?? []) {
         // fallback: se os deltas não vierem, emite o texto completo do bloco
         if (block.type === "text" && !sawTextDelta) {
@@ -542,18 +565,19 @@ function traduzirMensagem(message, estado, modelo) {
         const n = message.num_turns != null ? ` (${message.num_turns})` : "";
         eventos.push({ type: "warn", message: `teto de iterações do turno atingido${n}: o agente parou aqui; mande outra mensagem para seguir` });
       } else if (sub === "error_max_budget_usd") {
-        eventos.push({ type: "warn", message: "teto de custo do turno atingido: o agente parou aqui; mande outra mensagem para seguir" });
+        eventos.push({ type: "warn", message: "teto de custo do turno atingido: o agente parou aqui; mande outra mensagem para seguir",
+          interruption: reason("budget_limit") });
       } else if (sub !== "success" || message.is_error) {
         const lista = Array.isArray(message.errors) ? message.errors.filter(Boolean).map(String) : [];
         const texto = lista.length ? lista.join(" · ") : (message.result ? String(message.result) : `erro no turno (${sub})`);
-        eventos.push({ type: "error", message: texto });
+        eventos.push({ type: "error", message: texto, ...(interruption ? { interruption } : {}) });
       }
       eventos.push({ type: "turn_done" });
       break;
     }
   }
 
-  return { eventos, estado: { sessionId, sawTextDelta, custoDaSessao: custoDaSessaoAgora } };
+  return { eventos, estado: { sessionId, sawTextDelta, custoDaSessao: custoDaSessaoAgora, interruption } };
 }
 
 // Whether the turn running now is a PLAN turn (1.9.0). Per turn, never per process: the
