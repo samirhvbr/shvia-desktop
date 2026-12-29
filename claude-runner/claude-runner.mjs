@@ -238,6 +238,7 @@ process.on("exit", () => AI_MEMORY.end());
 const pendingStops = new Map();
 let stopSeq = 0;
 let stopsNoTurno = 0;
+let resumedIterationLimit;
 
 /**
  * The `Stop` hook. The model wants to end the turn; the runner asks the host and does
@@ -263,6 +264,7 @@ async function stopHook(input) {
   if (decisao.motivo === "teto") {
     process.stderr.write(`[parada] ${id}: sem resposta do host em 60 s — o turno encerra\n`);
   }
+  if (stopsNoTurno >= resumedIterationLimit) return {};
   return saidaDoHook(decisao);
 }
 
@@ -590,7 +592,7 @@ function traduzirMensagem(message, estado, modelo) {
 // executes is the same session, with the plan in its memory.
 let turnoPlano = false;
 
-function turnOptions() {
+function turnOptions(run) {
   const orcamento = orcamentoDoTurno(RUN.maxBudgetUsd, custoDaSessao);
   return {
     cwd: PROJECT_DIR,
@@ -603,9 +605,8 @@ function turnOptions() {
     disallowedTools: ["AskUserQuestion"],
     hooks: mergeHooks({
       PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
-      // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
-      // as before and no `stop_request` ever leaves this process.
-      ...(RUN.parada ? { Stop: [{ hooks: [stopHook] }] } : {}),
+      // A Run may start in a session opened before the user selected it.
+      ...(RUN.parada || run ? { Stop: [{ hooks: [stopHook] }] } : {}),
     }, AI_MEMORY_HOOKS), // ai-memory capture, after ours and never deciding (ADR-053)
     // The run's cost cap, straight to the SDK. A hit cap comes back as `error_max_budget_usd`, which
     // `traduzirMensagem` turns into `warn` + `turn_done`. The SDK counts the SESSION's cost against it
@@ -617,7 +618,10 @@ function turnOptions() {
     // which the page counts and enforces at every stop; the SDK's `maxTurns` counts the agent's own
     // tool rounds, and one Run is one held-open turn — a hundred of those is an hour of work, and the
     // SDK threw "Reached maximum number of turns (100)" on iteration 2 of a Run capped at 100.
-    ...(orcamento ? { maxBudgetUsd: orcamento } : {}),
+    // The SDK measures lifetime session spend. Carry only the unused
+    // allowance of the interrupted Run into its authorized continuation.
+    ...(run ? { maxBudgetUsd: orcamentoDoTurno(run.maxCostUsd - run.costUsd, custoDaSessao) }
+      : orcamento ? { maxBudgetUsd: orcamento } : {}),
     ...(MODEL ? { model: MODEL } : {}),
     // `effort` guides how deeply the model reasons ('low'…'max'). It goes in only when asked for:
     // without the flag Claude Code applies its default for the model, and sending an invented value
@@ -631,7 +635,7 @@ function turnOptions() {
 }
 
 const quotaEnabled = process.argv.includes("--quota-new-turn") && !!MODEL &&
-  !argOf("--teto-iteracoes") && !argOf("--teto-custo") && typeof getSessionInfo === "function";
+  typeof getSessionInfo === "function";
 const usageHome = argOf("--quota-read-home");
 let restored;
 
@@ -642,7 +646,7 @@ async function marker() {
 
 // An empty input stream holds back the new user message until the *same*
 // query has identified its account and the native host commits its wait.
-function heldQuery(signal) {
+function heldQuery(signal, run) {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   const prompt = (async function* () {
@@ -652,10 +656,10 @@ function heldQuery(signal) {
       parent_tool_use_id: null, session_id: sessionId,
     };
   })();
-  const q = query({ prompt, options: turnOptions() });
+  const q = query({ prompt, options: turnOptions(run) });
   const close = () => { release(null); q.close?.(); };
   signal?.addEventListener("abort", close, { once: true });
-  return { q, release, close };
+  return { q, release, close, run };
 }
 
 const quotaControl = continuation({
@@ -668,9 +672,12 @@ const quotaControl = continuation({
       custoDaSessao = proof.spent;
     }
   },
-  async prepare(proof, signal) {
+  async prepare(proof, signal, run) {
+    if ((argOf("--teto-iteracoes") || argOf("--teto-custo")) &&
+        (!run || Number(argOf("--teto-iteracoes")) !== run.maxIterations || RUN.maxBudgetUsd !== run.maxCostUsd)) return null;
+    if (run && (!Number.isFinite(proof.turnCost) || proof.turnCost < 0 || run.costUsd < proof.turnCost)) return null;
     if (sessionId !== proof.session || proof.marker !== await marker() || signal.aborted) return null;
-    const held = heldQuery(signal);
+    const held = heldQuery(signal, run);
     const account = await held.q.accountInfo();
     if (signal.aborted || accountKey("claude", account) !== proof.identity) return null;
     const meter = usageHome ? query({ prompt: "", options: {
@@ -700,7 +707,8 @@ async function runTurn(text, images, plano = false, held = null) {
   // O estado atravessa as mensagens do turno: `sessionId` para o `resume` do
   // turno seguinte, `sawTextDelta` para o fallback de texto do bloco assistant.
   let estado = { sessionId, sawTextDelta: false, custoDaSessao };
-  stopsNoTurno = 0; // `iteration` of the stop_request counts within the turn
+  stopsNoTurno = held?.run?.iteration ?? 0;
+  resumedIterationLimit = held?.run?.maxIterations ?? Infinity;
 
   const automatic = !!held;
   if (restored && !held) {
@@ -718,7 +726,7 @@ async function runTurn(text, images, plano = false, held = null) {
   const mayOffer = quotaEnabled && !automatic && !turnoPlano;
   const identity = mayOffer ? boundedRead(() => consultaAtual.accountInfo())
     .then(account => accountKey("claude", account)).catch(() => null) : null;
-  let plan, rejected = false, denied = false;
+  let plan, turnCost, rejected = false, denied = false;
   for await (const message of consultaAtual) {
     orientacao.observar(message);
     if (message.type === "assistant" && message.error) {
@@ -731,6 +739,7 @@ async function runTurn(text, images, plano = false, held = null) {
     custoDaSessao = estado.custoDaSessao;
     for (const ev of r.eventos) {
       if (ev.type === "error" && ev.interruption?.kind === "plan_limit") plan = ev.interruption;
+      if (ev.type === "usage" && Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0) turnCost = ev.cost;
       emit(ev);
     }
     // SDK 0.3.358 can throw the same failure on the next iteration. The
@@ -745,7 +754,7 @@ async function runTurn(text, images, plano = false, held = null) {
       const state = owner && await marker();
       if (state && !queue.length) emit({ type: "__quota_offer", proof: {
         session: sessionId, marker: state, identity: owner,
-        window: plan.window, reset: Date.parse(plan.resets_at), spent: custoDaSessao,
+        window: plan.window, reset: Date.parse(plan.resets_at), spent: custoDaSessao, turnCost,
       } });
     } catch { /* Missing history keeps the pause manual. */ }
   }

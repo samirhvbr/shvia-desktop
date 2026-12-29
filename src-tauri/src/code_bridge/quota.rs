@@ -39,6 +39,44 @@ fn iso(ms: i64) -> Option<String> {
         .ok()
 }
 
+// A Run can begin on a session that is already open. Bind its counters
+// exactly once, when the page consents, and retain any earlier launch limits.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Caps {
+    max_iterations: u32,
+    max_cost_usd: f64,
+}
+impl Caps {
+    fn valid(&self) -> bool {
+        (2..=100).contains(&self.max_iterations)
+            && self.max_cost_usd > 0.0
+            && self.max_cost_usd <= 10.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Run {
+    iteration: u32,
+    max_iterations: u32,
+    cost_usd: f64,
+    max_cost_usd: f64,
+}
+impl Run {
+    fn valid(&self, launch: Option<&Caps>) -> bool {
+        let caps = Caps {
+            max_iterations: self.max_iterations,
+            max_cost_usd: self.max_cost_usd,
+        };
+        caps.valid()
+            && launch.is_none_or(|bound| bound == &caps)
+            && (1..self.max_iterations).contains(&self.iteration)
+            && self.cost_usd >= 0.0
+            && self.cost_usd < self.max_cost_usd
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Launch {
@@ -49,6 +87,8 @@ pub(super) struct Launch {
     effort: String,
     account: String,
     stops: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    caps: Option<Caps>,
 }
 
 impl Launch {
@@ -77,10 +117,27 @@ impl Launch {
             || account.is_empty()
             || info["aprovacao"] == "plan"
             || !matches!(v["approval"].as_str(), Some("manual" | "edit" | "auto"))
-            || !(caps.is_null() || caps.as_object()?.keys().all(|k| k == "stopByHost"))
+            || !(caps.is_null()
+                || caps
+                    .as_object()?
+                    .keys()
+                    .all(|k| matches!(k.as_str(), "stopByHost" | "maxIterations" | "maxCostUsd")))
+            || caps.get("stopByHost").is_some_and(|v| !v.is_boolean())
         {
             return None;
         }
+        let bound = if caps.get("maxIterations").is_some() || caps.get("maxCostUsd").is_some() {
+            let limits = Caps {
+                max_iterations: caps["maxIterations"].as_u64()?.try_into().ok()?,
+                max_cost_usd: caps["maxCostUsd"].as_f64()?,
+            };
+            if !limits.valid() || (engine == "claude" && caps["stopByHost"] != true) {
+                return None;
+            }
+            Some(limits)
+        } else {
+            None
+        };
         Some(Self {
             owner: owner.into(),
             session: session.into(),
@@ -91,6 +148,7 @@ impl Launch {
             effort: effort.into(),
             account: account.into(),
             stops: caps["stopByHost"] == true,
+            caps: bound,
         })
     }
     fn spawn_request(&self) -> Value {
@@ -101,8 +159,11 @@ impl Launch {
             "retomavel":true,"quotaNewTurn":true,
             "modelDoClaude":self.info["motor"]=="claude","modelDoCodex":self.info["motor"]=="codex"
         });
+        if let Some(caps) = &self.caps {
+            v["autonomy"] = json!(caps);
+        }
         if self.stops {
-            v["autonomy"] = json!({"stopByHost":true});
+            v["autonomy"]["stopByHost"] = json!(true);
         }
         v
     }
@@ -125,6 +186,8 @@ struct Proof {
     window: String,
     reset: i64,
     spent: Option<f64>,
+    #[serde(default, rename = "turnCost", skip_serializing_if = "Option::is_none")]
+    turn_cost: Option<f64>,
 }
 impl Proof {
     fn valid(&self) -> bool {
@@ -139,6 +202,9 @@ impl Proof {
             && self
                 .spent
                 .is_none_or(|spent| spent.is_finite() && spent >= 0.0)
+            && self
+                .turn_cost
+                .is_none_or(|cost| cost.is_finite() && cost >= 0.0)
     }
 }
 
@@ -150,8 +216,38 @@ struct Wait {
     attempt: String,
     revision: String,
     created: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    run: Option<Run>,
 }
 impl Wait {
+    fn valid_run(&self, run: Option<&Run>) -> bool {
+        run.map_or_else(
+            || self.launch.caps.is_none(),
+            |r| {
+                r.valid(self.launch.caps.as_ref())
+                    && (self.launch.info["motor"] != "claude"
+                        || self.proof.turn_cost.is_some_and(|cost| r.cost_usd >= cost))
+            },
+        )
+    }
+    fn runner_ready(&self, reply: &Value) -> bool {
+        if reply["type"] != "__quota_ready" {
+            return false;
+        }
+        match (&self.run, reply.get("run")) {
+            (Some(expected), Some(actual)) => serde_json::from_value::<Run>(actual.clone())
+                .is_ok_and(|received| received == *expected),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+    fn probe(&self) -> Value {
+        let mut value = json!({"type":"__quota_check","attempt":self.attempt,"proof":self.proof});
+        if let Some(run) = &self.run {
+            value["run"] = json!(run);
+        }
+        value
+    }
     fn eligible(&self, owner: &str, at: i64) -> bool {
         self.launch.owner == owner
             && self.proof.valid()
@@ -165,11 +261,18 @@ impl Wait {
     }
     fn event(&self, kind: &str, at: i64) -> Value {
         let l = &self.launch;
-        json!({"type":kind,"attempt":self.attempt,"sessao":l.session,"projectId":l.info["projectId"],
+        let mut value = json!({"type":kind,"attempt":self.attempt,"sessao":l.session,"projectId":l.info["projectId"],
             "engine":l.info["motor"],"model":l.model,"account":l.account,"window":self.proof.window,
-            "resets_at":iso(at),"expires_at":iso(self.created+MAX_WAIT)})
+            "resets_at":iso(at),"expires_at":iso(self.created+MAX_WAIT)});
+        if let Some(run) = &self.run {
+            value["run"] = json!(run);
+        }
+        value
     }
     fn persist(&self, root: &Path) -> Option<PathBuf> {
+        if !self.valid_run(self.run.as_ref()) {
+            return None;
+        }
         fs::create_dir_all(root).ok()?;
         let path = root.join(format!("{}.json", self.attempt));
         let mut open = fs::OpenOptions::new();
@@ -202,7 +305,7 @@ impl Wait {
         // Only the first verified window in a new process loads this account's
         // partition. Every later operation requires its exact live window.
         data.launch.owner = owner.to_owned();
-        if !data.eligible(owner, at) {
+        if !data.eligible(owner, at) || !data.valid_run(data.run.as_ref()) {
             let _ = fs::remove_file(path);
             return None;
         }
@@ -255,8 +358,20 @@ impl Active {
     fn reserved(&self) -> bool {
         self.journal.is_some() || self.committing
     }
+    fn bind_run(&mut self, value: Option<Value>) -> bool {
+        let Ok(run) = value.map(serde_json::from_value::<Run>).transpose() else {
+            return false;
+        };
+        if !self.wait.valid_run(run.as_ref()) || (self.reserved() && self.wait.run != run) {
+            return false;
+        }
+        self.wait.run = run;
+        true
+    }
     fn valid(&self, owner: &str, at: i64) -> bool {
-        self.wait.eligible(owner, at) && Instant::now() < self.deadline
+        self.wait.eligible(owner, at)
+            && Instant::now() < self.deadline
+            && (!self.reserved() || self.wait.valid_run(self.wait.run.as_ref()))
     }
     fn can_check(&self, owner: &str, at: i64) -> bool {
         self.valid(owner, at)
@@ -273,9 +388,15 @@ impl Active {
     }
     fn remove(&mut self) -> bool {
         self.awake.take();
-        self.journal
-            .take()
+        if !self
+            .journal
+            .as_ref()
             .is_some_and(|p| fs::remove_file(p).is_ok())
+        {
+            return false;
+        }
+        self.journal = None;
+        true
     }
     fn claim(&mut self, authorized: bool, revision: Option<&str>, at: i64) -> Option<String> {
         let eligible = !self.committing
@@ -319,14 +440,50 @@ impl Active {
     }
 }
 
+// A page reload may lose a cancellation reply. Keep only a receipt in
+// memory until the original deadline. A claimed turn never gets one.
+struct Cancelled {
+    owner: String,
+    session: String,
+    expires: i64,
+}
+
 #[derive(Default)]
 struct Records {
     loaded: HashSet<String>,
     entries: HashMap<String, Active>,
+    cancelled: HashMap<String, Cancelled>,
 }
 
 impl Records {
+    fn cancel(&mut self, owner: &str, session: &str, attempt: &str) -> bool {
+        if let Some(receipt) = self.cancelled.get(attempt) {
+            return receipt.owner == owner && receipt.session == session;
+        }
+        let Some(entry) = self
+            .entries
+            .get_mut(attempt)
+            .filter(|e| e.matches(owner, session) && !e.committing)
+        else {
+            return false;
+        };
+        entry.checking = None;
+        if entry.journal.is_some() && !entry.remove() {
+            return false;
+        }
+        self.cancelled.insert(
+            attempt.into(),
+            Cancelled {
+                owner: owner.into(),
+                session: session.into(),
+                expires: entry.wait.created + MAX_WAIT,
+            },
+        );
+        self.entries.remove(attempt);
+        true
+    }
     fn prune(&mut self, at: i64) {
+        self.cancelled.retain(|_, receipt| receipt.expires > at);
         self.entries.retain(|_, e| {
             let live = e.valid(&e.wait.launch.owner, at)
                 && !e
@@ -488,6 +645,7 @@ pub(super) fn request(
             Some(Restore(wait)),
         );
     }
+    let arm_run = v.get("run").cloned();
     let method = method.to_owned();
     let owner_window = owner_window.to_owned();
     super::fora_da_ui(window, req, move |w| {
@@ -517,6 +675,16 @@ pub(super) fn request(
                 .collect();
             return (true, json!({"waits":waits}));
         }
+        if method == "cancelQuota" {
+            if !records.cancel(&owner, &session, &attempt) {
+                return failure;
+            }
+            agents.send_line(
+                &key,
+                &json!({"type":"__quota_cancel","attempt":attempt}).to_string(),
+            );
+            return (true, json!({"cancelled":true}));
+        }
         let Some(entry) = records
             .entries
             .get_mut(&attempt)
@@ -527,17 +695,6 @@ pub(super) fn request(
         if entry.committing {
             return failure;
         }
-        if method == "cancelQuota" {
-            if entry.journal.is_some() && !entry.remove() {
-                return failure;
-            }
-            records.entries.remove(&attempt);
-            agents.send_line(
-                &key,
-                &json!({"type":"__quota_cancel","attempt":attempt}).to_string(),
-            );
-            return (true, json!({"cancelled":true}));
-        }
         if !entry
             .gen
             .is_some_and(|gen| agents.idle_for_quota(&key, gen))
@@ -547,6 +704,9 @@ pub(super) fn request(
             return failure;
         }
         if method == "quotaCheck" && action == "arm" {
+            if !entry.bind_run(arm_run) {
+                return failure;
+            }
             if entry.journal.is_none() {
                 let Some(awake) =
                     awake::Awake::acquire(entry.deadline.saturating_duration_since(Instant::now()))
@@ -566,7 +726,7 @@ pub(super) fn request(
         }
         // The account and usage lookups are read-only. Consent can still be
         // withdrawn until a *second*, private message commits the new turn.
-        let probe = json!({"type":"__quota_check","attempt":attempt,"proof":entry.wait.proof});
+        let probe = entry.wait.probe();
         entry.checking = Some(Instant::now());
         if !agents.send_line(&key, &probe.to_string()) {
             entry.remove();
@@ -604,6 +764,7 @@ pub(super) fn runner_event(
             launch: launch.clone(),
             proof,
             created,
+            run: None,
             attempt: uuid::Uuid::new_v4().to_string(),
             revision: launch.revision()?,
         };
@@ -655,8 +816,9 @@ pub(super) fn runner_event(
     if valid && kind == "__quota_blocked" && entry.postpone(v["reset"].as_i64()?, at) {
         return Some(entry.state(false).to_string());
     }
+    let ready = valid && entry.wait.runner_ready(&v);
     let sent = entry
-        .claim(valid && kind == "__quota_ready", revision.as_deref(), at)
+        .claim(ready, revision.as_deref(), at)
         .is_some_and(|line| agents.send_line(key, &line));
     if sent {
         // A successful pipe write is not an acknowledgement. Wait for the

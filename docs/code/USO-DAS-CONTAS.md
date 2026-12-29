@@ -105,8 +105,9 @@ step exactly once. Sending a new message remains a separate action.
 
 Desktop 1.51.0 adds optional `quotaNewTurn` and `quotaContinuation` capabilities.
 The Web pilot requests the former on a named, resumable local session with a
-selected catalog model. This enables eligibility checks only. The person must
-still choose to wait for that interruption. A successful wait sends one new
+selected catalog model. This enables eligibility checks only. A compatible
+Web pilot can collect explicit consent for one execution before it starts
+or when its plan pause appears. A successful wait sends one new
 message in the same conversation asking the agent to review current progress,
 respect approvals and avoid repeating completed work. The original message,
 attachments and tool calls are never replayed.
@@ -129,11 +130,30 @@ attachments and tool calls are never replayed.
   establish a unique organization through that API. The Web sees the
   generic label `codex`. After a restart, `thread/resume` must return the same
   thread and the same last failed turn before `turn/start` can run.
-- No automatic continuation is offered for a capped Run, a plan-only
+- No automatic continuation is offered for a plan-only
   turn, an authentication or balance failure, a budget stop, a retry by
   the provider, another engine or a remote Workspace. A normal Claude host
   stop callback remains enabled. Missing usage data, an ambiguous identity,
   paid overage and an unresolved approval prevent automatic spending.
+
+### Run limits
+
+Desktop 1.52.0 exposes `quotaRun`. A client must verify that capability before
+offering this choice for a Run. Consent uses the same arm request with a
+`run` object containing `iteration`, `maxIterations`, `costUsd` and `maxCostUsd`.
+The iteration is a positive integer below its cap of at most 100. Cost is
+nonnegative and below its cap of at most US$10. A session launched with
+caps must keep both original values. An existing session may acquire Run
+limits when armed. A second arm cannot change any of the four fields.
+
+The wait journal, pending list and wait, started and refused events preserve
+these values. The runner must acknowledge the same limits before the Desktop
+can consume the wait. Claude receives the session cost plus only the Run's
+remaining allowance as its SDK budget. Its next stop advances the saved
+iteration. The Web orchestrator tracks both engines' iterations and costs.
+The Codex app-server has no independent dollar cap for a single turn.
+A resumed Run counts the new turn once, on `quota_started`. An ordinary
+session keeps the original protocol without a `run` field.
 
 ### Wait lifecycle
 
@@ -154,10 +174,18 @@ attachments and tool calls are never replayed.
    and origin can recover them. A `resumeQuota` request with `action: "restore"`
    reopens the runner with its original settings. It sends no user input.
 4. At the reset time, `resumeQuota({session, attempt})` asks the runner
-   to recheck identity, session and plan. A closed window produces
-   `quota_wait` and a later check within the original deadline. A stale
-   reset gets at least a minute of backoff. `cancelQuota({session, attempt})`
-   or Stop can withdraw consent while the check runs.
+   to recheck identity, session and plan. If the original window is still
+   closed, the Desktop schedules another check with at least one minute of
+   backoff. A missing window or zero usage without a reset time also triggers
+   `quota_wait` and a check after one minute. The 12-hour deadline stays fixed.
+   The same window must show available capacity and a new future reset before
+   a turn can start. A closed sibling window, a changed account or a changed
+   session ends the wait. `cancelQuota({session, attempt})`
+   or Stop can withdraw consent while the check runs. If a page reload
+   loses the reply, repeating the same cancellation returns `cancelled: true`
+   for the same owner, window, session and attempt until the deadline.
+   The receipt lives in memory and only exists for a completed cancellation.
+   A committed turn or a failed journal deletion cannot confirm cancellation.
 5. The Desktop rechecks the bound owner, authorized canonical folder,
    Git HEAD, process generation and absence of open gates or competing
    work. It consumes the durable wait before writing the new message.
@@ -174,6 +202,8 @@ model interprets the new instruction or when a provider will renew a plan.
 - `claude-runner/quota.test.mjs` runs the local runners against a synthetic
   SDK and app-server. It covers live and restarted sessions, account changes,
   stale history, cancellations, duplicate confirmations and the bridge payload.
+  Both engines exercise missing and zero-usage windows followed by confirmed
+  renewal. Tests also check Run counters and the Claude SDK budget.
 - `code_bridge::quota::tests` exercises a disposable local journal with a
   simulated inhibitor. It checks owner binding, claims, cancellation,
   malformed records, caps and the fixed total deadline. OS inhibitors and

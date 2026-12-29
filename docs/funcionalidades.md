@@ -27,7 +27,11 @@ scheme and effective port. Another service on the same hostname does not inherit
   plan pause. A wait can last up to 12 hours, survives reload and app restart,
   and requires an OS sleep inhibitor. Since `1.51.1`, macOS launches the
   inhibitor through the shared process helper. The Desktop checks the account, plan,
-  session and project before sending. See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
+  session and project before sending. Since `1.52.0`, a compatible pilot also
+  accepts an explicit choice before execution. A Run keeps its cost and
+  iteration limits, including after a restart. Incomplete usage readings
+  trigger another check within the original deadline.
+  See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`
   uses the window's current document, verified account and exact origin.

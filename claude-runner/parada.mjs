@@ -124,11 +124,9 @@ export function orcamentoDoTurno(teto, custoDaSessao) {
  * SDK's `maxBudgetUsd` (a positive number only: a word is not a budget, and 0 would end every turn
  * before it started). Absent or invalid → no cap, the behaviour before 1.5.0.
  *
- * `--teto-iteracoes` is read by nobody here since 1.13.2. It is the number of the ORCHESTRATOR's rounds,
- * which the page counts and enforces at every stop; handed to the SDK as `maxTurns` it counted the
- * agent's own tool rounds instead, and a Run (one held-open turn) hit "Reached maximum number of
- * turns (100)" on its second iteration. The desktop still passes the flag (an older page may rely on
- * its presence); the runner just does not turn it into a cap.
+ * `--teto-iteracoes` counts orchestrator rounds. The continuation check compares it
+ * with the saved Run cap. Never pass it as the SDK's `maxTurns`, which counts tool
+ * rounds and could end a Run on its second orchestrator iteration.
  */
 export function opcoesDaRun(argOf) {
   const parada = argOf("--parada") === "host";

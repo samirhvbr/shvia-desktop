@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.52.0 - Preserve Run limits and retry incomplete plan readings in Code
+
+With a compatible Web pilot, people can authorize a single new local
+Claude or Codex turn before a Run starts or during a plan pause. A missing
+window or zero usage without a reset time triggers another check within the
+original 12 hours. The Desktop retains the Run's cost, iteration and caps
+across restarts. Only a confirmed renewal can release the message. A page
+that loses a cancellation reply can confirm the same cancellation again.
+
 ## 1.51.1 - Start the macOS Code sleep inhibitor through the shared process helper
 
 The plan wait launches `caffeinate` through the Desktop process helper,

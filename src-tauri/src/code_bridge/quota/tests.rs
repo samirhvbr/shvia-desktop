@@ -21,9 +21,11 @@ fn fixture() -> Wait {
             window: "five_hour".into(),
             reset: now() + 3000,
             spent: Some(2.15),
+            turn_cost: Some(0.15),
         },
         revision: "specific-head".into(),
         created: now(),
+        run: None,
     }
 }
 fn armed(wait: Wait, path: PathBuf) -> Active {
@@ -34,7 +36,7 @@ fn armed(wait: Wait, path: PathBuf) -> Active {
 }
 
 #[test]
-fn constrained_runs_and_unknown_or_unpinned_sessions_do_not_opt_in() {
+fn partial_caps_and_unknown_or_unpinned_sessions_do_not_opt_in() {
     let l = launch(&spec()).unwrap();
     assert_eq!(launch(&l.spawn_request()), Some(l));
     for (k, value) in [
@@ -203,5 +205,139 @@ fn only_an_authorized_verified_current_revision_can_consume_one_new_turn() {
             assert!(entry.claim(true, revision, entry.due).is_none());
         }
         fs::remove_dir(&dir).unwrap();
+    }
+}
+
+#[test]
+fn original_run_caps_survive_a_new_launch_without_a_fresh_allowance() {
+    let mut request = spec();
+    request["autonomy"] = json!({"stopByHost":true,"maxIterations":100,"maxCostUsd":10.0});
+    let original = launch(&request).expect("preserve both caps for an authorized Run");
+    assert_eq!(original.spawn_request()["autonomy"], request["autonomy"]);
+    assert_eq!(launch(&original.spawn_request()), Some(original));
+}
+
+#[test]
+fn retry_preserves_run_deadline_caps_and_counters_on_disk_and_in_pending_events() {
+    for launched_as_run in [true, false] {
+        let mut w = fixture();
+        if launched_as_run {
+            let mut request = spec();
+            request["autonomy"] = json!({"stopByHost":true,"maxIterations":80,"maxCostUsd":9});
+            w.launch = launch(&request).unwrap();
+        }
+        let start = w.created;
+        let root = std::env::temp_dir().join(format!("code-run-{}", w.attempt));
+        let mut e = Active::new(w, now(), Some(7));
+        let run = json!({"iteration":77,"maxIterations":80,"costUsd":8.5,"maxCostUsd":9});
+        if launched_as_run {
+            assert!(!e.bind_run(None));
+            assert!(e.wait.persist(&root).is_none());
+            for (field, value) in [("maxIterations", json!(100)), ("maxCostUsd", json!(10))] {
+                let mut wider = run.clone();
+                wider[field] = value;
+                assert!(!e.bind_run(Some(wider)));
+            }
+        }
+        for (field, value) in [
+            ("iteration", json!(80)),
+            ("iteration", json!(0)),
+            ("iteration", json!(1.5)),
+            ("maxIterations", json!(101)),
+            ("costUsd", json!(9)),
+            ("costUsd", json!(-1)),
+            ("costUsd", json!(0.14)),
+            ("maxCostUsd", json!(11)),
+            ("costUsd", json!("0")),
+            ("prompt", json!("no")),
+        ] {
+            let mut invalid = run.clone();
+            invalid[field] = value;
+            assert!(!e.bind_run(Some(invalid)), "{field}");
+        }
+        assert!(!e.bind_run(Some(Value::Null)));
+        assert!(e.bind_run(Some(run.clone())));
+        let file = e.wait.persist(&root).unwrap();
+        let mut e = armed(e.wait, file.clone());
+        assert!(e.bind_run(Some(run.clone())));
+        assert!(!e.bind_run(None));
+        let mut different = run.clone();
+        different["iteration"] = json!(1);
+        assert!(!e.bind_run(Some(different.clone())));
+        let due = e.due;
+        e.checking = Some(Instant::now());
+        assert!(e.postpone(due + 60000, due));
+        let recovered = Wait::load(&file, "alice", due).unwrap();
+        assert_eq!(recovered.created, start);
+        let mut resumed = armed(recovered, file.clone());
+        assert!(!resumed.can_check("alice", due + 59999));
+        assert!(resumed.can_check("alice", due + 60000));
+        let snapshot = resumed.state(true)["run"].clone();
+        assert_eq!(snapshot["iteration"], 77);
+        assert_eq!(snapshot["costUsd"], 8.5);
+        assert_eq!(snapshot["maxCostUsd"], 9.0);
+        assert_eq!(snapshot["maxIterations"], 80);
+        assert_eq!(resumed.wait.probe()["run"], snapshot);
+        for kind in ["quota_wait", "quota_started", "quota_refused"] {
+            let event = resumed.wait.event(kind, resumed.due);
+            assert_eq!(event["run"], snapshot);
+            assert_eq!(event["expires_at"], iso(start + MAX_WAIT).unwrap());
+        }
+        assert!(!resumed.wait.runner_ready(&json!({"type":"__quota_ready"})));
+        assert!(!resumed
+            .wait
+            .runner_ready(&json!({"type":"__quota_ready","run":different})));
+        assert!(resumed
+            .wait
+            .runner_ready(&json!({"type":"__quota_ready","run":run})));
+        resumed.checking = Some(Instant::now());
+        assert!(resumed
+            .claim(true, Some("specific-head"), resumed.due)
+            .is_some());
+        assert!(resumed
+            .claim(true, Some("specific-head"), resumed.due)
+            .is_none());
+        assert!(!file.exists());
+        fs::remove_dir(&root).unwrap();
+    }
+}
+
+#[test]
+fn failed_journal_removal_must_remain_retryable_before_confirming_a_cancellation() {
+    let w = fixture();
+    let dir = std::env::temp_dir().join(format!("code-retry-{}", w.attempt));
+    fs::create_dir_all(&dir).unwrap();
+    let mut e = armed(w, dir.clone());
+    assert!(!e.remove());
+    fs::remove_dir(&dir).unwrap();
+    assert!(e.reserved());
+    assert!(e.awake.is_none());
+}
+
+#[test]
+fn cancellation_receipt_survives_a_page_reload_only_for_the_same_unclaimed_wait() {
+    let mut records = Records::default();
+    for claimed in [false, true] {
+        let w = fixture();
+        let attempt = w.attempt.clone();
+        let expiry = w.created + MAX_WAIT;
+        let root = std::env::temp_dir().join(format!("code-cancel-{attempt}"));
+        let file = w.persist(&root).unwrap();
+        let mut e = armed(w, file.clone());
+        e.checking = Some(Instant::now());
+        if claimed {
+            assert!(e.claim(true, Some("specific-head"), e.due).is_some());
+        }
+        records.entries.insert(attempt.clone(), e);
+        assert!(!records.cancel("bob", "sample", &attempt));
+        assert_eq!(records.cancel("alice", "sample", &attempt), !claimed);
+        assert!(!file.exists());
+        assert_eq!(records.cancel("alice", "sample", &attempt), !claimed);
+        assert!(!records.cancel("alice:other", "sample", &attempt));
+        assert!(!records.cancel("alice", "different", &attempt));
+        assert!(!records.cancel("alice", "sample", "unknown"));
+        records.prune(expiry);
+        assert!(!records.cancel("alice", "sample", &attempt));
+        fs::remove_dir(&root).unwrap();
     }
 }

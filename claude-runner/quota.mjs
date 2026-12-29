@@ -48,31 +48,38 @@ export function codexMarker(session, cwd, thread) {
 function readings(windows, target) {
   const seen = new Set();
   const values = windows.filter(Boolean);
-  if (!values.length || values.some(({ window, used, reset }) => {
+  if (values.some(({ window, used, reset }) => {
     if (!window || seen.has(window)) return true;
     seen.add(window);
+    if (used === 0 && reset === null) return false;
     return !Number.isFinite(used) || used < 0 || !Number.isSafeInteger(reset) || reset <= 0;
   })) return null;
   const closed = values.filter(w => w.used >= 100).sort((a, b) => b.reset - a.reset);
   const selected = target ? values.find(w => w.window === target) : closed[0];
+  if (target && closed.some(w => w.window !== target)) return null;
+  // A meter may stop listing an idle bucket. Keep checking the same bucket
+  // without admitting a turn until a fresh reset time confirms renewal.
+  if (target && (!selected || selected.reset === null)) return { window: target, retry: true };
   if (!selected) return null;
   return { ...selected, blockedUntil: closed[0]?.reset || null };
 }
 
 export function claudeWindows(account, usage, target) {
   const limits = usage?.rate_limits;
-  if (!accountKey("claude", account) || !usage?.rate_limits_available || !limits
-      || account.subscriptionType !== usage.subscription_type || limits.extra_usage?.is_enabled) return null;
+  if (!accountKey("claude", account) || account.subscriptionType !== usage?.subscription_type
+      || limits?.extra_usage?.is_enabled) return null;
+  if (target && usage.rate_limits_available === false && limits == null) return { window: target, retry: true };
+  if (usage.rate_limits_available !== true || !limits) return null;
   const scoped = limits.model_scoped ?? [];
   if (!Array.isArray(scoped) || scoped.some(w => typeof w?.display_name !== "string" || !w.display_name)) return null;
   const windows = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"].map(window => {
     const name = window === "seven_day_opus" ? "opus" : window === "seven_day_sonnet" ? "sonnet" : null;
     const value = (name && scoped.find(w => w.display_name.toLowerCase() === name)) || limits[window];
-    return value && { window, used: value.utilization, reset: Date.parse(value.resets_at) };
+    return value && { window, used: value.utilization, reset: value.resets_at == null ? null : Date.parse(value.resets_at) };
   });
   for (const w of scoped) {
     if (!["sonnet", "opus"].includes(w.display_name.toLowerCase())) windows.push({
-      window: "model_" + w.display_name, used: w.utilization, reset: Date.parse(w.resets_at),
+      window: "model_" + w.display_name, used: w.utilization, reset: w.resets_at == null ? null : Date.parse(w.resets_at),
     });
   }
   return readings(windows, target);
@@ -86,17 +93,30 @@ export function codexWindows(account, usage, target) {
       || limits.credits?.hasCredits || limits.credits?.unlimited || limits.individualLimit
       || Object.entries(usage.rateLimitsByLimitId || {}).some(([id, b]) => id !== "codex" &&
         (b?.rateLimitReachedType || [b?.primary, b?.secondary].some(w => w?.usedPercent >= 100)))) return null;
-  return readings([limits.primary, limits.secondary].map(w => w && ({
+  const reading = readings([limits.primary, limits.secondary].map(w => w && ({
     window: ({ 300: "five_hour", 10080: "seven_day" })[w.windowDurationMins],
-    used: w.usedPercent, reset: Number.isSafeInteger(w.resetsAt) ? w.resetsAt * 1000 : null,
+    used: w.usedPercent, reset: w.resetsAt == null ? null : Number.isSafeInteger(w.resetsAt) ? w.resetsAt * 1000 : NaN,
   })), target);
+  if (target && !reading?.blockedUntil && (usage.ordinaryUsageAllowed === false || limits.rateLimitReachedType)) return null;
+  return reading;
 }
 
 export function renewal(proof, { identity, marker, reading }, now) {
   if (!proof?.identity || !proof.marker || proof.identity !== identity || proof.marker !== marker
-      || !reading || proof.window !== reading.window || now < proof.reset) return null;
+      || !reading || !proof.window || proof.window !== reading.window
+      || !Number.isSafeInteger(proof.reset) || proof.reset <= 0 || now < proof.reset) return null;
+  if (reading.retry) return { reset: now + 60_000 };
   if (reading.blockedUntil) return { reset: reading.blockedUntil };
   return reading.reset > now && reading.reset > proof.reset && reading.used < 100 ? { ready: true } : null;
+}
+
+// Repeat native Run bounds before preparing either engine. The host checks
+// this same snapshot on the ready message before consuming its journal.
+function validRun(run) {
+  return run === undefined || (Number.isInteger(run?.iteration) && run.iteration >= 1 &&
+    Number.isInteger(run.maxIterations) && run.iteration < run.maxIterations && run.maxIterations <= 100 &&
+    Number.isFinite(run.costUsd) && run.costUsd >= 0 && Number.isFinite(run.maxCostUsd) &&
+    run.costUsd < run.maxCostUsd && run.maxCostUsd <= 10);
 }
 
 export function continuation({ enabled, emit, idle, restore, prepare, start }) {
@@ -114,14 +134,14 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
   }
   async function inspect(candidate) {
     try {
-      const result = await prepare(candidate.proof, candidate.controller.signal);
+      const result = await prepare(candidate.proof, candidate.controller.signal, candidate.run);
       if (candidate !== check) return;
       if (result?.reset) {
         cancel();
         emit({ type: "__quota_blocked", attempt: candidate.attempt, reset: result.reset });
       } else if (result?.ready && idle()) {
         candidate.prepared = result;
-        emit({ type: "__quota_ready", attempt: candidate.attempt });
+        emit({ type: "__quota_ready", attempt: candidate.attempt, ...(candidate.run ? { run: candidate.run } : {}) });
       } else refuse(candidate);
     } catch { refuse(candidate); }
   }
@@ -130,11 +150,11 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
     if (msg.type === "__quota_restore" && idle() && !check) restore(msg.proof);
     if (msg.type === "__quota_cancel" && check?.attempt === msg.attempt) cancel();
     if (msg.type === "__quota_check" && !check && msg.attempt && msg.proof) {
-      if (!idle()) {
+      if (!idle() || !validRun(msg.run)) {
         emit({ type: "__quota_refused", attempt: msg.attempt });
         return true;
       }
-      const candidate = { attempt: msg.attempt, proof: msg.proof, controller: new AbortController() };
+      const candidate = { attempt: msg.attempt, proof: msg.proof, run: msg.run, controller: new AbortController() };
       check = candidate;
       candidate.timer = setTimeout(() => refuse(candidate), 60000);
       inspect(candidate);
