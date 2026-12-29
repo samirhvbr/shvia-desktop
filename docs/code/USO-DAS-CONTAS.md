@@ -176,11 +176,20 @@ session keeps the original protocol without a `run` field.
 4. At the reset time, `resumeQuota({session, attempt})` asks the runner
    to recheck identity, session and plan. If the original window is still
    closed, the Desktop schedules another check with at least one minute of
-   backoff. A missing window or zero usage without a reset time also triggers
-   `quota_wait` and a check after one minute. The 12-hour deadline stays fixed.
-   The same window must show available capacity and a new future reset before
-   a turn can start. A closed sibling window, a changed account or a changed
-   session ends the wait. `cancelQuota({session, attempt})`
+   backoff. Available capacity and a new future reset for the same window
+   confirm renewal immediately. Since 1.52.1, the runner can also confirm an
+   idle window on two consecutive identical readings after the known reset
+   time. It accepts zero use with no next reset. If the original window is
+   missing, both reports must instead include another open window with a
+   future reset. An unavailable report or an expired sibling alone never
+   authorizes a turn. Each retry emits `quota_wait` and keeps the original
+   12-hour deadline.
+
+   The runner compares normalized window names, utilization and reset times
+   within one attempt. Its first observation stays in memory. A changed
+   reading starts a new pair. A restart requires two fresh idle readings.
+   A closed sibling window, a changed account or a changed session ends the
+   wait. `cancelQuota({session, attempt})`
    or Stop can withdraw consent while the check runs. If a page reload
    loses the reply, repeating the same cancellation returns `cancelled: true`
    for the same owner, window, session and attempt until the deadline.
@@ -202,8 +211,9 @@ model interprets the new instruction or when a provider will renew a plan.
 - `claude-runner/quota.test.mjs` runs the local runners against a synthetic
   SDK and app-server. It covers live and restarted sessions, account changes,
   stale history, cancellations, duplicate confirmations and the bridge payload.
-  Both engines exercise missing and zero-usage windows followed by confirmed
-  renewal. Tests also check Run counters and the Claude SDK budget.
+  Both engines exercise missing and zero-usage windows, matching readings,
+  absent or expired siblings, changes between probes and explicit renewal.
+  Tests also check Run counters and the Claude SDK budget.
 - `code_bridge::quota::tests` exercises a disposable local journal with a
   simulated inhibitor. It checks owner binding, claims, cancellation,
   malformed records, caps and the fixed total deadline. OS inhibitors and

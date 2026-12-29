@@ -27,7 +27,8 @@ export function query({ prompt, options }) {
     accountInfo: async () => ({ email: state().account, apiProvider: "firstParty", organization: "example", subscriptionType: "pro" }),
     getUsage: async () => ({subscription_type:"pro",rate_limits_available:true,rate_limits:{
       five_hour: state().missing ? null : { utilization:state().used, resets_at:state().reset==null?null:new Date(state().reset*1000).toISOString() },
-      seven_day:state().closed?{ utilization:100,resets_at:new Date(Date.now()+7200000).toISOString() }:null
+      seven_day:state().closed || state().weekly!=null ?
+        { utilization:state().closed?100:state().weekly,resets_at:new Date(state().weeklyReset*1000).toISOString() }:null
     }}),
     close() {},
     async *[Symbol.asyncIterator]() {
@@ -74,7 +75,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",raw=>{
   if(method==="thread/read") return answer({thread});
   if(method==="account/read") return answer({account:{type:"chatgpt",email:s.account,planType:"plus"}});
   if(method==="account/rateLimits/read") return answer({rateLimits:{planType:"plus",
-    secondary:s.closed?{windowDurationMins:10080,usedPercent:100,resetsAt:Math.ceil(Date.now()/1000)+7200}:null,
+    secondary:s.closed || s.weekly!=null ? {windowDurationMins:10080,usedPercent:s.closed?100:s.weekly,resetsAt:s.weeklyReset}:null,
     primary:s.missing?null:{
     windowDurationMins:300,usedPercent:s.used,resetsAt:s.reset}}});
   if(method==="turn/start") {
@@ -94,7 +95,7 @@ require("node:readline").createInterface({input:process.stdin}).on("line",raw=>{
 function sandbox(t, engine) {
   const home = mkdtempSync(join(tmpdir(), "code-quota-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
-  const state = { account: "demo@example.invalid", session, reset, used: 100 };
+  const state = { account: "demo@example.invalid", session, reset, weeklyReset: reset + 7200, used: 100 };
   const update = patch => writeFileSync(join(home, "state.json"), JSON.stringify(Object.assign(state, patch)));
   update({});
   const base = join(home, "claude-runner");
@@ -126,7 +127,7 @@ function sandbox(t, engine) {
         const {value,done} = await reader.next();
         assert.ok(!done, "runner closed " + stderr + JSON.stringify(seen));
         const ev = JSON.parse(value);
-        if (ev.type===type) return ev;
+        if (Array.isArray(type) ? type.includes(ev.type) : ev.type===type) return ev;
         seen.push(ev);
       }
     };
@@ -216,6 +217,45 @@ for (const engine of ["claude", "codex"]) {
 
   for (const missing of [true,false]) {
     const status = missing ? "missing window" : "zero usage with no reset time";
+    test(engine+" confirms a "+status+" only on two matching checks in the same wait",options,async t=>{
+      const {open,calls,update}=sandbox(t,engine);
+      const client=open();
+      client.send(input);
+      const {proof}=await client.until("__quota_offer");
+      const check=async (expected,patch={},id=attempt)=>{
+        update(patch);
+        client.send({type:"__quota_check",attempt:id,proof});
+        const event=await client.until(["__quota_ready","__quota_refused","__quota_blocked"]);
+        assert.equal(event.type,"__quota_"+expected);
+        assert.equal(event.attempt,id);
+        assert.equal(calls().length,1);
+      };
+      await check("blocked",{missing,used:0,reset:null,weekly:21});
+      await check("refused",{account:"other@example.invalid"});
+      await check("blocked",{account:"demo@example.invalid"});
+      await check("refused",{changed:true});
+      await check("blocked",{changed:false});
+      await check("refused",{closed:true});
+      await check("blocked",{closed:false});
+      await check("blocked",{missing:true,weekly:null});
+      await check("blocked");
+      await check("blocked",{missing,weekly:21});
+      await check("blocked",{weekly:22});
+      await check("blocked",{},"other-wait");
+      await check("blocked");
+      client.send({type:"__quota_cancel",attempt});
+      await check("blocked");
+      await check("ready");
+      const commit={type:"__quota_commit",attempt,text,expires:Date.now()+3000};
+      client.send(commit);
+      client.send(commit);
+      await client.until("__quota_started");
+      await client.until("turn_done");
+      await client.close();
+      assert.deepEqual(calls().map(c=>c.content),[input.text,text]);
+      assert.equal(calls().at(-1).resume,session);
+    });
+
     test(engine+" keeps a "+status+" pending until verified telemetry arrives",options,async t=>{
       const {open,calls,update}=sandbox(t,engine);
       const client=open();
@@ -308,6 +348,32 @@ for (const engine of ["claude", "codex"]) {
 }
 
 for(const engine of ["claude","codex"]){
+  test(engine+" waits for the next native due time and rejects stale siblings",()=>{
+    const account={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro",type:"chatgpt",planType:"plus"};
+    const proof={identity:accountKey(engine,account),marker:"original",window:"five_hour",reset:reset*1000,session};
+    const now=proof.reset+1000;
+    const read=(until,missing=true)=>engine==="claude"
+      ? claudeWindows(account,{subscription_type:"pro",rate_limits_available:true,rate_limits:{
+        five_hour:missing?null:{utilization:0,resets_at:null},
+        seven_day:{utilization:20,resets_at:new Date(until).toISOString()},
+      }},proof.window)
+      : codexWindows(account,{rateLimits:{planType:"plus",
+        primary:missing?null:{windowDurationMins:300,usedPercent:0,resetsAt:null},
+        secondary:{windowDurationMins:10080,usedPercent:20,resetsAt:until/1000}}},
+      proof.window);
+    const observed={identity:proof.identity,marker:proof.marker,reading:read(now+120000)};
+    const first=renewal(proof,observed,now);
+    assert.equal(first.reset,now+60000);
+    assert.ok(first.sample);
+    const due={...proof,reset:first.reset};
+    assert.equal(renewal(due,observed,first.reset-1,first.sample),null);
+    assert.deepEqual(renewal(due,observed,first.reset,first.sample),{ready:true});
+    const stale={...observed,reading:read(now-1000)};
+    assert.deepEqual(renewal(due,stale,first.reset,first.sample),{reset:first.reset+60000});
+    const zero={...observed,reading:read(now+120000,false)};
+    assert.equal(renewal(due,zero,first.reset,first.sample).reset,first.reset+60000);
+  });
+
   test(engine+" only rechecks empty readings after the promised time in the same session",()=>{
     const account={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro",type:"chatgpt",planType:"plus"};
     const proof={identity:accountKey(engine,account),marker:"original",window:"five_hour",reset:reset*1000};
@@ -321,7 +387,10 @@ for(const engine of ["claude","codex"]){
         secondary:closed?{windowDurationMins:10080,usedPercent:100,resetsAt:reset+3600}:null}},proof.window);
     for(const missing of [true,false]) {
       const observed={identity:proof.identity,marker:proof.marker,reading:read(missing,false)};
-      assert.deepEqual(renewal(proof,observed,now),{reset:now+60000});
+      const first=renewal(proof,observed,now);
+      assert.equal(first.reset,now+60000);
+      assert.equal(!!first.sample,!missing);
+      assert.equal(!!renewal(proof,observed,now+60000,first.sample).ready,!missing);
       assert.equal(renewal(proof,observed,proof.reset-1),null);
       assert.equal(renewal(proof,{...observed,identity:"other"},now),null);
       assert.equal(renewal(proof,{...observed,marker:"changed"},now),null);
@@ -339,7 +408,8 @@ test("only a verified plan may retry an idle bucket, and a provider denial never
   const codex={email:claude.email,type:"chatgpt",planType:"pro"};
   const weekly={windowDurationMins:10080,usedPercent:40,resetsAt:reset+7200};
   const usage={rateLimits:{planType:"pro",primary:weekly,secondary:null}};
-  assert.deepEqual(codexWindows(codex,usage,"five_hour"),{window:"five_hour",retry:true});
+  assert.deepEqual(codexWindows(codex,usage,"five_hour"),{window:"five_hour",retry:true,
+    windows:[{window:"seven_day",used:40,reset:weekly.resetsAt*1000}]});
   assert.equal(codexWindows(codex,{...usage,ordinaryUsageAllowed:false},"seven_day"),null);
   assert.equal(codexWindows(codex,usage),null);
 });

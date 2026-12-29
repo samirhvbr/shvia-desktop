@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.52.1 - Confirm idle plan resets on two matching Code usage checks
+
+After the known reset time, a local Claude or Codex session can confirm
+zero use without a reset timestamp on two consecutive checks. If the original
+window is absent, both readings must include another valid open window.
+A missing report keeps the wait pending within the original 12 hours.
+Account and session checks, the Run limits and explicit authorization for
+one turn still apply.
+
 ## 1.52.0 - Preserve Run limits and retry incomplete plan readings in Code
 
 With a compatible Web pilot, people can authorize a single new local

@@ -672,7 +672,7 @@ const quotaControl = continuation({
       custoDaSessao = proof.spent;
     }
   },
-  async prepare(proof, signal, run) {
+  async prepare(proof, signal, run, previous) {
     if ((argOf("--teto-iteracoes") || argOf("--teto-custo")) &&
         (!run || Number(argOf("--teto-iteracoes")) !== run.maxIterations || RUN.maxBudgetUsd !== run.maxCostUsd)) return null;
     if (run && (!Number.isFinite(proof.turnCost) || proof.turnCost < 0 || run.costUsd < proof.turnCost)) return null;
@@ -692,7 +692,7 @@ const quotaControl = continuation({
     } finally {
       if (usageHome) meter.close?.();
     }
-    const result = renewal(proof, { identity: accountKey("claude", account), marker: proof.marker, reading }, Date.now());
+    const result = renewal(proof, { identity: accountKey("claude", account), marker: proof.marker, reading }, Date.now(), previous);
     return result?.ready ? { ...result, held } : result;
   },
   start(text, proof, { held }) {

@@ -47,7 +47,7 @@ export function codexMarker(session, cwd, thread) {
 // purchased overage are not evidence that an included plan window opened.
 function readings(windows, target) {
   const seen = new Set();
-  const values = windows.filter(Boolean);
+  const values = windows.filter(value => value != null);
   if (values.some(({ window, used, reset }) => {
     if (!window || seen.has(window)) return true;
     seen.add(window);
@@ -57,9 +57,11 @@ function readings(windows, target) {
   const closed = values.filter(w => w.used >= 100).sort((a, b) => b.reset - a.reset);
   const selected = target ? values.find(w => w.window === target) : closed[0];
   if (target && closed.some(w => w.window !== target)) return null;
-  // A meter may stop listing an idle bucket. Keep checking the same bucket
-  // without admitting a turn until a fresh reset time confirms renewal.
-  if (target && (!selected || selected.reset === null)) return { window: target, retry: true };
+  // A meter may report zero without a reset or omit the idle window.
+  // Keep the normalized readings private to compare consecutive checks.
+  if (target && (!selected || selected.reset === null)) {
+    return { window: target, retry: true, windows: values };
+  }
   if (!selected) return null;
   return { ...selected, blockedUntil: closed[0]?.reset || null };
 }
@@ -101,11 +103,22 @@ export function codexWindows(account, usage, target) {
   return reading;
 }
 
-export function renewal(proof, { identity, marker, reading }, now) {
+export function renewal(proof, { identity, marker, reading }, now, previous) {
   if (!proof?.identity || !proof.marker || proof.identity !== identity || proof.marker !== marker
       || !reading || !proof.window || proof.window !== reading.window
       || !Number.isSafeInteger(proof.reset) || proof.reset <= 0 || now < proof.reset) return null;
-  if (reading.retry) return { reset: now + 60_000 };
+  if (reading.retry) {
+    const retry = { reset: now + 60_000 };
+    const windows = reading.windows ?? [];
+    // A missing target needs an independently valid, current sibling. Two
+    // unavailable responses cannot confirm a reset. The native bridge moves
+    // proof.reset to the next check time while preserving the same attempt.
+    if (!windows.some(w => w.window === proof.window
+      ? w.used === 0 && w.reset === null : w.reset > now && w.used < 100)) return retry;
+    const snapshot = windows.map(w => [w.window, w.used, w.reset]).sort();
+    const sample = digest(proof.session, identity, marker, proof.window, snapshot);
+    return previous === sample ? { ready: true } : { ...retry, sample };
+  }
   if (reading.blockedUntil) return { reset: reading.blockedUntil };
   return reading.reset > now && reading.reset > proof.reset && reading.used < 100 ? { ready: true } : null;
 }
@@ -120,7 +133,7 @@ function validRun(run) {
 }
 
 export function continuation({ enabled, emit, idle, restore, prepare, start }) {
-  let check;
+  let check, pending;
   function cancel() {
     if (!check) return;
     clearTimeout(check.timer);
@@ -132,11 +145,12 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
     cancel();
     emit({ type: "__quota_refused", attempt: candidate.attempt });
   }
-  async function inspect(candidate) {
+  async function inspect(candidate, previous) {
     try {
-      const result = await prepare(candidate.proof, candidate.controller.signal, candidate.run);
+      const result = await prepare(candidate.proof, candidate.controller.signal, candidate.run, previous);
       if (candidate !== check) return;
       if (result?.reset) {
+        if (result.sample) pending = { attempt: candidate.attempt, sample: result.sample };
         cancel();
         emit({ type: "__quota_blocked", attempt: candidate.attempt, reset: result.reset });
       } else if (result?.ready && idle()) {
@@ -148,8 +162,15 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
   return function control(msg) {
     if (!enabled || typeof msg.type !== "string" || !msg.type.startsWith("__quota_")) return false;
     if (msg.type === "__quota_restore" && idle() && !check) restore(msg.proof);
-    if (msg.type === "__quota_cancel" && check?.attempt === msg.attempt) cancel();
+    if (msg.type === "__quota_cancel") {
+      if (check?.attempt === msg.attempt) cancel();
+      if (pending?.attempt === msg.attempt) pending = undefined;
+    }
     if (msg.type === "__quota_check" && !check && msg.attempt && msg.proof) {
+      // Consume on the next probe only. A refusal, a new attempt or a
+      // restarted runner cannot reuse a stale observation.
+      const previous = pending?.attempt === msg.attempt ? pending.sample : undefined;
+      pending = undefined;
       if (!idle() || !validRun(msg.run)) {
         emit({ type: "__quota_refused", attempt: msg.attempt });
         return true;
@@ -157,7 +178,7 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
       const candidate = { attempt: msg.attempt, proof: msg.proof, run: msg.run, controller: new AbortController() };
       check = candidate;
       candidate.timer = setTimeout(() => refuse(candidate), 60000);
-      inspect(candidate);
+      inspect(candidate, previous);
     }
     if (msg.type === "__quota_commit" && check?.prepared && check.attempt === msg.attempt) {
       if (!idle() || !(Date.now() < msg.expires) || !msg.text) { refuse(check); return true; }

@@ -1,9 +1,10 @@
 # ShvIA Desktop — Estado e Continuidade
 
-> Local development, 2026-12-29 (version 1.52.0). Code can send one new
+> Local development, 2026-12-29 (version 1.52.1). Code can send one new
 > turn to a verified local subscription session after an explicit opt-in.
-> The Desktop preserves Run limits and rechecks incomplete usage readings
-> within the original 12 hours. Tests use simulated providers. Real renewals and installed
+> The Desktop preserves Run limits and the original 12-hour deadline.
+> Two matching checks can confirm an idle window after the known reset.
+> Tests use simulated providers. Real renewals and installed
 > sleep inhibitors still need platform validation. The activity summary uses
 > the window's verified account. Pauses require explicit plan evidence.
 > Changes skips optional Git locks and reports partial lists above 1,000

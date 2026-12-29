@@ -343,11 +343,11 @@ const quotaControl = continuation({
   enabled: quotaEnabled, emit,
   idle: () => !ocupado && !fila.length && !gatesPendentes.size,
   restore(proof) { if (!threadId && !restored) restored = proof; },
-  async prepare(proof, signal) {
+  async prepare(proof, signal, _run, previous) {
     const owner = await inspect(proof);
     if (!owner || signal.aborted) return null;
     const reading = codexWindows(owner, await pedir("account/rateLimits/read", null, quiet), proof.window);
-    const result = renewal(proof, { identity: accountKey("codex", owner), marker: proof.marker, reading }, Date.now());
+    const result = renewal(proof, { identity: accountKey("codex", owner), marker: proof.marker, reading }, Date.now(), previous);
     if (!result?.ready) return result;
     if (signal.aborted || !await reconnect(proof)) return null;
     return accountKey("codex", await account()) === proof.identity ? result : null;
