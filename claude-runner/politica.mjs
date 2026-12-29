@@ -31,7 +31,22 @@ import * as path from "node:path";
  * o primeiro arquivo que uma injeção de prompt vai pedir.
  */
 export function caminhoProibido(p) {
-  const alvo = String(p ?? "").replace(/\\/g, "/").toLowerCase();
+  return grafias(p).some(proibido);
+}
+
+/**
+ * The spellings under which a disk may take this name for another, so that a list of names is checked against all of them; the
+ * same as `anna`'s `guard::grafias` (SHVIA-CODE 0.17.1). The first is without case. Lowercase alone is not enough: to a Mac's
+ * disk `ſ` (U+017F) is `s` and `ﬁ` (U+FB01) is `fi`, so `.mcp.jſon` creates and opens `.mcp.json` (measured on a Mac,
+ * 29/12/2026); going through uppercase first folds them. The second is how Windows opens it: without the dots and spaces at the
+ * end, nor a `:` and what follows it (a stream of the same file).
+ */
+function grafias(nome) {
+  const dobrado = String(nome ?? "").replace(/\\/g, "/").toUpperCase().toLowerCase();
+  return [dobrado, dobrado.split("/").map((p) => p.split(":")[0].replace(/[. ]+$/, "") || p).join("/")];
+}
+
+function proibido(alvo) {
   if (alvo === "") return false;
   const segmentos = alvo.split("/").filter(Boolean);
   const base = segmentos[segmentos.length - 1] ?? alvo;
@@ -1257,8 +1272,13 @@ export const ALVO_DA_EDICAO = {
  * `rel` is relative to the project: where the project itself lives says nothing about its files.
  */
 export function rodaDepois(rel) {
-  const segs = String(rel ?? "").replace(/\\/g, "/").toLowerCase().split("/").filter((s) => s && s !== ".");
+  return grafias(rel).some(naListaQueRodaDepois);
+}
+
+function naListaQueRodaDepois(alvo) {
+  const segs = alvo.split("/").filter((s) => s && s !== ".");
   const base = segs.at(-1) ?? "";
+  if (/^\.?lefthook[\w-]*\.ya?ml$/.test(base)) return true;
   if (/^\.(mcp\.json|envrc|pre-commit-config\.yaml|gitmodules|gitconfig|ripgreprc|bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)$/.test(base)) return true;
   if (segs.slice(0, -1).some((s) => /^\.(vscode|idea|husky|githooks|cursor|codex|gemini)$/.test(s))) return true;
   return segs.some((s, i) => s === ".claude" && /^(commands|agents|hooks|skills|settings\.json|settings\.local\.json)$/.test(segs[i + 1] ?? ""));
@@ -1272,7 +1292,10 @@ export function rodaDepois(rel) {
  * otherwise plant an instruction, or a command, that outlives the session.
  */
 export function arquivoDeInstrucao(p) {
-  const alvo = String(p ?? "").replace(/\\/g, "/").toLowerCase();
+  return grafias(p).some(ehDeInstrucao);
+}
+
+function ehDeInstrucao(alvo) {
   const segs = alvo.split("/").filter(Boolean);
   const base = segs[segs.length - 1] ?? "";
   if (["anna.md", "agents.md", "claude.md", "claude.local.md"].includes(base)) return true;

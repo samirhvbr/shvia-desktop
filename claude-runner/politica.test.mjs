@@ -897,7 +897,9 @@ test("a write is fenced like a read, and outside the project it always asks", ()
     ["Write", { file_path: ".claude/settings.json", content: "{}" }],
     // Files that run code later, as in `anna` 0.17.1: by the relative name, by the absolute one, in a package of the project.
     ...[".vscode/tasks.json", ".mcp.json", ".husky/pre-commit", ".claude/commands/x.md", ".envrc", ".idea/workspace.xml",
-      ".VSCode/launch.json", "packages/a/.vscode/settings.json", `${RAIZ}/.cursor/mcp.json`, "src/../.githooks/pre-push"]
+      ".VSCode/launch.json", "packages/a/.vscode/settings.json", `${RAIZ}/.cursor/mcp.json`, "src/../.githooks/pre-push", "lefthook.yml",
+      // The same files to a Mac's disk (`ſ` is `s`, `ﬁ` is `fi`) and to Windows (dots, spaces and a stream at the end).
+      ".mcp.jſon", ".gitconﬁg", "AGENTſ.md", ".vſcode/x.json", ".mcp.json. ", ".envrc::$DATA", "credentialſ.json", "a:b.pem"]
       .map((file_path) => ["Write", { file_path, content: "x" }]),
   ];
   for (const nivel of ["auto", "edit", "manual"]) {

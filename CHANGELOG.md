@@ -5,10 +5,12 @@
 - At the Edit and Auto levels, Claude's file tools wrote these with no card. They run without anybody running the project: it is
   enough to open the folder in an editor, enter it, make a commit or start an agent.
 - They now show a card at every level: a task of the editor (`.vscode/`, `.idea/`), a commit hook (`.husky/`, `.githooks/`,
-  `.pre-commit-config.yaml`), an agent's configuration (`.mcp.json`, `.claude/` commands, agents, hooks and skills, `.cursor/`,
+  `.pre-commit-config.yaml`, `lefthook.yml`), an agent's configuration (`.mcp.json`, `.claude/` commands, agents, hooks and skills, `.cursor/`,
   `.codex/`, `.gemini/`), `.envrc`, `.gitmodules`, `.gitconfig`, `.ripgreprc` and the start-up files of the shells.
 - The name asked for and the file a link leads to both count. Where the project itself lives does not: one inside
   `~/.codex/worktrees/` works as before.
+- Names are compared the way a disk that ignores case does, here, for instruction files and for protected paths. On a Mac
+  `.mcp.jſon`, with a long s, creates `.mcp.json`; on Windows so does a name with a dot at the end. Both got past the lists.
 - A shell command that writes one of these files is still judged as a command. `anna` has the same rule from 0.17.1.
 
 ## 1.47.15 - Starting a process no longer makes a free Pentest run look busy, or a program just written look broken

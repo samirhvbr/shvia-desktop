@@ -134,7 +134,8 @@ does is decided by `decidir()` in [`politica.mjs`](politica.mjs):
   symlink really leads. So does a file that runs code later without anybody running the project: a task of the
   editor (`.vscode/`, `.idea/`), a commit hook (`.husky/`, `.githooks/`), an agent's configuration (`.mcp.json`,
   `.claude/` commands, agents, hooks and skills, `.cursor/`, `.codex/`, `.gemini/`), `.envrc` and the like. The list is
-  `rodaDepois()`, the same as `anna`'s since 0.17.1. A read outside the project whose card shows only a path inside it (through
+  `rodaDepois()`, the same as `anna`'s since 0.17.1. Names are compared the way a disk that ignores case does: on a Mac
+  `.mcp.jſon`, with a long s, opens `.mcp.json`. A read outside the project whose card shows only a path inside it (through
   a symlink) asks as `always` too, because the page's check would read that card as inside.
   **This is the fence of those four tools and nothing more:** a `Bash` command is not a write to
   this policy, so at `auto` a shell can write what they cannot (see "What `auto` does not cover").
