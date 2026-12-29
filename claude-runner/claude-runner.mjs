@@ -565,8 +565,7 @@ function traduzirMensagem(message, estado, modelo) {
         const n = message.num_turns != null ? ` (${message.num_turns})` : "";
         eventos.push({ type: "warn", message: `teto de iterações do turno atingido${n}: o agente parou aqui; mande outra mensagem para seguir` });
       } else if (sub === "error_max_budget_usd") {
-        eventos.push({ type: "warn", message: "teto de custo do turno atingido: o agente parou aqui; mande outra mensagem para seguir",
-          interruption: reason("budget_limit") });
+        eventos.push({ type: "warn", message: "teto de custo do turno atingido: o agente parou aqui; mande outra mensagem para seguir" });
       } else if (sub !== "success" || message.is_error) {
         const lista = Array.isArray(message.errors) ? message.errors.filter(Boolean).map(String) : [];
         const texto = lista.length ? lista.join(" · ") : (message.result ? String(message.result) : `erro no turno (${sub})`);

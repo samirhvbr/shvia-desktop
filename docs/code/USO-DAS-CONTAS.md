@@ -74,10 +74,15 @@ As of 1.49.0 an optional `interruption` on a local runner's error or warning has
 `engine`, `kind`, `window` and `resets_at` (UTC, ISO 8601). Codex identifies
 `usageLimitExceeded` and `serverOverloaded` on an error without a retry. Those
 map to `plan_limit` and `unavailable`. Both window fields are null. Claude
-reports a rejected plan window on a failed result and marks its separate
-`error_max_budget_usd` warning as `budget_limit`. A Claude SDK `api_retry`
+reports a rejected plan window on a failed result. A Claude SDK `api_retry`
 or Codex `willRetry` is a `provider_retry` warning while the turn is still live.
 No message matching, account lookup or inference is involved.
+
+In 1.50.1 the Claude runner handles `error_max_budget_usd` by sending
+`usage`, a plain `warn`, then `turn_done`.
+The Web can close the Run at the configured cost and leave the queue available.
+Even if a prior SDK event mentioned a rejected plan window, the terminal
+spending-cap warning carries no interruption metadata.
 
 The effective Claude profile comes from the spawn acknowledgement. Codex gives
 no verified account ID. A meter cannot fill a missing account or prove a remote

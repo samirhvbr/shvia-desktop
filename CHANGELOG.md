@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.50.1 - Keep a Run spending cap separate from a subscription limit
+
+Claude reports the final cost, the spending warning and the end of the turn.
+This preserves the Run's normal stop reason and leaves queued requests available.
+A spending cap carries no plan interruption, even after an earlier rate-limit event.
+
 ## 1.50.0 - Show local Code activity within its verified Desktop window
 
 The optional `sessionSummaries()` bridge method returns a timestamp and a status

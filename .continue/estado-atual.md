@@ -1,6 +1,6 @@
 # ShvIA Desktop — Estado e Continuidade
 
-> Local development, 2026-12-29 (version 1.50.0). The activity summary uses the
+> Local development, 2026-12-29 (version 1.50.1). The activity summary uses the
 > window's verified account and still needs installed WebView tests.
 > The local runners report
 > interruption categories. No engine guarantees automatic continuation of

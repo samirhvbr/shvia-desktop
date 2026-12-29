@@ -207,10 +207,15 @@ const teto = traduzir({ type: "result", subtype: "error_max_turns", is_error: tr
 conferir("error_max_turns é AVISO + turn_done, não erro", tipos(teto) === "usage,warn,turn_done", teto.eventos);
 const custo = traduzir({ type: "result", subtype: "error_max_budget_usd", is_error: true, errors: [] });
 conferir("error_max_budget_usd é AVISO + turn_done, não erro", tipos(custo) === "usage,warn,turn_done", custo.eventos);
-conferir("A spending cap differs from a plan window", custo.eventos[1].interruption?.kind === "budget_limit", custo.eventos);
+conferir("A spending cap stays a plain warning so Code can close the Run normally",
+  custo.eventos[1].message.includes("teto de custo") && !("interruption" in custo.eventos[1]), custo.eventos);
 const rejected = traduzir({ type: "rate_limit_event", rate_limit_info: {
   status: "rejected", rateLimitType: "five_hour", resetsAt: 1800000000,
 } });
+const capped = traduzir({ type: "result", subtype: "error_max_budget_usd", is_error: true, total_cost_usd: 0.5 }, rejected.estado);
+conferir("A spending cap takes precedence over earlier rate-limit metadata without dropping the cost",
+  tipos(capped) === "usage,warn,turn_done" && capped.eventos[0].cost === 0.5
+  && capped.eventos.every(ev => !ev.interruption), capped.eventos);
 const limited = traduzir({ type: "result", is_error: true }, rejected.estado);
 conferir("A rejected plan window survives until a failed result",
   limited.eventos[1].interruption?.kind === "plan_limit" && limited.eventos[1].interruption?.window === "five_hour"
