@@ -187,6 +187,8 @@ pub const BRIDGE_JS: &str = r#"(function () {
     bindAgentOwner: function (token) { return post('bindAgentOwner', { token: token }); },
     clearAgentOwner: function () { return post('clearAgentOwner'); },
     saveAgentResumeState: function (snapshot) { return post('saveAgentResumeState', { snapshot: snapshot }); },
+    // Minimal, read-only view for this verified document. A summary ID cannot drive a session.
+    sessionSummaries: function () { return post('sessionSummaries'); },
     sessions: function () { return post('sessions'); }, // {janela, sessoes:[{sessao, seq, ocupado, encerrada, anexada, abertos, info}]} — as retomáveis desta janela (recursos.retomada)
     attach: function (sessao, desde) { return post('attach', { sessao: sessao, desde: desde || 0 }); }, // {ate, lacuna, encerrada}; as linhas depois de `desde` chegam em seguida pelo onEvent
     onEvent: function (cb) { if (typeof cb === 'function') listeners.push(cb); },

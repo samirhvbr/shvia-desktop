@@ -322,7 +322,7 @@ pub fn handle_message(window: &WebviewWindow, payload: &str) {
             let stopped = ipv4_search::stop(window.label());
             reply(window, &req, true, serde_json::json!({"stopped": stopped}));
         }
-        "bindAgentOwner" | "clearAgentOwner" | "saveAgentResumeState" | "spawn" | "send" | "kill" | "sessions" | "attach" =>
+        "bindAgentOwner" | "clearAgentOwner" | "saveAgentResumeState" | "spawn" | "send" | "kill" | "sessions" | "sessionSummaries" | "attach" =>
             local_agent_action(window, &req, &v, action),
         "pickFolder" => pick_folder(window, req, &v),
         "pickFiles" => pick_files(window, req),
@@ -843,6 +843,16 @@ fn local_agent_action(window: &WebviewWindow, req: &str, value: &serde_json::Val
             reply(window, req, true, serde_json::json!({ "ok": true }));
         }
         "sessions" => listar_sessoes(window, req, &owner_window, &grant),
+        "sessionSummaries" => {
+            let summary = window.state::<Sidecars>().session_summaries(&owner_window);
+            if !owners.grant(window.label(), nonce, &origin).is_some_and(|current| current.scope == grant.scope) {
+                return resume_owner::refused(window, req);
+            }
+            match summary {
+                Some(value) => reply(window, req, true, value),
+                None => reply(window, req, false, serde_json::json!({ "codigo": "summary_unavailable" })),
+            }
+        }
         "saveAgentResumeState" => {
             let ok = window.state::<resume_owner::ResumeOwners>().save_snapshot(window.label(), &grant, value.get("snapshot"));
             reply(window, req, ok, serde_json::json!({ "saved": ok }));

@@ -22,6 +22,16 @@ scheme and effective port. Another service on the same hostname does not inherit
 
 ## Reading the current product
 
+- **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`
+  uses the window's current document, verified account and exact origin.
+  It returns `{source: "desktop", observed_at, sessions: [{id, status}]}`.
+  `observed_at` is a UTC timestamp. A fresh random ID identifies each process
+  generation and is never accepted as permission to control the agent. An open
+  request takes precedence (`waiting`) over `running`, followed by `idle`. A
+  terminated agent is excluded. An empty list makes no claim about another
+  window, a powered-off device or a remote agent. The call neither prolongs
+  an idle process nor changes its attachment or log.
+
 - **Code interruption reasons** (`1.49.0`). The bundled Claude and Codex runners expose
   [structured interruption metadata](code/USO-DAS-CONTAS.md#interrupted-turns).
   Engines installed separately must be updated to expose this data to the Web.

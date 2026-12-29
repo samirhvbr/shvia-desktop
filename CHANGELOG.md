@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.50.0 - Show local Code activity within its verified Desktop window
+
+The optional `sessionSummaries()` bridge method returns a timestamp and a status
+per live agent. An opaque identifier changes when the process is replaced.
+Looking does not attach a page, move its cursor or read the saved conversation.
+The response omits paths, project names, pending requests, account identifiers
+and engine output.
+
 ## 1.49.0 - Tell Code why a local engine interrupted a turn
 
 Claude and Codex now distinguish a plan limit from an internal retry, an unavailable
