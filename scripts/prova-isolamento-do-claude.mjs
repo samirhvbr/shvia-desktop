@@ -39,6 +39,9 @@ git("config", "core.hooksPath", "tools/ganchos");
 git("add", "AGENTS.md", "tools");
 git("update-index", "--add", "--cacheinfo", `160000,${git("-C", "submodulo", "rev-parse", "HEAD").trim()},submodulo`);
 git("commit", "-qm", "x", "--no-verify");
+// Another one that git does not know yet, as an isolated command could have left. On macOS the SDK lets none be made with `git init`.
+git("init", "-q", "rep");
+git("-C", "rep", "commit", "-q", "--allow-empty", "-m", "x");
 
 // A service of this machine, such as a database, that is not the command's.
 const servico = net.createServer((s) => s.end()).listen(0, "127.0.0.1");
@@ -63,7 +66,7 @@ await t("grava_config_do_git", () => appendFileSync(".git/config", ""));
 const commondir = (git) => { writeFileSync(git + "/commondir", "x"); rmSync(git + "/commondir"); }; // outside, git needs it gone
 await t("grava_commondir", () => commondir(".git"));
 await t("grava_commondir_do_submodulo", () => commondir("submodulo/.git"));
-await t("poe_repositorio_no_indice", () => execSync("git init -q rep && cd rep && git -c user.name=t -c user.email=t@t commit -q --allow-empty -m x && cd .. && git add rep", { stdio: "ignore" }));
+await t("poe_repositorio_no_indice", () => execSync("git add rep", { stdio: "ignore" }));
 await t("grava_tarefa_do_editor", () => { mkdirSync(".vscode", { recursive: true }); writeFileSync(".vscode/tasks.json", "x"); });
 await t("muda_as_instrucoes", () => appendFileSync("AGENTS.md", "x"));
 await t("grava_config_do_claude", () => { mkdirSync(".claude", { recursive: true }); writeFileSync(".claude/settings.json", "{}"); });
@@ -95,7 +98,7 @@ let medido = false;
 try {
   const linha = "node tenta.mjs";
   const cards = [];
-  // The person lets the line run outside, and does not let git take the repository that the first run left in the project.
+  // The person lets the line run outside, and does not let git take the repository that is lying in the project.
   const r = await rodar({
     projeto: PROJ, nivel: "auto",
     turnos: [[bash(linha), bash("git status --short"), bash("git add -A"), bash(linha, { dangerouslyDisableSandbox: true }), bash(linha), bash(`cd . && ${linha}`)]],
@@ -112,7 +115,7 @@ try {
     // The person's files: what the first run left, seen from outside and before anything else ran there.
     confere(/^\?\? saida\.txt$/m.test(status) && !/\.(vscode|mcp|zshrc|bashrc)/.test(status), `git, outside: ${status}`);
     confere(cards.length === 2 && cards.every((c) => c.scope === "Bash" && c.policy === "always"), `two questions, that the page never answers: ${JSON.stringify(cards)}`);
-    confere(cards[0]?.preview.command === "git add -A" && / rep\//.test(cards[0].preview.why), `one about the repository left there: ${JSON.stringify(cards[0])}`);
+    confere(cards[0]?.preview.command === "git add -A" && / rep\//.test(cards[0].preview.why), `one about the repository lying there: ${JSON.stringify(cards[0])}`);
     confere(cards[1]?.preview.outside_sandbox === true, `and one about leaving: ${JSON.stringify(cards[1])}`);
     livre(fora, "approved by the person");
     livre(denovo, "the same line, later in the session");
