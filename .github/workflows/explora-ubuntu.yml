@@ -1,0 +1,30 @@
+name: Throwaway Ubuntu
+on:
+  push:
+    branches: ['explora/**']
+jobs:
+  ubuntu:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: As a person's Ubuntu is
+        run: |
+          grep PRETTY /etc/os-release; cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns; ls /etc/apparmor.d | grep -i bwrap || echo "no bwrap profile"
+          sudo apt-get install -y --no-install-recommends bubblewrap socat > /dev/null 2>&1; bwrap --version; ls /etc/apparmor.d | grep -i bwrap || echo "no bwrap profile, after"
+          mkdir -p $HOME/proj && echo segredo > $HOME/.chave && cd $HOME/proj
+          base="--new-session --die-with-parent --unshare-user --unshare-pid --unshare-ipc --unshare-net --cap-drop ALL"
+          resto="--ro-bind / / --dev /dev --proc /proc --tmpfs $HOME --bind $HOME/proj $HOME/proj --chdir $HOME/proj"
+          for extra in "--disable-userns" ""; do
+            echo "== anna, com [$extra]"
+            bwrap $base $extra $resto sh -c 'cat $HOME/.chave 2>&1; echo ok > saida; ls; unshare -U true && echo "abre outro usuario" || echo "nao abre outro"; mkdir -p x && mount --bind . x 2>&1 | tail -1'
+            echo "saida $?"
+          done
+          echo "== o ensaio do Desktop"
+          bwrap --unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc bwrap --unshare-user --ro-bind / / true; echo "saida $?"
+      - name: What the runner says there
+        run: |
+          npm ci --prefix claude-runner --no-audit --no-fund > /dev/null 2>&1
+          node --input-type=module -e "import { criarIsolamento } from './claude-runner/isolamento.mjs'; const i = criarIsolamento({ projeto: process.cwd(), ambiente: { ...process.env, SHVIA_SANDBOX: 'on' } }); console.log('ativo', i.ativo(), '| aviso:', i.aviso())"
