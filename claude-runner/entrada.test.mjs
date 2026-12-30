@@ -59,7 +59,7 @@ function openClaude(t, level) {
     }
   }
   const child = spawn(process.execPath, ["claude-runner.mjs", "--cwd", home, "--aprovacao", level], {
-    cwd: home, env: { HOME: home, USERPROFILE: home, SHVIA_AI_MEMORY: "0" },
+    cwd: home, env: { HOME: home, USERPROFILE: home, SHVIA_AI_MEMORY: "0", SHVIA_SANDBOX: "off" },
   });
   t.after(async () => {
     if (child.exitCode === null && child.signalCode === null) {

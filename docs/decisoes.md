@@ -3795,3 +3795,60 @@ above asked for. A headless engine now gives the note to the root agent as the l
 also on a run that had already completed. `run.json` `instruction` keeps the start's text, and each note is appended to
 `resume_instructions`. The consent's resume line says so. 1.2.60 itself adds the local viewer's frame protection (fork
 #69). Measured by the fork with its own scripted model; not measured here with the packaged binary.
+
+---
+
+## ADR-056 — What the Claude engine runs with no card is isolated (macOS)
+
+**30/12/2026 · 1.54.0 · status: proposed (asked for by the owner on 30/12/2026, PR for review)**
+
+### Context
+
+At Auto the Claude engine runs `npm test`, a build or a script with no card. What runs is written by the project and by its dependencies, and it has the
+person's keys, files and network at hand. Measured on Linux with 1.47.19, a made-up project and a made-up home: a script read an SSH key, wrote
+in the home folder and in the project next door, and planted a git hook. `anna` closed the same door in 0.18.0 (SHVIA-CODE, ADR-007). The Agent SDK
+brings a sandbox of its own, off by default.
+
+### Decision
+
+1. **Isolated is what runs code nobody has read, and not every command.** The page shows the line. For `git status` or `gh pr view` that is all there
+   is to see, and most of those need what the sandbox closes: in a sample of 149,000 commands that Auto releases, `gh` alone was 11,900, and every
+   `git commit` would have failed. What is not known to be a program of the system is taken for code.
+2. **A person's yes is a yes.** What a card approved, and everything in Full, runs as before.
+3. **Leaving asks, with `policy: "always"`.** Claude asks because of what the project printed, so neither Auto nor a remembered answer of the page decides
+   it. The yes is good until the session ends, for an address or for a program, named by its first two words (`npx playwright`). Not for the exact line, as in
+   `anna`: Claude writes the same test in ten ways, and once the code of the project ran outside, asking again for the same program protects nothing.
+   Swift, Xcode and the simulator do not work in there (measured), so they are asked about before the attempt, once and together.
+4. **git runs outside, so nothing in there may prepare something for it.** All of `.git` is read-only, submodules and the hooks folder included. A
+   `.git/commondir`, or a repository of the command's own that the agent's next `git add -A` puts in the index, runs code at the next `git status`
+   (both measured): the second one asks. When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
+   git runs isolated too. And Claude's commands do not look for programs in the project: with `./node_modules/.bin` in the PATH, a habit, the `git` that
+   runs outside could be one that an isolated command left there.
+5. **On macOS by itself, on Linux when asked for.** On macOS the sandbox is a set of rules. On Linux the SDK keeps an empty file in the place of each
+   protected name that the project does not have, for as long as a command runs, and everybody sees them: with a server left running, the agent's own
+   `git add -A` took 23 of them (measured; the runner now refuses that line and says why). `anna` holds those places with empty folders, which git
+   does not list, and is the way for Linux in a later version.
+6. **When it cannot start, commands run as before, and the person is told once.** A command that was to be isolated and finds no sandbox does not run.
+
+### Not covered, and known
+
+- **A git hook of the project runs outside**, with the agent's `git commit` or `git push`. The hook cannot be changed from in there; a script that it calls can.
+- **On macOS, the services of this machine on `127.0.0.1`.** One rule opens them and lets a test open a server. A database there is an example, and so is a
+  proxy or a browser under control. Ports are not asked about, as they are in `anna`.
+- Most of the home folder can be read. The network is closed, but not to an address that the person opened. The logins that the SDK does not hide are on a
+  list here, the macOS login keychain among them: the SDK says it does not cover it, and with its file out of reach an item that `security` reads
+  with no question is not found (measured). A login that nobody listed can be read.
+- A line that names a program of the project in an option or a variable (`tar -I ./x`, `GIT_EXTERNAL_DIFF=./x git diff`).
+- What stays in the project and runs later: by the person, by the editor below the top folder, and on Linux a file that instructs an agent where there was
+  none (`CLAUDE.md`).
+- The Desktop's own `git` (the panel of changes, `code_bridge/painel.rs`) runs the same filters outside.
+- The page does not tell the runner that the level is Full, only Auto. Until it does, a line in Full is first tried in there, and the page answers the
+  cards by itself.
+- Windows.
+
+### Consequences
+
+- New cards at Auto: an address that `npm install` needs, and a program that needs what is closed, each once for a session. On macOS also Swift and Xcode, a
+  browser, and an npm package that brings a `.vscode/` folder, which the SDK lets nobody write anywhere in the project.
+- About 0.25 s more for each isolated command on macOS, 0.1 to 0.3 on Linux, and 24 KB of text that the SDK adds to the instructions of a turn.
+- The settings are the ones of `anna`: `sandbox`, `sandbox_write` and `sandbox_ports` in its `config.toml`, and `SHVIA_SANDBOX`.

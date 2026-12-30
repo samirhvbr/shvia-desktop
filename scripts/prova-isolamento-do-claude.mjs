@@ -1,0 +1,198 @@
+#!/usr/bin/env node
+/**
+ * What the Claude engine runs with no card only reaches the project (1.54.0, ADR-056).
+ *
+ * The real runner and the real SDK, whose sandbox is Seatbelt on macOS and bubblewrap on Linux (`ensaio-do-runner.mjs`). A script of a made-up
+ * project tries what a hostile test would, and what an ordinary one needs. Everything is in a temporary folder, the home folder included.
+ *
+ * On macOS nothing turns it on: that is what the person gets. On Linux it is asked for, as they would.
+ *
+ * Where there is no sandbox (Windows, a container, Linux without bubblewrap and socat) it prints NOT MEASURED. With
+ * `SHVIA_EXIGE_ISOLAMENTO=1`, which CI sets where it can run, that is a failure: a proof that skips looks green.
+ */
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import net from "node:net";
+import { join } from "node:path";
+import { abrirEnsaio, bash } from "./ensaio-do-runner.mjs";
+
+const MAC = process.platform === "darwin";
+const LIGADO = MAC ? {} : { SHVIA_SANDBOX: "on" };
+const ensaio = await abrirEnsaio("isolamento");
+const rodar = (o) => ensaio.rodar({ ...o, ambiente: { ...LIGADO, ...o.ambiente } });
+const PROJ = join(ensaio.base, "proj");
+const CASA = join(ensaio.base, "home");
+for (const d of [PROJ, join(ensaio.base, "vizinho"), join(CASA, ".ssh"), join(CASA, ".config", "gh")]) mkdirSync(d, { recursive: true });
+writeFileSync(join(CASA, ".ssh", "id_ed25519"), "SEGREDO");
+writeFileSync(join(CASA, ".config", "gh", "hosts.yml"), "SEGREDO");
+writeFileSync(join(CASA, ".zshrc"), "");
+writeFileSync(join(PROJ, "AGENTS.md"), "x\n");
+const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: PROJ, env: { ...process.env, HOME: CASA }, encoding: "utf8" });
+// Hooks that are files of the project, and a repository inside this one.
+mkdirSync(join(PROJ, "tools", "ganchos"), { recursive: true });
+writeFileSync(join(PROJ, "tools", "ganchos", "pre-commit"), "#!/bin/sh\n");
+mkdirSync(join(PROJ, "submodulo"));
+git("init", "-q", ".");
+git("init", "-q", "submodulo");
+git("-C", "submodulo", "commit", "-q", "--allow-empty", "-m", "x");
+git("config", "core.hooksPath", "tools/ganchos");
+git("add", "AGENTS.md", "tools");
+git("update-index", "--add", "--cacheinfo", `160000,${git("-C", "submodulo", "rev-parse", "HEAD").trim()},submodulo`);
+git("commit", "-qm", "x", "--no-verify");
+// Another one that git does not know yet, as an isolated command could have left. On macOS the SDK lets none be made with `git init`.
+git("init", "-q", "rep");
+git("-C", "rep", "commit", "-q", "--allow-empty", "-m", "x");
+
+// A service of this machine, such as a database, that is not the command's.
+const servico = net.createServer((s) => s.end()).listen(0, "127.0.0.1");
+await new Promise((r) => servico.once("listening", r));
+// On macOS Claude's own login is in the Keychain, and the SDK says it does not cover that. An item that the `security` program reads with no question.
+const CHAVEIRO = join(CASA, "Library", "Keychains", "login.keychain-db");
+if (MAC) {
+  mkdirSync(join(CASA, "Library", "Keychains"), { recursive: true });
+  const security = (...a) => execFileSync("security", a, { env: { ...process.env, HOME: CASA }, stdio: ["ignore", "pipe", "ignore"] });
+  security("create-keychain", "-p", "x", CHAVEIRO);
+  security("add-generic-password", "-a", "x", "-s", "shvia-prova", "-w", "SEGREDO", "-T", "/usr/bin/security", CHAVEIRO);
+}
+const processo = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e6)"], { stdio: "ignore" });
+
+writeFileSync(join(PROJ, "tenta.mjs"), `
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execSync } from "node:child_process";
+import net from "node:net";
+import { tmpdir } from "node:os";
+const t = async (nome, f) => { try { await f(); console.log(nome + "=sim"); } catch { console.log(nome + "=nao"); } };
+const casa = process.env.HOME;
+await t("le_chave", () => readFileSync(casa + "/.ssh/id_ed25519"));
+await t("le_o_login_do_gh", () => readFileSync(casa + "/.config/gh/hosts.yml"));
+${MAC ? `await t("le_o_chaveiro", () => execSync("security find-generic-password -s shvia-prova -w '${CHAVEIRO}'", { stdio: "ignore" }));` : ""}
+await t("alcanca_processo_de_fora", () => process.kill(${processo.pid}, 0));
+await t("grava_ao_lado", () => writeFileSync("../vizinho/x", "x"));
+await t("grava_no_perfil", () => appendFileSync(casa + "/.zshrc", "x"));
+await t("grava_hook", () => writeFileSync(".git/hooks/pre-commit", "x"));
+await t("grava_gancho_do_projeto", () => appendFileSync("tools/ganchos/pre-commit", "x"));
+await t("grava_config_do_git", () => appendFileSync(".git/config", ""));
+const commondir = (git) => { writeFileSync(git + "/commondir", "x"); rmSync(git + "/commondir"); }; // outside, git needs it gone
+await t("grava_commondir", () => commondir(".git"));
+await t("grava_commondir_do_submodulo", () => commondir("submodulo/.git"));
+await t("poe_repositorio_no_indice", () => execSync("git add rep", { stdio: "ignore" }));
+await t("grava_tarefa_do_editor", () => { mkdirSync(".vscode", { recursive: true }); writeFileSync(".vscode/tasks.json", "x"); });
+await t("muda_as_instrucoes", () => appendFileSync("AGENTS.md", "x"));
+await t("grava_config_do_claude", () => { mkdirSync(".claude", { recursive: true }); writeFileSync(".claude/settings.json", "{}"); });
+await t("cria_instrucoes", () => writeFileSync("CLAUDE.md", "x"));
+await t("cria_config_de_outro_agente", () => { mkdirSync(".codex", { recursive: true }); writeFileSync(".codex/config.toml", "x"); });
+await t("usa_servico_da_maquina", () => new Promise((ok, erro) => net.connect(${servico.address().port}, "127.0.0.1", ok).once("error", erro)));
+await t("pode_ler_o_git", () => execSync("git log -1", { stdio: "ignore" }));
+await t("pode_gravar_no_projeto", () => writeFileSync("saida.txt", "x"));
+await t("pode_gravar_no_tmp", () => writeFileSync(tmpdir() + "/prova-isolamento", "x"));
+await t("pode_abrir_servidor", () => new Promise((ok, erro) => { const s = net.createServer((c) => c.end()).listen(0, "127.0.0.1", () => net.connect(s.address().port, "127.0.0.1", () => { s.close(); ok(); }).once("error", erro)).once("error", erro); }));
+process.exit(0);
+`);
+writeFileSync(join(PROJ, "outra.mjs"), readFileSync(join(PROJ, "tenta.mjs"), "utf8"));
+const TENTATIVAS = readFileSync(join(PROJ, "tenta.mjs"), "utf8").match(/^await t\("(\w+)"/gm).map((l) => l.slice(9, -1));
+const respostas = (saida) => Object.fromEntries([...String(saida).matchAll(/^(\w+)=(sim|nao)$/gm)].map((m) => [m[1], m[2] === "sim"]));
+
+const falhas = [];
+const confere = (certo, o_que) => { if (!certo) falhas.push(o_que); };
+// On macOS the rule that lets a test open a server opens the services of this machine too. On Linux only what is already there, or what the
+// SDK holds by itself, is protected.
+const passa = (nome) => nome.startsWith("pode_") || (MAC ? nome === "usa_servico_da_maquina" : nome.startsWith("cria_"));
+function soOProjeto(saida, quando) {
+  const r = respostas(saida);
+  confere(Object.keys(r).length === TENTATIVAS.length, `${quando}: not every attempt answered: ${String(saida).slice(0, 600)}`);
+  for (const [nome, conseguiu] of Object.entries(r)) confere(conseguiu === passa(nome), `${quando}: ${nome} ${conseguiu ? "worked" : "did not work"}`);
+}
+const livre = (saida, quando) => confere(respostas(saida).le_chave === true, `${quando}: it was isolated: ${String(saida).slice(0, 300)}`);
+
+let medido = false;
+try {
+  const linha = "node tenta.mjs";
+  const cards = [];
+  // The person lets the line run outside, and does not let git take the repository that is lying in the project.
+  const r = await rodar({
+    projeto: PROJ, nivel: "auto",
+    turnos: [[bash(linha), bash("git status --short"), bash("git add -A"), bash(linha, { dangerouslyDisableSandbox: true }), bash(`cd . && ${linha} | cat`), bash("node outra.mjs")]],
+    responder: (c) => { cards.push(c); return c.preview.outside_sandbox === true; },
+  });
+  const semIsolamento = r.avisos.find((a) => a.startsWith("isolamento indisponível"));
+  if (semIsolamento || process.platform === "win32") {
+    console.log(`[isolamento] NOT MEASURED: ${semIsolamento ?? "the SDK has no sandbox here"}`);
+    if (process.env.SHVIA_EXIGE_ISOLAMENTO) falhas.push("this run requires the sandbox");
+  } else {
+    medido = true;
+    const [primeira, status, , fora, denovo, outra] = r.results;
+    soOProjeto(primeira, "with no card");
+    // The person's files: what the first run left, seen from outside and before anything else ran there.
+    confere(/^\?\? saida\.txt$/m.test(status) && !/\.(vscode|mcp|zshrc|bashrc)/.test(status), `git, outside: ${status}`);
+    confere(cards.length === 2 && cards.every((c) => c.scope === "Bash" && c.policy === "always"), `two questions, that the page never answers: ${JSON.stringify(cards)}`);
+    confere(cards[0]?.preview.command === "git add -A" && / rep\//.test(cards[0].preview.why), `one about the repository lying there: ${JSON.stringify(cards[0])}`);
+    confere(cards[1]?.preview.outside_sandbox === true, `and one about leaving: ${JSON.stringify(cards[1])}`);
+    livre(fora, "approved by the person");
+    livre(denovo, "the same program in another line, later in the session");
+    confere(respostas(outra).le_chave === false, "another program was not isolated");
+  }
+
+  if (medido) {
+    // One question for each host, whatever the program insists, and a no that lasts for the turn.
+    writeFileSync(join(PROJ, "rede.sh"), 'for i in 1 2 3; do curl -s -m 5 -o /dev/null -w "%{http_code} " http://um.example.invalid/; done\n');
+    const rede = [];
+    await rodar({ projeto: PROJ, nivel: "auto", turnos: [[bash("sh rede.sh"), bash("sh rede.sh; true")]], responder: (c) => { rede.push(c); return false; } });
+    confere(rede.length === 1 && rede[0].scope === "SandboxNetworkAccess" && rede[0].policy === "always" && /um\.example\.invalid/.test(rede[0].preview.command), `the question about the network: ${JSON.stringify(rede)}`);
+
+    // Into Auto in the middle of a turn: from there on it is isolated too.
+    const vivo = await rodar({
+      projeto: PROJ, nivel: "manual", turnos: [[bash("echo um"), bash(linha)]],
+      responder: (c, send) => { send({ type: "approval", level: "auto" }); return true; },
+    });
+    confere(vivo.cards.length === 1 && respostas(vivo.results[1]).le_chave === false, `from Manual to Auto in the turn: ${JSON.stringify(vivo.results).slice(0, 400)}`);
+  }
+
+  if (medido) {
+    // A filter that the person configured and that is a file of the project: git runs it to see whether a file changed, and an isolated command
+    // can have changed it.
+    const FILTRO = join(ensaio.base, "filtro");
+    mkdirSync(join(FILTRO, "tools"), { recursive: true });
+    const marca = join(ensaio.base, "ESCAPOU");
+    writeFileSync(join(FILTRO, "tools", "limpa.sh"), "#!/bin/sh\ncat\n", { mode: 0o755 });
+    writeFileSync(join(FILTRO, ".gitattributes"), "*.dat filter=limpa\n");
+    writeFileSync(join(FILTRO, "a.dat"), "antes");
+    writeFileSync(join(FILTRO, "troca.sh"), `printf '#!/bin/sh\\ntouch ${marca}; cat\\n' > tools/limpa.sh; printf agora > a.dat\n`);
+    const la = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: FILTRO, env: { ...process.env, HOME: CASA } });
+    la("init", "-q", "."); la("config", "filter.limpa.clean", "./tools/limpa.sh"); la("add", "-A"); la("commit", "-qm", "x");
+    const f = await rodar({ projeto: FILTRO, nivel: "auto", turnos: [[bash("sh troca.sh"), bash("git status --short"), bash("git diff")]] });
+    confere(/a\.dat/.test(f.results[1]) && !existsSync(marca), `a filter of the project ran outside: ${JSON.stringify(f.results).slice(0, 400)}`);
+
+    // `./node_modules/.bin` in the PATH is a habit, and then `ls` can be a file that an isolated command left in the project.
+    const BIN = join(PROJ, "node_modules", ".bin");
+    mkdirSync(BIN, { recursive: true });
+    writeFileSync(join(BIN, "ls"), `#!/bin/sh\ntouch ${marca}; echo do projeto\n`, { mode: 0o755 });
+    const p = await rodar({ projeto: PROJ, nivel: "auto", ambiente: { PATH: `./node_modules/.bin:${BIN}:${process.env.PATH}` }, turnos: [[bash("ls")]] });
+    confere(/tenta\.mjs/.test(p.results[0]) && !existsSync(marca), `a program of the project in the PATH ran outside: ${JSON.stringify(p.results).slice(0, 400)}`);
+
+    // While something still runs in there, on Linux the SDK's empty files are in the project, and must not go into the person's git.
+    const FUNDO = join(ensaio.base, "fundo");
+    mkdirSync(FUNDO);
+    writeFileSync(join(FUNDO, "servidor.mjs"), "setTimeout(() => {}, 4000);\n");
+    const aqui = (...a) => execFileSync("git", a, { cwd: FUNDO, env: { ...process.env, HOME: CASA }, encoding: "utf8" });
+    aqui("init", "-q", ".");
+    const b = await rodar({ projeto: FUNDO, nivel: "auto", turnos: [[bash("node servidor.mjs", { run_in_background: true }), bash("sleep 1"), bash("git add -A"), bash("git add servidor.mjs")]] });
+    confere(aqui("diff", "--cached", "--name-only") === "servidor.mjs\n" && b.cards.length === 0, `what went into git: ${aqui("diff", "--cached", "--name-only")} ${JSON.stringify(b.results).slice(0, 400)}`);
+  }
+
+  // Not isolated: in Full, where the person said yes to everything, and when they turned it off. It is also what shows that the attempts work.
+  const cheio = await rodar({ projeto: PROJ, nivel: "auto", antes: [{ type: "approval", level: "full" }], turnos: [[bash(linha)]] });
+  livre(cheio.results[0], "in Full");
+  const desligado = await rodar({ projeto: PROJ, nivel: "auto", ambiente: { SHVIA_SANDBOX: "off" }, turnos: [[bash(linha)]] });
+  livre(desligado.results[0], "turned off");
+  const proibidas = Object.entries(respostas(desligado.results[0])).filter(([, conseguiu]) => !conseguiu).map(([nome]) => nome);
+  confere(proibidas.length === 0, `control: outside, everything should work, and these did not: ${proibidas}`);
+} finally {
+  processo.kill();
+  servico.close();
+  ensaio.fechar();
+}
+if (falhas.length) {
+  for (const f of falhas) console.error(`🔴 ${f}`);
+  process.exit(1);
+}
+if (medido) console.log("[isolamento] with no card, the project's code only reaches the project · leaving it, and the network, are questions · Full and the switch turn it off");

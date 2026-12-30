@@ -1,0 +1,53 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { criarIsolamento, lerAjuste, rodaCodigo } from "./isolamento.mjs";
+
+// What the SDK does with these is measured by `prova:isolamento`, with the real one. Here is what is decided before it.
+
+test("a line that runs code nobody has read is told from one that does what it says", () => {
+  const codigo = [
+    "npm test", "cd x && npx vitest run 2>&1 | tail -5", "node a.js", "python3 - <<EOF\nprint(1)\nEOF", "php artisan test", "vendor/bin/phpunit",
+    "./run.sh", "bash run.sh", 'sh -c "npm test"', "timeout 60 npm test", "xargs -n1 npm test", 'find . -name "*.sh" -exec sh {} \;', "make",
+    "source .venv/bin/activate && pytest", "for f in *.js; do node $f; done", "if true; then make; fi", "nohup ./server &", "FOO=1 cargo test",
+    "/usr/bin/python3 x.py", "node_modules/.bin/rg x", "um-programa-que-ninguem-conhece", "sudo ./x", "git status; npm test",
+    "git bisect run npm test", 'git submodule foreach "npm i"', 'git rebase --exec "npm test" main', "awk -f x.awk a", "sed -i -f x.sed a",
+    "PATH=./bin:$PATH git status", 'export PATH="$PWD/node_modules/.bin:$PATH"; ls', "PATH=/projeto/bin ls",
+  ];
+  const doSistema = [
+    "git status --short", 'git add -A && git commit -m "npm test"', "gh pr view 12", "timeout 60 gh pr checks 36", "cd x && ls -la | grep npm",
+    "docker compose ps", "for f in *.js; do echo $f; done", "find . -name x", 'find . -name "*.txt" -exec wc -l {} +', "xargs -I{} grep x {}",
+    "sed -i s/a/b/ f", 'bash -c "ls | wc -l"', "[ -f x ] && echo y", "sudo -u root systemctl status x", "source ~/.nvm/nvm.sh", "command -v node",
+    "ps aux | grep node", "while read l; do echo $l; done < f", "/usr/bin/git log", "X=1; echo $X", "awk -F: '{print $1}' a", "sed -n 1,5p a",
+    'export PATH="$HOME/.nvm/versions/node/v22/bin:$PATH"; gh pr view 1',
+  ];
+  assert.deepEqual(codigo.filter((l) => !rodaCodigo(l, "/projeto").length), [], "these run code");
+  assert.deepEqual(doSistema.filter((l) => rodaCodigo(l, "/projeto").length), [], "these do what they say");
+});
+
+test("a yes to leave the sandbox is good for the program, and for nothing else on the line", () => {
+  const quem = (command, plataforma = "linux") => criarIsolamento({ projeto: "/projeto", plataforma, ambiente: { PATH: "/usr/bin" } }).destino({ command });
+  assert.deepEqual(quem("cd x && npx playwright test a.spec.ts 2>&1 | tail -5").quem, ["npx playwright"]);
+  assert.deepEqual(quem("timeout 60 npm run build && node tools/x.mjs --y; git status").quem, ["npm run", "node tools/x.mjs"]);
+  // On macOS the Swift compiler and Xcode do not work in there: the question comes before the attempt, and once.
+  assert.deepEqual(quem("cd app && xcodebuild -scheme App build | tail -3", "darwin"), { onde: "perguntar", quem: ["swift, xcodebuild, xcrun"] });
+  assert.deepEqual(quem("swift build && npm test", "darwin").onde, "dentro");
+  const i = criarIsolamento({ projeto: "/projeto", plataforma: "darwin", ambiente: { PATH: "/usr/bin" } });
+  i.liberar(i.destino({ command: "swift build" }).quem);
+  assert.deepEqual([i.destino({ command: "xcrun simctl list" }).onde, i.destino({ command: "npm test" }).onde], ["fora", "dentro"]);
+});
+
+test("the settings are the ones anna reads, and only at the top level of the file", () => {
+  const texto = 'url = "x"\nsandbox = "off"\nsandbox_write = [\n  "~/a",\n  "/b", "relative"\n]\nsandbox_ports = [3307, 0]\n[perfil]\nsandbox = "on"\n';
+  assert.deepEqual(lerAjuste(texto, "/home/x"), { modo: "off", grava: ["/home/x/a", "/b"], portas: [3307] });
+  assert.deepEqual(lerAjuste("sandbox = false"), { modo: "false", grava: [], portas: [] });
+  assert.deepEqual(lerAjuste(""), { modo: "", grava: [], portas: [] });
+});
+
+test("on by itself on macOS, and only when asked for on Linux", () => {
+  // Wanted: it is on, or it says why it cannot be.
+  const quer = (plataforma, SHVIA_SANDBOX = "") => {
+    const i = criarIsolamento({ projeto: import.meta.dirname, plataforma, ambiente: { SHVIA_SANDBOX, XDG_CONFIG_HOME: import.meta.filename } });
+    return i.ativo() || i.aviso() !== "";
+  };
+  assert.deepEqual([quer("darwin"), quer("darwin", "off"), quer("linux"), quer("linux", "on"), quer("win32", "on")], [true, false, false, true, false]);
+});

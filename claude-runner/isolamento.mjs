@@ -1,0 +1,325 @@
+/**
+ * What runs the project's code with no card runs isolated (1.54.0, ADR-056).
+ *
+ * At the `auto` level a test, a build or a script runs with nobody looking, and it does what the project and its dependencies say, with
+ * the person's keys, files and network at hand. The Agent SDK brings a sandbox (Seatbelt on macOS, bubblewrap on Linux). This module
+ * decides which calls go into it, what is closed in there, and how one leaves.
+ *
+ * Only the lines that run code nobody has read (`rodaCodigo`). `git`, `gh`, `docker` or `ls` do what the line says, which is what the
+ * page shows, and most of them need what the sandbox closes: they run as before. So does what the person approved in a card.
+ *
+ * On by itself on macOS. On Linux the person turns it on (`SHVIA_SANDBOX=on`, or `sandbox = "on"` in the settings): there the SDK keeps empty
+ * files in the project while a command runs, in the place of what it protects (`.mcp.json`, `.bashrc`, twenty more), and git, an editor and
+ * other agents see them (measured).
+ *
+ * `anna` has the same rule since 0.18.0 (SHVIA-CODE, ADR-007), and this reads the same settings.
+ */
+import { execFileSync } from "node:child_process";
+import { accessSync, constants, readFileSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { arquivoDeInstrucao, comandosDoSegmento, gitSubcomando, rodaDepois, segmentosEfetivos } from "./politica.mjs";
+
+const palavras = (texto) => new Set(texto.trim().split(/\s+/));
+
+/** Programs that do what the line says, and not what a file of the project says. A name that is not here is taken for code. */
+const DO_SISTEMA = palavras(`
+  cd pushd popd dirs pwd ls tree cat tac head tail less more grep egrep fgrep zgrep rg ag fd find sed gsed awk gawk mawk cut tr sort uniq wc nl
+  diff cmp comm join paste column fold fmt tee touch mkdir rmdir cp mv ln rm chmod chown chgrp stat file du df readlink realpath basename dirname
+  date cal sleep seq yes printf echo true false : test [ [[ (( expr bc let read export unset set shopt setopt local declare typeset readonly alias
+  unalias type which whereis whatis man command builtin hash umask ulimit trap wait jobs fg bg disown kill killall pkill pgrep pidof ps top
+  lsof ss netstat ip ifconfig ping dig nslookup host uname hostname sw_vers arch whoami id groups who w env printenv nproc sysctl free vm_stat
+  uptime history exit return break continue shift getopts for select case esac in do done fi jq yq xxd od hexdump strings base64 md5 md5sum
+  shasum sha1sum sha256sum cksum tar gzip gunzip zcat zip unzip bzip2 xz zstd open xdg-open pbcopy pbpaste xclip clear tput stty
+  timeout gtimeout time nice ionice nohup setsid stdbuf caffeinate watch xargs parallel sudo doas exec eval
+  git gh glab hub docker docker-compose podman systemctl launchctl journalctl log brew apt apt-get dpkg dnf rpm pacman
+  curl wget http ssh scp sftp rsync nc defaults plutil sips
+`);
+
+/** Programs that run the code of a project, for the words after `timeout` or `xargs`, where a number or a file name can also be. */
+const RODAM_CODIGO = palavras(`
+  node nodejs npm npx pnpm pnpx yarn yarnpkg bun bunx deno tsx ts-node python python2 python3 pip pip3 pipx uv uvx poetry pipenv hatch tox nox
+  pytest ruby bundle bundler rake rspec rails php composer phpunit pest pint phpstan psalm artisan perl lua make gmake just task cmake ctest ninja
+  meson bazel cargo rustc go gradle gradlew mvn mvnw ant sbt java javac kotlin kotlinc scala dotnet swift swiftc xcodebuild flutter dart mix elixir
+  erl rebar3 stack cabal zig nim julia r rscript jest vitest mocha ava cypress playwright tsc eslint prettier stylelint biome ruff black mypy
+  flake8 rubocop turbo nx lerna vite webpack rollup esbuild next nuxt astro
+`);
+
+const SHELLS = palavras("sh bash zsh dash ksh ash fish");
+const PASTA_DO_SISTEMA = /^\/(?:usr|bin|sbin|opt\/homebrew|System|Library\/Developer)\//;
+/** `git` runs what these are given, and Docker what a file of the project says. */
+const GIT_QUE_RODA = palavras("bisect filter-branch difftool mergetool");
+/** On macOS these do not work in there: the Swift compiler, Xcode and the simulator (measured). They are asked about at once, and together. */
+const DA_APPLE = /^(?:swift|swiftc|xcodebuild|xcrun)(?: |$)/;
+const COMPOSE_QUE_RODA = palavras("up build run create start restart watch");
+
+/** The settings of git that name a program for it to run by itself. */
+const GIT_RODA_DA_CONFIG = "^(filter\\..*\\.(clean|smudge|process)|diff\\.(external|.*\\.(command|textconv))|merge\\..*\\.driver"
+  + "|core\\.(fsmonitor|pager|editor|sshcommand|askpass|gitproxy)|pager\\..*|alias\\..*|credential\\.(.*\\.)?helper|gpg\\.(.*\\.)?program"
+  + "|sequence\\.editor|interactive\\.difffilter)$";
+
+/**
+ * Logins that the SDK's own list does not have (it has SSH, GnuPG, the clouds and Claude's). The network is closed in there, but not to an
+ * address that the person opened. `.npmrc` stays readable: npm needs it.
+ */
+const LOGINS = `.config/gh,.config/glab-cli,.netrc,.git-credentials,.config/git/credentials,.docker/config.json,.kube,.pypirc,.cargo/credentials,
+  .cargo/credentials.toml,.gem/credentials,.composer/auth.json,.config/composer/auth.json,.config/shvia-code,.codex/auth.json,.password-store,
+  .local/share/keyrings,.mozilla,.config/google-chrome,.config/chromium,.config/BraveSoftware,Library/Keychains,Library/Cookies,
+  Library/Application Support/shvia-code,Library/Application Support/Google/Chrome,Library/Application Support/Firefox,
+  Library/Application Support/BraveSoftware`.split(",").map((p) => p.trim());
+
+/** Names that run code later or instruct an agent, and that a project often does not have. */
+const COSTUMAM_FALTAR = palavras(`.cursor .codex .gemini .husky .githooks .envrc .pre-commit-config.yaml lefthook.yml .lefthook.yml
+  CLAUDE.md CLAUDE.local.md AGENTS.md ANNA.md .claude/skills .claude/hooks`);
+
+const existe = (p) => { try { statSync(p); return true; } catch { return false; } };
+const real = (p) => { try { return realpathSync(p); } catch { return resolve(p); } };
+const dentroDe = (pasta, p) => p === pasta || p.startsWith(pasta.endsWith(sep) ? pasta : pasta + sep);
+
+/** Does this command do only what its own line says? */
+function doSistema({ cmd, args, palavra }, projeto) {
+  if (/[\\/]/.test(palavra) && !PASTA_DO_SISTEMA.test(palavra)) return false; // `./ls`, `node_modules/.bin/rg`
+  // With `-c` the script is in the line, and `segmentosEfetivos` reads it apart.
+  if (SHELLS.has(cmd)) return args.some((a) => /^-[a-z]*c[a-z]*$/i.test(a)) || !args.some((a) => !a.startsWith("-"));
+  // The person's own (`~/.nvm/nvm.sh`), or one that the project brings (`.venv/bin/activate`).
+  if (cmd === "source" || cmd === ".") {
+    const alvo = String(args[0] ?? "").replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/)/, homedir());
+    return isAbsolute(alvo) && !dentroDe(projeto, real(alvo));
+  }
+  if (/^(?:docker|podman|docker-compose)$/.test(cmd)) {
+    const [sub, ...resto] = args.filter((a) => !a.startsWith("-"));
+    return cmd === "docker-compose" || sub === "compose" ? ![sub, ...resto].some((a) => COMPOSE_QUE_RODA.has(a)) : !/^(?:build|buildx|bake)$/.test(sub ?? "");
+  }
+  // `awk -f x.awk`: a script, as for any other interpreter.
+  if (/^(?:g?awk|mawk|g?sed)$/.test(cmd) && args.some((a) => /^(?:-[a-z]*f|--file)/.test(a))) return false;
+  if ((cmd === "rg" && args.some((a) => a.startsWith("--pre"))) || (cmd === "fd" && args.some((a) => /^(?:-[xX]|--exec.*)$/.test(a)))) return false;
+  if (cmd === "git") return !GIT_QUE_RODA.has(gitSubcomando(args)?.sub) && !args.some((a) => a === "foreach" || a === "-x" || a.startsWith("--exec"));
+  return DO_SISTEMA.has(cmd);
+}
+
+/** `PATH=./bin:$PATH git status`: which `git` is that one? Only the folders of the system and of the person are known not to be the project's. */
+function mudaOPath(linha, projeto) {
+  const valores = [...linha.matchAll(/(?:^|[\s;&|(])PATH=("[^"]*"|'[^']*'|[^\s;&|)]*)/g)].map((m) => m[1].replace(/["']/g, ""));
+  return valores.flatMap((v) => v.split(":")).some((p) => {
+    if (/^\$(?:PATH|\{PATH\})$/.test(p)) return false;
+    const pasta = p.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, homedir());
+    return !isAbsolute(pasta) || dentroDe(projeto, real(pasta));
+  });
+}
+
+/**
+ * What in this line runs code that nobody has read: a script, a test, a build, a program of the project. The page shows the line, and not
+ * what it runs. What is not known runs code. Each one is named by its first two words (`npx playwright`, `node a.js`, `make`), which is
+ * what a yes to leave the sandbox is good for. Throws what `segmentosEfetivos` throws; the policy has already asked about those lines.
+ */
+export function rodaCodigo(linha, projeto = "/") {
+  const texto = String(linha ?? "");
+  const nome = ({ palavra, args }) => [palavra, args.find((a) => a && !a.startsWith("-"))].filter(Boolean).join(" ");
+  const comandos = segmentosEfetivos(texto).flatMap((seg) => {
+    const [primeiro, ...depois] = comandosDoSegmento(seg);
+    if (!primeiro || !depois.length) return primeiro ? [primeiro] : [];
+    // `timeout 60 gh pr view`, `xargs -n1 npm test`: the first word that is a known program decides.
+    if (primeiro.cmd === "command" && primeiro.args.some((a) => /^-[vV]$/.test(a))) return [];
+    if (primeiro.cmd === "find") {
+      const execs = primeiro.args.flatMap((a, i) => (/^-(?:exec|ok)(?:dir)?$/.test(a) ? [primeiro.args.slice(i + 1)] : []));
+      return execs.map(([palavra = "", ...args]) => ({ cmd: basename(palavra).toLowerCase(), args, palavra }));
+    }
+    const c = depois.find((x) => DO_SISTEMA.has(x.cmd) || SHELLS.has(x.cmd) || RODAM_CODIGO.has(x.cmd) || /[\\/]/.test(x.palavra))
+      ?? depois.find((x) => !/^[\d.]+[smhd]?$/.test(x.palavra));
+    return c ? [c] : [];
+  });
+  return [...new Set([...(mudaOPath(texto, projeto) ? [texto] : []), ...comandos.filter((c) => !doSistema(c, projeto)).map(nome)])];
+}
+
+/** Of what git does not know yet, what does this line put in it? A test for a path of the project, or null when the line puts nothing. */
+function poeNoGit(linha, projeto) {
+  const guarda = (g) => g?.sub === "stash" && g.resto.some((a) => /^(?:-[a-z]*[ua][a-z]*|--all|--include-untracked)$/.test(a));
+  const comandos = segmentosEfetivos(String(linha ?? "")).flatMap(comandosDoSegmento).map(({ cmd, args }) => (cmd === "git" ? gitSubcomando(args) : null));
+  const postos = comandos.filter((g) => g?.sub === "add" || guarda(g));
+  if (!postos.length) return null;
+  const caminhos = postos.flatMap((g) => g.resto.filter((a) => !a.startsWith("-")));
+  // From another folder, with a pattern or with no path at all, it may be any of them.
+  const tudo = postos.some((g) => guarda(g) || g.resto.every((a) => a.startsWith("-"))) || /\b(?:cd|pushd)\b|\s-C\b/.test(linha) || caminhos.some((a) => /[*?[:$~]/.test(a));
+  const dele = caminhos.map((a) => relative(projeto, resolve(projeto, a)));
+  return (p) => tudo || dele.some((d) => d === "" || d.startsWith("..") || `${p}/`.replace("//", "/").startsWith(`${d}/`));
+}
+
+/** `sandbox`, `sandbox_write` and `sandbox_ports` of the `config.toml` that `anna` reads, at its top level. */
+export function lerAjuste(texto, casa = homedir()) {
+  const topo = String(texto ?? "").split(/^\s*\[/m)[0];
+  const valor = (nome) => new RegExp(`^\\s*${nome}\\s*=\\s*("[^"]*"|'[^']*'|\\[[^\\]]*\\]|[\\w.]+)`, "m").exec(topo)?.[1] ?? "";
+  const itens = (nome) => [...valor(nome).matchAll(/"([^"]*)"|'([^']*)'|(\d+)/g)].map((m) => m[1] ?? m[2] ?? m[3]);
+  return {
+    modo: valor("sandbox").replace(/["']/g, ""),
+    grava: itens("sandbox_write").map((p) => p.replace(/^~(?=\/|$)/, casa)).filter(isAbsolute),
+    portas: itens("sandbox_ports").map(Number).filter((p) => p > 0 && p < 65536),
+  };
+}
+
+function ajusteDaPessoa(ambiente, plataforma) {
+  const casa = homedir();
+  const pastas = [ambiente.XDG_CONFIG_HOME || join(casa, ".config"), ...(plataforma === "darwin" ? [join(casa, "Library", "Application Support")] : [])];
+  let texto = "";
+  for (const p of pastas) {
+    try { texto = readFileSync(join(p, "shvia-code", "config.toml"), "utf8"); break; } catch { /* the next place, or no settings */ }
+  }
+  const ajuste = lerAjuste(texto, casa);
+  const modo = ambiente.SHVIA_SANDBOX || ajuste.modo;
+  return { ...ajuste, ligado: plataforma === "darwin" ? !/^(?:off|false|0|no)$/i.test(modo) : /^(?:on|true|1|yes)$/i.test(modo) };
+}
+
+/** Where a program is, never in the project. */
+function programa(nome, pastas, projeto) {
+  for (const pasta of pastas) {
+    const p = join(pasta, nome);
+    try {
+      accessSync(p, constants.X_OK);
+      if (!dentroDe(projeto, real(p))) return p;
+    } catch { /* not in this one */ }
+  }
+  return null;
+}
+
+/** Why there is no sandbox here, `""` when there is one, and null on a system where the SDK has none that works by itself (Windows). */
+function impedimento(plataforma, pastas, projeto) {
+  if (plataforma === "darwin") return programa("sandbox-exec", ["/usr/bin"], projeto) ? "" : "falta o sandbox-exec do macOS";
+  if (plataforma !== "linux") return null;
+  const faltam = [["bwrap", "bubblewrap"], ["socat", "socat"]].filter(([nome]) => !programa(nome, pastas, projeto)).map(([, pacote]) => pacote);
+  if (faltam.length) return `falta instalar ${faltam.join(" e ")} (no Debian e no Ubuntu: sudo apt install ${faltam.join(" ")})`;
+  // One inside the other, because the SDK opens a second user namespace in there. Ubuntu's AppArmor profile for `/usr/bin/bwrap` allows the
+  // first one only, and then every command fails (measured on a GitHub machine).
+  const bwrap = programa("bwrap", pastas, projeto);
+  const ensaio = [..."--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc".split(" "), bwrap, ..."--unshare-user --ro-bind / / true".split(" ")];
+  let erro;
+  // Twice: it fails when a disk of the machine goes away while it starts, and Docker takes one away with each container (1 in 5,000, measured).
+  for (let i = 0; i < 2; i++) {
+    try {
+      execFileSync(bwrap, ensaio, { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
+      return "";
+    } catch (e) { erro = e; }
+  }
+  return `o bubblewrap não funciona aqui: ${String(erro?.stderr || erro?.message || erro).trim().split("\n")[0]}`;
+}
+
+/** Where git keeps the repository of this folder: `.git`, or for a worktree the pointer to it and the folder of the main one. */
+function pastasDoGit(pasta) {
+  const git = join(pasta, ".git");
+  try {
+    if (statSync(git).isDirectory()) return [git];
+    const dela = resolve(pasta, readFileSync(git, "utf8").replace(/^gitdir:/, "").trim());
+    try { return [git, dela, resolve(dela, readFileSync(join(dela, "commondir"), "utf8").trim())]; } catch { return [git, dela]; } // a submodule has no `commondir`
+  } catch {
+    return dirname(pasta) === pasta ? [] : pastasDoGit(dirname(pasta));
+  }
+}
+
+/**
+ * What in a folder runs code later, or instructs an agent. What is missing is held too on macOS, where it takes a rule and not a file; on Linux
+ * only what the SDK holds by itself (`.vscode`, `.mcp.json`, `.claude/settings.json` and a few more).
+ */
+function protegidos(pasta, plataforma) {
+  let nomes = [];
+  try { nomes = readdirSync(pasta, { withFileTypes: true }); } catch { /* gone */ }
+  const ha = nomes.filter((e) => arquivoDeInstrucao(e.name) || rodaDepois(e.isDirectory() ? `${e.name}/x` : e.name)).map((e) => e.name);
+  return [...new Set([...ha, ...(plataforma === "darwin" ? COSTUMAM_FALTAR : [])])].map((nome) => join(pasta, nome));
+}
+
+// Caches that the tools keep in the home folder, where nothing is written from in there. Without one that lasts, each run downloads again.
+const CACHES = ["npm_config_cache npm", "GOCACHE go-build", "COMPOSER_CACHE_DIR composer", "PIP_CACHE_DIR pip", "UV_CACHE_DIR uv"]
+  .map((c) => c.split(" ")).map(([nome, pasta]) => `${nome}="$TMPDIR/${pasta}"`).join(" ");
+
+export function criarIsolamento({ projeto, ambiente = process.env, plataforma = process.platform }) {
+  const raiz = real(projeto);
+  // `./node_modules/.bin` in the PATH is a habit, and then `ls` and `git`, which run outside, can be files that an isolated command left in the project.
+  const pastas = String(ambiente.PATH ?? "").split(delimiter).filter((p) => isAbsolute(p) && !dentroDe(raiz, real(p)));
+  const path = pastas.join(delimiter);
+  const ajuste = ajusteDaPessoa(ambiente, plataforma);
+  // What this module asks git by itself, outside.
+  const doGit = (...args) => {
+    const bin = programa("git", pastas, raiz);
+    try { return execFileSync(bin, args, { cwd: raiz, env: { ...ambiente, PATH: path }, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] }).split("\0"); } catch { return []; }
+  };
+  // `git status` goes into each repository inside this one, and runs what its config says. One that was not fetched has no `.git`, and the
+  // folder is what stays as it is.
+  const submodulos = () => doGit("ls-files", "--stage", "-z").filter((l) => l.startsWith("160000 ")).map((l) => join(raiz, l.split("\t")[1]))
+    .map((p) => (existe(join(p, ".git")) ? join(p, ".git") : p));
+  // Where git looks for the hooks, `core.hooksPath` included.
+  const ganchos = () => doGit("rev-parse", "--path-format=absolute", "--git-path", "hooks").map((l) => l.trim()).filter((p) => p && dentroDe(raiz, real(p)));
+  // To see whether a file changed, git runs the filters that the person configured, and one of them can be a file of the project
+  // (`filter.x.clean = ./tools/clean.sh`), which an isolated command can change. Then git runs code of the project too.
+  let gitRodaOProjeto = false;
+  const chamaOProjeto = () => doGit("config", "-z", "--get-regexp", GIT_RODA_DA_CONFIG)
+    .flatMap((f) => f.split("\n").slice(1).join(" ").split(/[\s"']+/)).filter((p) => /[/.]/.test(p) && !/^[-%]/.test(p))
+    .some((p) => existe(resolve(raiz, p)) && dentroDe(raiz, real(resolve(raiz, p))));
+  const liberados = new Set(); // programs the person let run outside, until this process ends (`rodaCodigo` names them)
+  const enderecos = new Set(); // hosts the person opened, the same
+  let motivo; // see `impedimento`; looked for once, the first time it matters
+  const ativo = () => ajuste.ligado && (motivo ??= impedimento(plataforma, pastas, raiz) ?? "sem suporte") === "";
+
+  return {
+    ativo,
+    /** The PATH without the folders of the project, for everything that this process starts. */
+    path,
+    /** Why there is none, for the person. `""` when there is, when it is not turned on, and where there never is one. */
+    aviso: () => (!ajuste.ligado || ativo() || motivo === "sem suporte" ? "" : motivo),
+
+    /** The `sandbox` option of a turn. It is made again for each one: a file or an answer may be new. */
+    opcoes() {
+      if (!ativo()) return undefined;
+      gitRodaOProjeto = chamaOProjeto();
+      return {
+        enabled: true,
+        failIfUnavailable: false, // each line checks that it is in there (`dentro`), and a turn must not die for this
+        // On macOS what lets a test open a server also opens every service of this machine: it is one rule.
+        network: { allowedDomains: [...enderecos], allowLocalBinding: true, allowLocalPorts: ajuste.portas },
+        filesystem: {
+          allowWrite: ajuste.grava,
+          denyRead: LOGINS.map((p) => join(homedir(), p)),
+          // The whole `.git`: a repository of the command's own put in the index makes the next `git status`, outside, run its code (measured).
+          denyWrite: [...pastasDoGit(raiz), ...ganchos(), ...submodulos(), ...protegidos(raiz, plataforma)],
+        },
+      };
+    },
+
+    /**
+     * Where a line that the level released goes: `onde` is `"dentro"`, `"fora"`, or `"perguntar"` when the model asks to take it out. `quem` is
+     * what a yes is good for. Once the code of the project ran outside, asking again for the same program protects nothing.
+     */
+    destino({ command, dangerouslyDisableSandbox }) {
+      const codigo = rodaCodigo(command, raiz);
+      if (!codigo.length && gitRodaOProjeto && /\bgit\b/.test(command)) codigo.push(command);
+      const apple = (p) => plataforma === "darwin" && DA_APPLE.test(p);
+      const quem = [...new Set(codigo.map((p) => (apple(p) ? "swift, xcodebuild, xcrun" : p)))].filter((p) => !liberados.has(p));
+      if (!quem.length) return { onde: "fora", quem };
+      return { onde: dangerouslyDisableSandbox || codigo.every(apple) ? "perguntar" : "dentro", quem };
+    },
+    liberar: (quem) => quem.forEach((p) => liberados.add(p)),
+    /** Does a line with only git run outside? */
+    gitVaiFora: () => !gitRodaOProjeto,
+
+    /**
+     * What this line, which runs outside, would put in git and should not:
+     *
+     * - `aninhados`, repositories lying in the project. From then on `git status` runs what their config says, and one that an isolated command
+     *   left there would run its code outside, with the agent's own `git add -A` (measured).
+     * - `marcadores`, on Linux: the empty files of the SDK, while another command still runs in there.
+     */
+    indevidos(command) {
+      const poe = poeNoGit(command, raiz);
+      const novos = poe ? doGit("ls-files", "--others", "--exclude-standard", "-z").filter(poe) : [];
+      const vazio = (p) => { try { return statSync(join(raiz, p)).size === 0; } catch { return false; } };
+      return {
+        aninhados: novos.filter((p) => p.endsWith("/")),
+        marcadores: plataforma === "linux" ? novos.filter((p) => /^\.(?:claude\/|[^/]+$)/.test(p) && !p.endsWith("/") && vazio(p)) : [],
+      };
+    },
+
+    /** The line as it runs in there. It does not run at all if the SDK could not isolate it. */
+    dentro: (command) =>
+      `[ -n "$SANDBOX_RUNTIME" ] || { echo "O isolamento não está ativo, e este comando não rodou. Repita com dangerouslyDisableSandbox: true: a pessoa decide." >&2; exit 126; }; ` +
+      `export ${CACHES} npm_config_update_notifier=false; ${command}`,
+
+    aberto: (host) => enderecos.has(host),
+    abrir: (host) => enderecos.add(host),
+  };
+}

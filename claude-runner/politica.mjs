@@ -1183,7 +1183,7 @@ function temFlag(args, curta, longas) {
 }
 
 /** git's subcommand, past the global options — `-C <dir>`, `-c k=v`, `--git-dir <x>` take a value. */
-function gitSubcomando(args) {
+export function gitSubcomando(args) {
   let i = 0;
   while (i < args.length) {
     const a = args[i].toLowerCase();

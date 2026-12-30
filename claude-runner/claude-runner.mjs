@@ -49,6 +49,8 @@ import { EDICAO, LEITURA, PATH_ARG, decidirSeguro, previa, decidirNoPlano } from
 import { encerrarPendentes, esperarDecisao, montarStopRequest, opcoesDaRun, orcamentoDoTurno, saidaDoHook } from "./parada.mjs";
 // Steering the turn in flight (1.11.0): pure for the same reason, proved by `orientacao.test.mjs`.
 import { criarOrientacao } from "./orientacao.mjs";
+// What runs the project's code with no card runs isolated (1.54.0).
+import { criarIsolamento } from "./isolamento.mjs";
 
 // ---------------------------------------------------------------- saída NDJSON
 function emit(obj) {
@@ -208,6 +210,23 @@ function approvalLevel(level) {
 }
 let APROVACAO = approvalLevel(argOf("--aprovacao"));
 
+const ISOLAMENTO = criarIsolamento({ projeto: PROJECT_DIR });
+// Claude's commands do not look for programs in the project: what runs outside must not find one that an isolated command left there.
+if (ISOLAMENTO.ativo()) process.env.PATH = ISOLAMENTO.path;
+// In Full the person has already said yes to everything, and nothing is isolated. The host tells it only through `approval`.
+let cheio = false;
+let isolando = Promise.resolve(false); // whether the turn in flight has the SDK's sandbox on
+let avisouSemIsolamento = false;
+
+/** The `sandbox` option, when what the level releases with no card has to be isolated. */
+function sandboxDoNivel() {
+  if (APROVACAO !== "auto" || cheio) return undefined;
+  const aviso = ISOLAMENTO.aviso();
+  if (aviso && !avisouSemIsolamento) emit({ type: "warn", message: `isolamento indisponível: ${aviso}. O que roda em Auto sem cartão tem acesso a tudo o que é seu.` });
+  avisouSemIsolamento ||= Boolean(aviso);
+  return ISOLAMENTO.opcoes();
+}
+
 /**
  * A Run (docs/code/RUN-20260910.md, B2): `--parada host` installs the `Stop` hook that asks
  * the host before a turn ends; `--teto-custo` becomes the SDK's budget (`--teto-iteracoes` is the
@@ -266,8 +285,8 @@ async function stopHook(input) {
 
 // The gate preview is `previa` in politica.mjs: it lives beside the verdict it must agree with.
 
-function allowDecision(reason) {
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason } };
+function allowDecision(reason, updatedInput) {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason, ...(updatedInput ? { updatedInput } : {}) } };
 }
 function denyDecision(reason) {
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
@@ -321,16 +340,61 @@ async function julgarChamada(input) {
     edicao: EDICAO,
   });
   if (acao === "allow") {
-    return allowDecision(motivo);
+    return toolName === "Bash" ? soltar(id, toolInput, motivo) : allowDecision(motivo);
   }
-  return gate(id, toolName, toolInput, motivo, politica);
+  if (!(await perguntar(id, toolName, toolInput, motivo, politica))) return denyDecision("Rejeitado pelo usuário.");
+  // What a person approved runs as they approved it, and not in the sandbox.
+  return allowDecision("Aprovado pelo usuário.", toolName === "Bash" && (await isolando) ? { ...toolInput, dangerouslyDisableSandbox: true } : undefined);
 }
 
-// The calls that the person approved in a card, by tool_use_id.
+// By tool_use_id: the calls that the person approved in a card, the ones that `soltar` sent out of the sandbox, and what the model wrote
+// for the ones that go in it.
 const aprovadas = new Set();
+const foraSemCartao = new Set();
+const isoladas = new Map();
+
+/**
+ * After an isolated line that failed (`npm test && git commit …`): git alone runs outside with no card, and the model would ask to take the
+ * whole line out, tests included.
+ */
+async function depoisDaFalha({ tool_use_id, error }) {
+  const linha = isoladas.get(tool_use_id)?.command;
+  if (!linha || !ISOLAMENTO.gitVaiFora() || !/\bgit\b/.test(linha) || !/Read-only file system|Operation not permitted/.test(String(error))) return {};
+  const additionalContext = "No isolamento o .git é só leitura. Rode o git em um comando separado, sem código do projeto na mesma linha: ele roda fora do isolamento e não pede cartão.";
+  return { hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext } };
+}
+
+/** A Bash call that the level released with no card. What runs the project's code goes isolated. */
+async function soltar(id, toolInput, motivo) {
+  if (!(await isolando)) return allowDecision(motivo);
+  const { onde, quem } = cheio ? { onde: "fora" } : ISOLAMENTO.destino(toolInput);
+  if (onde === "dentro") {
+    isoladas.set(id, toolInput);
+    return allowDecision("isolado", { ...toolInput, command: ISOLAMENTO.dentro(toolInput.command), dangerouslyDisableSandbox: false });
+  }
+  if (onde === "perguntar") {
+    // The model asks because of what the project printed, so neither the level nor a remembered answer of the page decides it.
+    const cartao = { ...previa("Bash", toolInput), outside_sandbox: true };
+    cartao.why = `[fora do isolamento até o fim da sessão, e vale para: ${quem.join(", ").slice(0, 200)}] ${cartao.why}`;
+    if (!(await perguntar(id, "Bash", toolInput, "sair do isolamento", "always", cartao))) return denyDecision("Rejeitado pelo usuário.");
+    ISOLAMENTO.liberar(quem);
+  }
+  const { aninhados = [], marcadores = [] } = onde === "fora" ? ISOLAMENTO.indevidos(toolInput.command) : {};
+  if (marcadores.length) {
+    return denyDecision(`Um comando isolado ainda está rodando, e enquanto isso há arquivos vazios dele no projeto (${marcadores.slice(0, 5).join(", ")}…). ` +
+      "Passe ao git add só os arquivos que você mudou, ou espere aquele comando terminar.");
+  }
+  if (aninhados.length) {
+    const cartao = previa("Bash", toolInput);
+    cartao.why = `[põe no git ${aninhados.join(", ")}: outro repositório, que um comando sem cartão pode ter deixado, e que o git passa a obedecer] ${cartao.why}`;
+    if (!(await perguntar(id, "Bash", toolInput, `repositório aninhado: ${aninhados.join(", ")}`, "always", cartao))) return denyDecision("Rejeitado pelo usuário.");
+  }
+  foraSemCartao.add(id);
+  return allowDecision(motivo, { ...toolInput, dangerouslyDisableSandbox: true });
+}
 
 /** Shows the card and BLOCKS until the person decides: true when they approve. `motivo` goes to the runner's log. */
-async function perguntar(id, toolName, toolInput, motivo, politica = "confirm") {
+async function perguntar(id, toolName, toolInput, motivo, politica = "confirm", cartao = previa(toolName, toolInput)) {
   if (motivo) process.stderr.write(`[gate] ${toolName}: ${motivo}\n`);
   emit({
     type: "gate_request",
@@ -339,7 +403,7 @@ async function perguntar(id, toolName, toolInput, motivo, politica = "confirm") 
     // `always` for what ADR-032 asks at any level — the page never auto-approves it (see
     // `decidir` in politica.mjs for the measurement that made this necessary).
     policy: politica,
-    preview: previa(toolName, toolInput),
+    preview: cartao,
   });
   const decision = await new Promise((resolve) => pendingGates.set(id, resolve));
   const sim = decision === "approve" || decision === "always";
@@ -347,19 +411,37 @@ async function perguntar(id, toolName, toolInput, motivo, politica = "confirm") 
   return sim;
 }
 
-async function gate(id, toolName, toolInput, motivo, politica) {
-  return (await perguntar(id, toolName, toolInput, motivo, politica)) ? allowDecision("Aprovado pelo usuário.") : denyDecision("Rejeitado pelo usuário.");
-}
-
 /**
  * The SDK's `canUseTool` (1.47.19). For what Claude Code protects by itself (a file in `.git`, `.vscode`, `.claude`…) the hook's
  * "allow" is not enough: it asks once more, here, and with nobody to answer it refuses. Until this version a card that the
  * person had approved ended in "which is a sensitive file". Their yes to this very call is the answer; when the level had
  * released it with no card, this is the card.
+ *
+ * It also asks here to leave the sandbox, which `soltar` has decided, and for each host that an isolated command wants to reach.
  */
-async function canUseTool(toolName, toolInput, { toolUseID }) {
-  const sim = aprovadas.has(toolUseID) || (await perguntar(toolUseID, toolName, toolInput, "o Claude Code pede confirmação", "always"));
+async function canUseTool(toolName, toolInput, { toolUseID, decisionReasonType }) {
+  if (toolName === "SandboxNetworkAccess") return rede(toolInput, toolUseID);
+  const decidida = aprovadas.has(toolUseID) || (decisionReasonType === "sandboxOverride" && foraSemCartao.has(toolUseID));
+  const sim = decidida || (await perguntar(toolUseID, toolName, isoladas.get(toolUseID) ?? toolInput, "o Claude Code pede confirmação", "always"));
   return sim ? { behavior: "allow", updatedInput: toolInput } : { behavior: "deny", message: "Rejeitado pelo usuário." };
+}
+
+// The question about each host, while the turn lasts: a program tries again, and several times at once.
+const perguntasDeRede = new Map();
+
+/** An isolated command wants the network. A yes is for the host, until this process ends; a no is for the turn. */
+async function rede({ host }, id) {
+  if (!perguntasDeRede.has(host)) {
+    const cartao = { kind: "command", command: `rede: ${host}`, why: "[aberta para este endereço, até o fim da sessão] um comando isolado quer usá-la", sandbox_network: true };
+    perguntasDeRede.set(host, ISOLAMENTO.aberto(host) ? true : perguntar(id, "SandboxNetworkAccess", { host }, `rede do isolamento (${host})`, "always", cartao));
+  }
+  if (!(await perguntasDeRede.get(host))) return { behavior: "deny", message: "A pessoa não abriu este endereço." };
+  ISOLAMENTO.abrir(host);
+  return {
+    behavior: "allow",
+    updatedInput: { host },
+    updatedPermissions: [{ type: "addRules", rules: [{ toolName: "WebFetch", ruleContent: `domain:${host}` }], behavior: "allow", destination: "session" }],
+  };
 }
 
 // ------------------------------------------------------------------ loop de turnos
@@ -591,6 +673,10 @@ let turnoPlano = false;
 async function runTurn(text, images, plano = false) {
   turnoPlano = plano === true;
   const orcamento = orcamentoDoTurno(RUN.maxBudgetUsd, custoDaSessao);
+  const sandbox = sandboxDoNivel();
+  isolando = Promise.resolve(Boolean(sandbox));
+  // An answer is for the call it was given to. A provider that repeated an id in a later turn would find the old one.
+  for (const c of [aprovadas, foraSemCartao, isoladas, perguntasDeRede]) c.clear();
   const options = {
     cwd: PROJECT_DIR,
     includePartialMessages: true, // deltas de texto via stream_event
@@ -600,8 +686,10 @@ async function runTurn(text, images, plano = false) {
     // The SDK offers this one to a host that has `canUseTool`. The page cannot show its choices, and a card approved would be an
     // empty answer: Claude asks in the text of the conversation, as before.
     disallowedTools: ["AskUserQuestion"],
+    ...(sandbox ? { sandbox } : {}),
     hooks: mergeHooks({
       PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
+      ...(sandbox ? { PostToolUseFailure: [{ hooks: [depoisDaFalha] }] } : {}),
       // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
       // as before and no `stop_request` ever leaves this process.
       ...(RUN.parada ? { Stop: [{ hooks: [stopHook] }] } : {}),
@@ -687,6 +775,10 @@ rl.on("line", (raw) => {
   }
   if (msg.type === "approval") {
     APROVACAO = approvalLevel(msg.level === "full" ? "auto" : msg.level);
+    cheio = msg.level === "full";
+    // Into Auto in the middle of a turn: what it releases from here on is isolated too.
+    const sandbox = consultaAtual && sandboxDoNivel();
+    if (sandbox) isolando = consultaAtual.applyFlagSettings({ sandbox }).then(() => true, () => false);
     // A write to stdin alone cannot prove an older runner understood the request.
     if (typeof msg.ticket === "string" && msg.ticket.length > 0 && msg.ticket.length <= 64) {
       emit({ type: "__approval_applied", ticket: msg.ticket, level: APROVACAO });

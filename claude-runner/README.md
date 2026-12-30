@@ -106,6 +106,44 @@ Claude Code also protects some files by itself (`.git`, `.vscode/`, `.claude/`, 
 allowed the call, through `canUseTool` (1.47.19). A card already approved for that call is the answer; when the level had released
 it with no card, the person gets one, with `policy: "always"`.
 
+## The sandbox around what nobody approved (1.54.0)
+
+At `auto` a test, a build or a script runs with no card, and it does what the project and its dependencies say. On macOS it now runs in the
+Agent SDK's sandbox. Why, and what was measured: [ADR-056](../docs/decisoes.md#adr-056--what-the-claude-engine-runs-with-no-card-is-isolated-macos).
+
+**What goes in.** Only the lines that run code nobody has read: `npm test`, `node x.js`, `make`, `./run.sh`, a program that is not known
+(`rodaCodigo` in `isolamento.mjs`). `git`, `gh`, `docker ps` or `sed` do what the line says, and run as before. So does what the person approved in
+a card, and everything in Full.
+
+**What is closed in there.**
+
+| | |
+|---|---|
+| Writing | Only the project and a temporary folder. In the project not `.git`, the git hooks, nor the files that run code later or instruct an agent (`.vscode/`, `.mcp.json`, `AGENTS.md`…) |
+| Reading | SSH and cloud keys and Claude's own login (the SDK's list), and other logins such as `gh`, `.netrc`, Docker, browsers and the macOS login keychain (`LOGINS`). The rest of the home folder can be read |
+| Network | Closed. Each address is a question, and the answer is good until the session ends. On macOS the services of this machine (`127.0.0.1`) are open: the system's rule that lets a test open a server opens them too |
+
+**New cards at `auto`.** All have `policy: "always"`, so the page never answers them by itself, except in Full.
+
+- To leave the sandbox: Claude asks, after something failed in there. `preview.outside_sandbox: true`. The yes is good for that program (`npx playwright`,
+  `node a.js`) until the session ends, and the card says which.
+- For Swift, Xcode and the simulator, which do not work in there: the question comes before the attempt, once for the session and for all of them.
+- For an address: scope `SandboxNetworkAccess`, `preview.sandbox_network: true`, `preview.command: "rede: registry.npmjs.org"`. A no lasts for the turn.
+- For `git add` of another repository that is lying in the project: git obeys it from then on, and an isolated command may have left it there.
+
+**Turning it off or on.** `SHVIA_SANDBOX=off`, or `sandbox = "off"` in `anna`'s `config.toml`. The same file has `sandbox_write = ["~/folder"]`, for a
+command that writes outside the project. **On Linux it is off until asked for** (`SHVIA_SANDBOX=on` or `sandbox = "on"`, with `bubblewrap` and `socat`
+installed): there the SDK keeps some twenty empty files in the project while a command runs, and git, an editor and other agents see them.
+Windows has none.
+
+When it is wanted and cannot start, commands run as before and the person gets one `warn`. A line that should be in the sandbox and finds itself
+outside does not run.
+
+**What else does not work in there on macOS (measured):** a browser such as Chrome, and writing a `.vscode/` folder anywhere in the project, which some npm
+packages bring. Claude asks to run those outside.
+
+Module: `isolamento.mjs`, proved by `npm run prova:isolamento` with the real SDK (a Mac in `claude-sandbox.yml`, Linux in `ci.yml`).
+
 ## ai-memory capture (1.45.0)
 
 `settingSources: []` also keeps out the hooks that `ai-memory install-hooks --agent claude-code`
@@ -192,7 +230,8 @@ does is decided by `decidir()` in [`politica.mjs`](politica.mjs):
 ### What `auto` does not cover
 
 The level trusts the agent with the shell. These checks read the words of a command line: they
-catch spellings, not intent, and they are a tripwire, not a sandbox. Each line below runs with no
+catch spellings, not intent, and they are a tripwire, not a sandbox. The sandbox is another thing (1.54.0, above): it does not ask,
+it limits what a program or a script reaches, and a line of the shell's own such as the first one below is not in it. Each line below runs with no
 card at `auto`. Every one was run by a real shell (bash 5.3 or zsh 5.9) in a sandbox with `rm` and
 the like stubbed, and its effect was seen: the stub called, the file written or read.
 `politica-diferencial.test.mjs` asserts each is still open and fails the day one closes, so that
