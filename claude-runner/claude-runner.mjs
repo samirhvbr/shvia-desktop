@@ -326,8 +326,11 @@ async function julgarChamada(input) {
   return gate(id, toolName, toolInput, motivo, politica);
 }
 
-/** Emite o cartão e BLOQUEIA até o usuário decidir. `motivo` aparece no log do runner. */
-async function gate(id, toolName, toolInput, motivo, politica = "confirm") {
+// The calls that the person approved in a card, by tool_use_id.
+const aprovadas = new Set();
+
+/** Shows the card and BLOCKS until the person decides: true when they approve. `motivo` goes to the runner's log. */
+async function perguntar(id, toolName, toolInput, motivo, politica = "confirm") {
   if (motivo) process.stderr.write(`[gate] ${toolName}: ${motivo}\n`);
   emit({
     type: "gate_request",
@@ -339,10 +342,24 @@ async function gate(id, toolName, toolInput, motivo, politica = "confirm") {
     preview: previa(toolName, toolInput),
   });
   const decision = await new Promise((resolve) => pendingGates.set(id, resolve));
-  if (decision === "approve" || decision === "always") {
-    return allowDecision("Aprovado pelo usuário.");
-  }
-  return denyDecision("Rejeitado pelo usuário.");
+  const sim = decision === "approve" || decision === "always";
+  if (sim) aprovadas.add(id);
+  return sim;
+}
+
+async function gate(id, toolName, toolInput, motivo, politica) {
+  return (await perguntar(id, toolName, toolInput, motivo, politica)) ? allowDecision("Aprovado pelo usuário.") : denyDecision("Rejeitado pelo usuário.");
+}
+
+/**
+ * The SDK's `canUseTool` (1.47.19). For what Claude Code protects by itself (a file in `.git`, `.vscode`, `.claude`…) the hook's
+ * "allow" is not enough: it asks once more, here, and with nobody to answer it refuses. Until this version a card that the
+ * person had approved ended in "which is a sensitive file". Their yes to this very call is the answer; when the level had
+ * released it with no card, this is the card.
+ */
+async function canUseTool(toolName, toolInput, { toolUseID }) {
+  const sim = aprovadas.has(toolUseID) || (await perguntar(toolUseID, toolName, toolInput, "o Claude Code pede confirmação", "always"));
+  return sim ? { behavior: "allow", updatedInput: toolInput } : { behavior: "deny", message: "Rejeitado pelo usuário." };
 }
 
 // ------------------------------------------------------------------ loop de turnos
@@ -552,6 +569,10 @@ async function runTurn(text, images, plano = false) {
     includePartialMessages: true, // deltas de texto via stream_event
     permissionMode: "default",
     settingSources: [],           // NÃO herda ~/.claude/settings.json do usuário
+    canUseTool,
+    // The SDK offers this one to a host that has `canUseTool`. The page cannot show its choices, and a card approved would be an
+    // empty answer: Claude asks in the text of the conversation, as before.
+    disallowedTools: ["AskUserQuestion"],
     hooks: mergeHooks({
       PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
       // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
