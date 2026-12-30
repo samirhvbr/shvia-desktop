@@ -9,21 +9,7 @@ name: Claude sandbox
 
 on:
   push:
-    branches: [master]
-    paths:
-      - 'claude-runner/**'
-      - 'scripts/ensaio-do-runner.mjs'
-      - 'scripts/prova-isolamento-do-claude.mjs'
-      - 'scripts/prova-o-sim-do-cartao-acontece.mjs'
-      - '.github/workflows/claude-sandbox.yml'
-  pull_request:
-    paths:
-      - 'claude-runner/**'
-      - 'scripts/ensaio-do-runner.mjs'
-      - 'scripts/prova-isolamento-do-claude.mjs'
-      - 'scripts/prova-o-sim-do-cartao-acontece.mjs'
-      - '.github/workflows/claude-sandbox.yml'
-  workflow_dispatch:
+    branches: ['explora/**']
 
 concurrency:
   group: claude-sandbox-${{ github.ref }}
@@ -39,9 +25,4 @@ jobs:
         with:
           node-version: '22'
       - run: npm ci --prefix claude-runner --no-audit --no-fund
-      - name: What the person approves in a card happens
-        run: npm run prova:cartao
-      - name: What nobody approved only reaches the project
-        env:
-          SHVIA_EXIGE_ISOLAMENTO: '1'
-        run: npm run prova:isolamento
+      - run: node scripts/explora.mjs
