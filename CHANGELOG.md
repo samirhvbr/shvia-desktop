@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.50.5 - Report command outcomes from Claude and Codex
+
+The runners pass the engine’s error flag and any known command exit code to Code.
+The native replay log keeps the original event. Displaying the new fields requires
+a Web client that reads them. Older pages keep their existing labels.
+
 ## 1.50.4 - Show one provider retry warning per Code turn
 
 Claude and Codex show the first retry warning in each turn. Later attempts

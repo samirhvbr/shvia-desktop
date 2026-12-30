@@ -344,3 +344,18 @@ test("every turn of the external mode carries the externalSandbox policy, plan f
   assert.equal(SANDBOX_EXTERNO_DO_TURNO.networkAccess, "restricted");
   assert.equal(Object.isFrozen(SANDBOX_EXTERNO_DO_TURNO), true, "a shared policy object must not be mutable by a caller");
 });
+
+test("command completion carries the app-server verdict and only a known integer exit code", () => {
+  const result = (fields) => traduzirNotificacao({ method: "item/completed", params: {
+    item: { type: "commandExecution", id: "i", aggregatedOutput: "Exit code 1", ...fields },
+  } });
+  const base = { type: "tool_result", name: "Bash", id: "i", bytes: 11, content: "Exit code 1" };
+  assert.deepEqual(result({ status: "completed", exitCode: 0 }), { ...base, is_error: false, exit_code: 0 });
+  assert.deepEqual(result({ status: "failed", exitCode: 124 }), { ...base, is_error: true, exit_code: 124 });
+  assert.deepEqual(result({ status: "declined", exitCode: null }), { ...base, is_error: true });
+  assert.deepEqual(result({ status: "failed" }), { ...base, is_error: true });
+  assert.deepEqual(result({ exitCode: 7 }), { ...base, is_error: true, exit_code: 7 });
+  assert.deepEqual(result({ status: "inProgress", exitCode: "0" }), base);
+  assert.deepEqual(result({ exitCode: 0.5 }), base);
+  assert.deepEqual(result({ type: "fileChange", status: "completed" }), { ...base, name: "Edit" });
+});

@@ -264,9 +264,19 @@ export function traduzirNotificacao(msg, rateLimits) {
         return { type: "warn", message: String(item.message ?? "") };
       }
       if (item.type === "commandExecution" || item.type === "fileChange") {
+        const outcome = {};
+        if (item.type === "commandExecution") {
+          if (Number.isSafeInteger(item.exitCode)) {
+            outcome.exit_code = item.exitCode;
+            outcome.is_error = item.exitCode !== 0;
+          } else if (["completed", "failed", "declined"].includes(item.status)) {
+            outcome.is_error = item.status !== "completed";
+          }
+        }
         const content = String(item.aggregatedOutput ?? item.output ?? "");
         return {
           type: "tool_result",
+          ...outcome,
           id: String(item.id ?? ""),
           name: item.type === "commandExecution" ? "Bash" : "Edit",
           bytes: Buffer.byteLength(content, "utf8"),
