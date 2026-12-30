@@ -181,12 +181,15 @@ function impedimento(plataforma, pastas, projeto) {
   if (plataforma !== "linux") return null;
   const faltam = [["bwrap", "bubblewrap"], ["socat", "socat"]].filter(([nome]) => !programa(nome, pastas, projeto)).map(([, pacote]) => pacote);
   if (faltam.length) return `falta instalar ${faltam.join(" e ")} (no Debian e no Ubuntu: sudo apt install ${faltam.join(" ")})`;
-  const ensaio = "--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc true".split(" ");
+  // One inside the other, because the SDK opens a second user namespace in there. Ubuntu's AppArmor profile for `/usr/bin/bwrap` allows the
+  // first one only, and then every command fails (measured on a GitHub machine).
+  const bwrap = programa("bwrap", pastas, projeto);
+  const ensaio = [..."--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc".split(" "), bwrap, ..."--unshare-user --ro-bind / / true".split(" ")];
   let erro;
   // Twice: it fails when a disk of the machine goes away while it starts, and Docker takes one away with each container (1 in 5,000, measured).
   for (let i = 0; i < 2; i++) {
     try {
-      execFileSync(programa("bwrap", pastas, projeto), ensaio, { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
+      execFileSync(bwrap, ensaio, { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
       return "";
     } catch (e) { erro = e; }
   }
