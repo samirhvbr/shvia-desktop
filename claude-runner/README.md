@@ -131,6 +131,8 @@ person approved in a card, and everything in Full.
 - For Swift, Xcode and the simulator, which do not work in there: the question comes before the attempt, once for the session and for all of them.
 - For an address: scope `SandboxNetworkAccess`, `preview.sandbox_network: true`, `preview.command: "rede: registry.npmjs.org"`. A no lasts for the turn.
 - For `git add` of another repository that is lying in the project: git obeys it from then on, and an isolated command may have left it there.
+- For a git command that runs a hook that calls the project (`git, com os ganchos do projeto` on the card), such as a commit with a `pre-commit` that runs
+  `node scripts/x.mjs` or `lint-staged`: once for the session, and before the attempt. A hook of plain shell asks nothing.
 - For a commit in another repository inside the project (`git em <folder>` on the card), once for each. Reading it needs no card: a line whose git would
   use a repository that is not the project's own nor a submodule runs isolated.
 

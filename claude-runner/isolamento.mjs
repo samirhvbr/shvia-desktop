@@ -30,6 +30,7 @@ const DO_SISTEMA = palavras(`
   date cal sleep seq yes printf echo true false : test [ [[ (( expr bc let read export unset set shopt setopt local declare typeset readonly alias
   unalias type which whereis whatis man command builtin hash umask ulimit trap wait jobs fg bg disown kill killall pkill pgrep pidof ps top
   lsof ss netstat ip ifconfig ping dig nslookup host uname hostname sw_vers arch whoami id groups who w env printenv nproc sysctl free vm_stat
+  mktemp getent diffstat rev shuf split truncate install sync iconv findmnt lsblk loginctl whois ssh-keygen sha512sum b2sum mdfind mdls xattr
   uptime history exit return break continue shift getopts for select case esac in do done fi jq yq xxd od hexdump strings base64 md5 md5sum
   shasum sha1sum sha256sum cksum tar gzip gunzip zcat zip unzip bzip2 xz zstd open xdg-open pbcopy pbpaste xclip clear tput stty
   timeout gtimeout time nice ionice nohup setsid stdbuf caffeinate watch xargs parallel sudo doas exec eval
@@ -50,6 +51,18 @@ const SHELLS = palavras("sh bash zsh dash ksh ash fish");
 const PASTA_DO_SISTEMA = /^\/(?:usr|bin|sbin|opt\/homebrew|System|Library\/Developer)\//;
 /** `git` runs what these are given, and Docker what a file of the project says. */
 const GIT_QUE_RODA = palavras("bisect filter-branch difftool mergetool apply am");
+/** The hooks that each git command runs, besides the two that go with almost all of them. */
+const GANCHOS_DO_COMMIT = "pre-commit prepare-commit-msg commit-msg post-commit post-rewrite";
+const GANCHOS_DO_MERGE = `${GANCHOS_DO_COMMIT} pre-merge-commit post-merge`;
+const GANCHOS = {
+  commit: GANCHOS_DO_COMMIT, "cherry-pick": GANCHOS_DO_COMMIT, revert: GANCHOS_DO_COMMIT, merge: GANCHOS_DO_MERGE,
+  rebase: `${GANCHOS_DO_COMMIT} pre-rebase post-checkout`, pull: `${GANCHOS_DO_MERGE} pre-rebase post-checkout`,
+  checkout: "post-checkout", switch: "post-checkout", worktree: "post-checkout", push: "pre-push",
+};
+const GANCHOS_DE_TODOS = "post-index-change reference-transaction";
+/** These write in `.git`, which is read-only in there. */
+const ESCREVE_NO_GIT = palavras("add commit merge pull rebase cherry-pick revert checkout switch push stash reset restore rm mv fetch");
+
 /** On macOS these do not work in there: the Swift compiler, Xcode and the simulator (measured). They are asked about at once, and together. */
 const DA_APPLE = /^(?:swift|swiftc|xcodebuild|xcrun)(?: |$)/;
 const COMPOSE_QUE_RODA = palavras("up build run create start restart watch");
@@ -128,8 +141,11 @@ function mudaOPath(linha, projeto) {
  * what a yes to leave the sandbox is good for. Throws what `segmentosEfetivos` throws; the policy has already asked about those lines.
  */
 export function rodaCodigo(linha, projeto = "/") {
-  const texto = String(linha ?? "");
+  // `$((n + 1))` is a sum, unless there is a command inside.
+  const texto = String(linha ?? "").replace(/\$\(\(((?:[^()]|\([^()]*\))*)\)\)/g, (tudo, conta) => (/\$\(|`/.test(conta) ? tudo : "0"));
   const nome = ({ palavra, args }) => [palavra, args.find((a) => a && !a.startsWith("-"))].filter(Boolean).join(" ");
+  // A function that the line itself defines: what is in it is read where it is.
+  const funcoes = new Set([...texto.matchAll(/(?:^|[\n;&{(])\s*(?:function\s+)?([\w-]+)\s*\(\)/g)].map((m) => m[1]));
   const comandos = segmentosEfetivos(texto).flatMap((seg) => {
     const [primeiro, ...depois] = comandosDoSegmento(seg);
     if (!primeiro || !depois.length) return primeiro ? [primeiro] : [];
@@ -143,7 +159,22 @@ export function rodaCodigo(linha, projeto = "/") {
       ?? depois.find((x) => !/^[\d.]+[smhd]?$/.test(x.palavra));
     return c ? [c] : [];
   });
-  return [...new Set([...(mudaOPath(texto, projeto) ? [texto] : []), ...comandos.filter((c) => !doSistema(c, projeto)).map(nome)])];
+  return [...new Set([...(mudaOPath(texto, projeto) ? [texto] : []), ...comandos.filter((c) => !funcoes.has(c.palavra) && !doSistema(c, projeto)).map(nome)])];
+}
+
+/**
+ * Does this git hook run anything of the project? Its own file cannot be changed from in there; what it calls can (found in review). A hook that is no
+ * shell script, or that cannot be read, is taken to do so.
+ */
+export function ganchoRodaCodigo(texto, projeto) {
+  if (!/^#!\s*\/(?:usr\/)?bin\/(?:env\s+(?:-S\s+)?)?(?:ba|z|da|k)?sh\b/.test(texto)) return true;
+  const semNotas = texto.replace(/^\s*#.*$/gm, "");
+  // The patterns of a `case` are not programs.
+  const comandos = semNotas.replace(/\bcase\b[\s\S]*?\besac\b/g, (c) => c.replace(/(^|;;|\bin\b)\s*\(?[^()\n]*\)/gm, "$1 "));
+  const noFim = [...semNotas.matchAll(/\btrap\s+(?:"([^"]*)"|'([^']*)')/g)].map((m) => m[1] ?? m[2]);
+  try {
+    return /\beval\b/.test(semNotas) || [comandos, ...noFim].some((t) => rodaCodigo(t, projeto).length);
+  } catch { return true; }
 }
 
 /** Of what git does not know yet, what does this line put in it? A test for a path of the project, or null when the line puts nothing. */
@@ -272,14 +303,21 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
   const n = Number(ambiente.GIT_CONFIG_COUNT) || 0;
   const paraOGit = { PATH: pastas.join(delimiter), GIT_CONFIG_COUNT: String(n + 1), [`GIT_CONFIG_KEY_${n}`]: "safe.bareRepository", [`GIT_CONFIG_VALUE_${n}`]: "explicit" };
   const ajuste = ajusteDaPessoa(ambiente, plataforma);
+  // What is asked once for each turn: a line with git would ask it again for every folder.
+  const guardado = new Map();
+  const doTurno = (chave, faz) => {
+    if (!guardado.has(chave)) guardado.set(chave, faz());
+    return guardado.get(chave);
+  };
   // What this module asks git by itself, outside.
-  const doGit = (...args) => {
+  const doGit = (...args) => doGitEm(raiz, ...args);
+  const doGitEm = (cwd, ...args) => {
     const bin = programa("git", pastas, raiz);
-    try { return execFileSync(bin, args, { cwd: raiz, env: { ...ambiente, ...paraOGit }, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] }).split("\0"); } catch { return []; }
+    try { return execFileSync(bin, args, { cwd, env: { ...ambiente, ...paraOGit }, encoding: "utf8", maxBuffer: 1 << 28, stdio: ["ignore", "pipe", "ignore"] }).split("\0"); } catch { return []; }
   };
   // `git status` goes into each repository inside this one, and runs what its config says. One that was not fetched has no `.git`, and the
   // folder is what stays as it is.
-  const submodulos = () => doGit("ls-files", "--stage", "-z").filter((l) => l.startsWith("160000 ")).map((l) => join(raiz, l.split("\t")[1]));
+  const submodulos = () => doTurno("submodulos", () => doGit("ls-files", "--stage", "-z").filter((l) => l.startsWith("160000 ")).map((l) => join(raiz, l.split("\t")[1])));
   const gitDosSubmodulos = () => submodulos().map((p) => (existe(join(p, ".git")) ? join(p, ".git") : p));
   // The files of the project that git reads its settings from (`include.path = ../tools/gitconfig`). To change one is to change the settings.
   const configs = () => doGit("config", "--list", "--show-origin", "-z").filter((o) => o.startsWith("file:")).map((o) => resolve(raiz, o.slice(5))).filter((p) => dentroDe(raiz, real(p)));
@@ -307,12 +345,24 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
   // Where isolated commands write. On Linux also where the client's sessions keep their files, because the SDK takes no patterns there.
   const gravaveis = () => [raiz, temporaria, ...ajuste.grava.map(real), ...(plataforma === "linux" ? [pastaDasSessoes()] : [])].filter(Boolean);
 
+  /** Does a hook that this git command would run, in this repository of the project, run anything of the project? */
+  function rodaGancho(repositorio, op) {
+    const onde = doTurno(`ganchos de ${repositorio}`, () => doGitEm(repositorio, "rev-parse", "--path-format=absolute", "--git-path", "hooks").join("").trim());
+    return onde !== "" && `${GANCHOS[op] ?? ""} ${GANCHOS_DE_TODOS}`.trim().split(" ").some((nome) => doTurno(join(onde, nome), () => {
+      try { accessSync(join(onde, nome), constants.X_OK); } catch { return false; } // not there, or git skips it
+      try { return ganchoRodaCodigo(readFileSync(join(onde, nome), "utf8"), raiz); } catch { return true; }
+    }));
+  }
+
   /**
-   * The repositories that a git of this line would use, in a folder that isolated commands write in, and that are not the project's own nor its submodules.
-   * No `.git` can be written in the project on macOS, but a folder that already has one can be moved or linked into it, and on Linux it can also be
-   * written. The next git in there would obey it, outside (found in review). When only the shell knows where git will be, it is the whole line.
+   * What a line does with git and cannot just run outside. `nome` is what a yes is good for, and `adianta` says whether trying it in there is any use.
+   *
+   * - A repository that is not the project's own nor a submodule, in a folder that isolated commands write in. No `.git` can be written in the project on
+   *   macOS, but a folder that already has one can be moved or linked into it, and on Linux it can also be written. The next git in there would obey
+   *   it, outside (found in review). When only the shell knows where git will be, it is the whole line.
+   * - A command that runs a hook that runs code of the project: `git commit`, with a `pre-commit` that calls a script or `lint-staged`.
    */
-  function deOutroRepositorio(command, cwd) {
+  function doGitNaLinha(command, cwd) {
     if (!/\b(?:git|gh|glab|hub)\b/.test(command)) return [];
     const MUITAS = 200; // folders to look at; beyond that nobody does it by hand
     // `W=../x; cd $W && git status`, `for r in a b; do git -C $r status; done`: every value that the line itself gives to a name.
@@ -332,9 +382,8 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
       return textos.length > MUITAS || textos.some((t) => /[$`*?{]/.test(t)) ? null : textos.map((t) => t.replace(/^~(?=\/|$)/, homedir()));
     };
     let aqui = [cwd]; // every folder that the line may be in by then: a `cd` in parentheses ends with them
-    let temGit = false;
     let soOShellSabe = /\bGIT_(?:DIR|WORK_TREE)=|\s-execdir\s/.test(command);
-    const usadas = new Set();
+    const usos = []; // [what git does, the folders it may do it in]
     for (const { cmd, args } of segmentosEfetivos(command).flatMap(comandosDoSegmento)) {
       if (cmd === "cd" || cmd === "pushd") {
         const para = args.find((a) => !a.startsWith("-"));
@@ -342,20 +391,30 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
         if (destinos === null || aqui.length * (destinos.length + 1) > MUITAS) soOShellSabe = true;
         else aqui = [...new Set([...aqui, ...aqui.flatMap((d) => destinos.map((p) => resolve(d, p)))])];
       } else if (/^(?:git|gh|glab|hub)$/.test(cmd)) {
-        temGit = true;
+        // `gh pr checkout` and `gh pr merge` call git for the rest.
+        const op = /^g(?:h|lab)$/.test(cmd) ? (/^(?:pr|mr) (?:checkout|co|merge)\b/.test(args.join(" ")) ? "pull" : "") : gitSubcomando(args)?.sub;
         const trocas = args.filter((_, i) => args[i - 1] === "-C").map(caminhos);
         if (trocas.includes(null) || args.some((a) => a.startsWith("--git-dir")) || trocas.reduce((n, ps) => n * ps.length, aqui.length) > MUITAS) soOShellSabe = true;
-        else trocas.reduce((ds, ps) => ds.flatMap((d) => ps.map((p) => resolve(d, p))), aqui).forEach((d) => usadas.add(d));
+        usos.push([op, soOShellSabe ? [] : trocas.reduce((ds, ps) => ds.flatMap((d) => ps.map((p) => resolve(d, p))), aqui)]);
       }
     }
-    if (temGit && soOShellSabe) return [command];
+    if (!usos.length) return [];
+    if (soOShellSabe) return [{ nome: command, adianta: true }];
     const proprias = new Set([...daPessoa, ...submodulos()]);
-    return [...usadas].flatMap((d) => gravaveis().flatMap((g) => {
+    const itens = new Map();
+    const conta = (nome, adianta) => itens.set(nome, adianta && (itens.get(nome) ?? true));
+    for (const [op, pastasDele] of usos) for (const d of new Set(pastasDele)) for (const g of gravaveis()) {
       const la = real(d);
-      if (!dentroDe(g, la)) return dentroDe(g, resolve(d)) ? [`git em ${d}`] : []; // a link in there that leads out
-      for (let p = la; dentroDe(g, p) && !proprias.has(p); p = dirname(p)) if (existe(join(p, ".git"))) return [`git em ${p}`];
-      return [];
-    }));
+      if (!dentroDe(g, la)) {
+        if (dentroDe(g, resolve(d))) conta(`git em ${d}`, !ESCREVE_NO_GIT.has(op)); // a link in there that leads out
+        continue;
+      }
+      let p = la;
+      while (dentroDe(g, p) && !proprias.has(p) && !existe(join(p, ".git"))) p = dirname(p);
+      if (dentroDe(g, p) && !proprias.has(p)) conta(`git em ${p}`, !ESCREVE_NO_GIT.has(op));
+      else if (rodaGancho(dentroDe(g, p) ? p : g, op)) conta(p === raiz || !dentroDe(raiz, p) ? "git, com os ganchos do projeto" : `git, com os ganchos de ${relative(raiz, p)}`, false);
+    }
+    return [...itens].map(([nome, adianta]) => ({ nome, adianta }));
   }
 
   return {
@@ -368,6 +427,7 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
     /** The `sandbox` option of a turn. It is made again for each one: a file or an answer may be new. */
     opcoes() {
       if (!ativo()) return undefined;
+      guardado.clear();
       gitRodaOProjeto = chamaOProjeto();
       return {
         enabled: true,
@@ -392,15 +452,20 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
 
     /**
      * Where a line that the level released goes: `onde` is `"dentro"`, `"fora"`, or `"perguntar"` when the model asks to take it out. `quem` is
-     * what a yes is good for. Once the code of the project ran outside, asking again for the same program protects nothing.
+     * what a yes is good for. Once the code of the project ran outside, asking again for the same program protects nothing. What cannot work in there
+     * asks before the attempt.
      */
     destino({ command, dangerouslyDisableSandbox }, cwd = raiz) {
-      const codigo = [...rodaCodigo(command, raiz), ...deOutroRepositorio(command, cwd)];
-      if (!codigo.length && gitRodaOProjeto && /\bgit\b/.test(command)) codigo.push(command);
       const apple = (p) => plataforma === "darwin" && DA_APPLE.test(p);
-      const quem = [...new Set(codigo.map((p) => (apple(p) ? "swift, xcodebuild, xcrun" : p)))].filter((p) => !liberados.has(p));
+      const itens = [
+        ...rodaCodigo(command, raiz).map((p) => (apple(p) ? { nome: "swift, xcodebuild, xcrun", adianta: false } : { nome: p, adianta: true })),
+        ...doGitNaLinha(command, cwd),
+      ];
+      if (!itens.length && gitRodaOProjeto && /\bgit\b/.test(command)) itens.push({ nome: command, adianta: true });
+      const faltam = itens.filter(({ nome }) => !liberados.has(nome));
+      const quem = [...new Set(faltam.map(({ nome }) => nome))];
       if (!quem.length) return { onde: "fora", quem };
-      return { onde: dangerouslyDisableSandbox || codigo.every(apple) ? "perguntar" : "dentro", quem };
+      return { onde: dangerouslyDisableSandbox || faltam.every(({ adianta }) => !adianta) ? "perguntar" : "dentro", quem };
     },
     liberar: (quem) => quem.forEach((p) => liberados.add(p)),
     /** Would git alone, in a line of its own, run outside? `quem` is what sent the line in there. */

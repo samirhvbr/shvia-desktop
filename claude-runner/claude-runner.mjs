@@ -360,7 +360,7 @@ const isoladas = new Map();
 async function depoisDaFalha({ tool_use_id, error }) {
   const { command: linha, quem } = isoladas.get(tool_use_id) ?? {};
   if (!linha || !ISOLAMENTO.gitVaiFora(quem) || !/\bgit\b/.test(linha) || !/Read-only file system|Operation not permitted/.test(String(error))) return {};
-  const additionalContext = "No isolamento o .git é só leitura. Rode o git em um comando separado, sem código do projeto na mesma linha: ele roda fora do isolamento e não pede cartão.";
+  const additionalContext = "No isolamento o .git é só leitura. Rode o git em um comando separado, sem código do projeto na mesma linha: ele roda fora do isolamento.";
   return { hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext } };
 }
 

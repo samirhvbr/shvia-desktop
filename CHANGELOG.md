@@ -11,8 +11,9 @@
 - Swift, Xcode and the simulator do not work in there. They are asked about before the attempt, once for the session.
 - On macOS it is on. `SHVIA_SANDBOX=off`, or `sandbox = "off"` in `anna`'s config, turns it off. On Linux it is off until asked for, because there the SDK
   leaves empty files in the project while a command runs. Windows has none.
-- What it does not cover is in ADR-056 and in the runner's README. Two that matter: a git hook of the project still runs outside with `git commit`, and on
-  macOS the services of this machine on `127.0.0.1` stay open.
+- A `git commit` in a project whose git hook calls a script of the project, or `lint-staged`, asks once for the session: an isolated test could have changed
+  what the hook runs. A hook of plain shell asks nothing.
+- What it does not cover is in ADR-056 and in the runner's README. One that matters: on macOS the services of this machine on `127.0.0.1` stay open.
 - `prova:isolamento` measures it with the real runner and SDK, on a Mac (`claude-sandbox.yml`) and on Linux.
 
 ## 1.50.4 - Show one provider retry warning per Code turn

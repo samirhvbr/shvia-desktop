@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { criarIsolamento, lerAjuste, rodaCodigo } from "./isolamento.mjs";
+import { criarIsolamento, ganchoRodaCodigo, lerAjuste, rodaCodigo } from "./isolamento.mjs";
 
 // What the SDK does with these is measured by `prova:isolamento`, with the real one. Here is what is decided before it.
 
@@ -16,7 +16,7 @@ test("a line that runs code nobody has read is told from one that does what it s
     "git bisect run npm test", 'git submodule foreach "npm i"', 'git rebase --exec "npm test" main', "awk -f x.awk a", "sed -i -f x.sed a",
     "find s -name '*.sh' | xargs -n1 sh", "parallel < lista", "brew bundle", "brew install ./x.rb", "open run.command", "open -a Terminal x.sh",
     "launchctl load x.plist", "sudo dpkg -i ./x.deb", "tar xzf d.tgz", "tar -C out -xf d.tar", "unzip d.zip", "cp -R dist/. .", "git apply x.patch",
-    "PATH=./bin:$PATH git status", 'export PATH="$PWD/node_modules/.bin:$PATH"; ls', "PATH=/projeto/bin ls",
+    "x=$(( $(node a.js) + 1 ))", "f() { npm test; }; f", "PATH=./bin:$PATH git status", 'export PATH="$PWD/node_modules/.bin:$PATH"; ls', "PATH=/projeto/bin ls",
   ];
   const doSistema = [
     "git status --short", 'git add -A && git commit -m "npm test"', "gh pr view 12", "timeout 60 gh pr checks 36", "cd x && ls -la | grep npm",
@@ -24,7 +24,7 @@ test("a line that runs code nobody has read is told from one that does what it s
     "sed -i s/a/b/ f", 'bash -c "ls | wc -l"', "[ -f x ] && echo y", "sudo -u root systemctl status x", "source ~/.nvm/nvm.sh", "command -v node",
     "ps aux | grep node", "while read l; do echo $l; done < f", "/usr/bin/git log", "X=1; echo $X", "awk -F: '{print $1}' a", "sed -n 1,5p a",
     'export PATH="$HOME/.nvm/versions/node/v22/bin:$PATH"; gh pr view 1', "open https://x.dev/a", 'open -a "Google Chrome" index.html', "open .",
-    "brew install jq", "brew services list", "launchctl list", "tar tzf d.tgz", "tar -czf d.tgz dist", "cp a b", "find . -name x | xargs rm",
+    "n=$((n + (2 * 3))); echo $n", "show() { git log -1 $1; }; show a", "d=$(mktemp -d); ls $d", "brew install jq", "brew services list", "launchctl list", "tar tzf d.tgz", "tar -czf d.tgz dist", "cp a b", "find . -name x | xargs rm",
   ];
   assert.deepEqual(codigo.filter((l) => !rodaCodigo(l, "/projeto").length), [], "these run code");
   assert.deepEqual(doSistema.filter((l) => rodaCodigo(l, "/projeto").length), [], "these do what they say");
@@ -74,4 +74,26 @@ test("a line whose git would use a repository that is not the project's is told 
   assert.deepEqual(quem("git status", join(P, "outro/sub")), outro);
   assert.deepEqual(quem("cd link && git status"), [`git em ${P}/link`]);
   for (const l of ['cd "$X" && git status', "ls | xargs -I{} git -C {} status", "for d in */; do git -C $d status; done", "GIT_DIR=x git status", "git --git-dir=x status"]) assert.deepEqual(quem(l), [l], l);
+});
+
+test("a git hook counts when it calls something of the project, and not for its own shell", () => {
+  const sh = "#!/usr/bin/env bash\n";
+  const proprio = `${sh}set -euo pipefail
+# a note (with a parenthesis) and one more)
+subject="$(grep -v '^#' "$1" | head -n 1 || true)"
+case "$subject" in
+  "Merge "*|"Revert "*) exit 0 ;;
+  *) ;;
+esac
+die() { echo "rejected - $1" >&2; exit 1; }
+tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+[ -n "$subject" ] || die "empty: node scripts/x.mjs"
+n=$((\${#subject} + 1)); git diff --cached --name-only | grep -Eq '^version' || exit 0
+git lfs post-commit "$@"
+`;
+  assert.equal(ganchoRodaCodigo(proprio, "/projeto"), false);
+  for (const linha of ["node scripts/x.mjs", "npx lint-staged", ". \"$(dirname -- \"$0\")/_/husky.sh\"", "./scripts/x.sh", "make lint", "trap 'node x.mjs' EXIT", 'eval "$(cat x)"', '"$BIN" run', "confere() { npm test; }; confere"]) {
+    assert.equal(ganchoRodaCodigo(`${proprio}${linha}\n`, "/projeto"), true, linha);
+  }
+  assert.equal(ganchoRodaCodigo("#!/usr/bin/env node\nconsole.log(1)\n", "/projeto"), true);
 });

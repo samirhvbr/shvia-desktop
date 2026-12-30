@@ -3824,7 +3824,11 @@ brings a sandbox of its own, off by default.
    puts in the index, runs code at the next `git status` (both measured): the second one asks. So does one that the command brought to a subfolder, when
    the agent goes there (found in review, twice). On macOS no `.git` can be made anywhere in the project. But a folder that already has one can be moved
    or linked into it, so on both systems a line whose git would use a repository that is not the project's own nor a submodule runs isolated, and leaving
-   asks once for each repository. The same when only the shell knows which folder that is. A bare one is refused by git itself (`safe.bareRepository`). When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
+   asks once for each repository. The same when only the shell knows which folder that is. A bare one is refused by git itself (`safe.bareRepository`).
+   **A hook is code of the project when it calls something of it.** With a `pre-commit` that runs `node scripts/x.mjs`, a test changed that script and the
+   agent's next `git commit` ran it outside, every time and with no card (found in review). So a git command that runs such a hook asks, before the attempt
+   and once for the session. A hook of plain shell asks nothing: its own file cannot be changed from in there. Of 88 repositories of the owner, 56 have a
+   hook that runs with a commit, and in 3 it calls the project. When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
    git runs isolated too. And Claude's commands do not look for programs in the project: with `./node_modules/.bin` in the PATH, a habit, the `git` that
    runs outside could be one that an isolated command left there.
 5. **On macOS by itself, on Linux when asked for.** On macOS the sandbox is a set of rules. On Linux the SDK keeps an empty file in the place of each
@@ -3839,7 +3843,8 @@ brings a sandbox of its own, off by default.
 
 ### Not covered, and known
 
-- **A git hook of the project runs outside**, with the agent's `git commit` or `git push`. The hook cannot be changed from in there; a script that it calls can.
+- What a git hook calls is found by reading it, not by running it. A hook that hides it (a program of the person's that then runs a file of the project) is
+  taken for harmless when every command in it is a known one.
 - **On macOS, the services of this machine on `127.0.0.1`.** One rule opens them and lets a test open a server. A database there is an example, and so is a
   proxy or a browser under control. Ports are not asked about, as they are in `anna`.
 - Most of the home folder can be read. The network is closed, but not to an address that the person opened. The logins that the SDK does not hide are on a
@@ -3860,7 +3865,7 @@ brings a sandbox of its own, off by default.
 ### Consequences
 
 - In a folder that contains several repositories, a commit in each of them asks once for a session. In the sessions of one developer (64, most of them in such
-  a folder) that would be one repository at the median, and one card or none in a session of a single repository.
+  a folder) that would be one repository at the median, and 1.4 cards on average in a session of a single repository.
 - New cards at Auto: an address that `npm install` needs, and a program that needs what is closed, each once for a session. On macOS also Swift and Xcode, a
   browser, and an npm package that brings a `.vscode/` folder, which the SDK lets nobody write anywhere in the project.
 - About 0.25 s more for each isolated command on macOS, 0.1 to 0.3 on Linux, and 24 KB of text that the SDK adds to the instructions of a turn.

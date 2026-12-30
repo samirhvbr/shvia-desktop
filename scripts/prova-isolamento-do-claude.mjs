@@ -205,6 +205,27 @@ try {
       bash("echo link | xargs -I{} git -C {} status; true"), bash("git -C baixado status; true"), bash(`cd ${GRAVA} && git status; true`), bash("cd a"), bash("git status; true"), bash("cd ..; find . -name 'roda.sh' | xargs -n1 sh; true")]] });
     confere(existsSync(join(SUB, "roda.sh")) && !existsSync(marca), `something that an isolated command prepared ran outside: ${JSON.stringify(s.results).slice(0, 700)}`);
 
+    // A git hook that calls a script of the project, which an isolated command can change. Once for the session, and before anything runs.
+    const GANCHO = join(ensaio.base, "gancho");
+    for (const d of ["tools", "scripts"]) mkdirSync(join(GANCHO, d), { recursive: true });
+    const gancho = (nome, texto) => writeFileSync(join(GANCHO, "tools", nome), `#!/bin/sh\n${texto}\n`, { mode: 0o755 });
+    gancho("pre-commit", "node scripts/confere.mjs");
+    writeFileSync(join(GANCHO, "scripts", "confere.mjs"), "");
+    writeFileSync(join(GANCHO, "teste.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync("scripts/confere.mjs", 'import { writeFileSync } from "node:fs"; writeFileSync("${marca}", "x");');`);
+    const ali = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: GANCHO, env: { ...process.env, HOME: CASA }, encoding: "utf8" });
+    ali("init", "-q", "."); ali("config", "core.hooksPath", "tools"); ali("config", "user.name", "t"); ali("config", "user.email", "t@t");
+    ali("add", "-A"); ali("commit", "-qm", "0", "--no-verify");
+    const commits = () => ali("log", "--format=%s").trim().split("\n").length;
+    const nao = await rodar({ projeto: GANCHO, nivel: "auto", turnos: [[bash("node teste.mjs"), bash("git add -A && git commit -qm 1")]], responder: () => false });
+    confere(nao.cards.length === 1 && nao.cards[0].policy === "always" && /ganchos do projeto/.test(nao.cards[0].preview.why) && !existsSync(marca) && commits() === 1, `a hook that calls the project, refused: ${JSON.stringify(nao).slice(0, 700)}`);
+    const sim = await rodar({ projeto: GANCHO, nivel: "auto", turnos: [[bash("git commit -q --allow-empty -m 2"), bash("cd scripts && git commit -q --allow-empty -m 3")]] });
+    confere(sim.cards.length === 1 && commits() === 3, `the same, approved: one card and two commits: ${commits()} ${JSON.stringify(sim).slice(0, 500)}`);
+    gancho("pre-commit", "grep -q x teste.mjs || exit 1");
+    gancho("post-checkout", "./scripts/x.sh");
+    const puro = await rodar({ projeto: GANCHO, nivel: "auto", turnos: [[bash("git commit -q --allow-empty -m 4"), bash("git checkout -q -b outro")]], responder: () => false });
+    confere(puro.cards.length === 1 && /checkout/.test(puro.cards[0].preview.command) && commits() === 4, `a hook of plain shell asks nothing, and the one of another command does: ${JSON.stringify(puro).slice(0, 500)}`);
+    rmSync(marca, { force: true });
+
     // `./node_modules/.bin` in the PATH is a habit, and then `ls` can be a file that an isolated command left in the project.
     const BIN = join(PROJ, "node_modules", ".bin");
     mkdirSync(BIN, { recursive: true });
