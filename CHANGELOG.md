@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.47.18 - Apply approval changes to the next action in an open Claude session
+
+- A local Claude runner reads the new level before the next tool call, even during a turn.
+  An open approval card still needs a separate answer. Unknown or missing levels select Manual.
+- The Desktop advertises `recursos.claudeApproval` and waits for the runner to confirm the level.
+  A page must send the change and check that reply. An older Web page leaves the startup level in effect.
+  This fix is independent of the Code activity and quota proposals. Codex behavior is unchanged.
+
 ## 1.47.17 - Update `zbus` to 5.19.2 and `zvariant` to 5.15.2, for two advisories that let another program hang a second launch on Linux
 
 - **`cargo deny` stops on master since 29/12/2026.** RustSec listed RUSTSEC-2026-0740 (`zbus`) and RUSTSEC-2026-0741

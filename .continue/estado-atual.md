@@ -1,5 +1,9 @@
 # ShvIA Desktop — Estado e Continuidade
 
+Local validation on 2026-12-30 (version 1.47.18) covers a stale approval level in open Claude sessions. The Web page must check
+`recursos.claudeApproval`, send the level and await confirmation. The standalone Desktop
+change leaves Codex and the quota work separate. No rollout is included.
+
 The owning assessment window can request the local Pentest viewer after native
 consent. The viewer remains separate in the OS browser, bound to loopback; no
 viewer session URL, token or WEB credential reaches the bridge.
@@ -12,7 +16,7 @@ Desktop 1.25.x within 1.x, Pentest 1.2.30+ within 1.x (1.26.2: the probe reads `
 > **Ler primeiro.** Notas de continuidade: o que está **em aberto**. O que já
 > está implementado mora em [`../docs/funcionalidades.md`](../docs/funcionalidades.md),
 > e o porquê das decisões em [`../docs/decisoes.md`](../docs/decisoes.md).
-> Last updated: **10/12/2026** (version 1.47.4). Versions here are integrated into master (`version.md`) unless a
+> Previous release notes as of **2026-12-10**. Versions below refer to master unless a
 > line names a platform's package: what each platform has received, and what Anna a package carries, is in *Onde
 > estamos*, 05/12/2026 (not reviewed since). From 1.46.6 to 1.46.31, all on 07–09/12/2026, the functional validation
 > of each item below is pending unless it says otherwise; the CHANGELOG has the detail and each `.continue/` record the

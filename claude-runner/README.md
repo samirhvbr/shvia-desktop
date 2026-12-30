@@ -31,6 +31,23 @@ Pré-requisitos: **Node 18+** e o **Claude Code oficial autenticado**
 O runner remove `ANTHROPIC_API_KEY` do próprio processo para garantir o fallback
 à assinatura.
 
+## Live approval
+
+When `window.__shviaCode.recursos.claudeApproval === true`, a compatible Web page can call
+`await bridge.send({type: "approval", level}, session)` for a local Claude session.
+Serialize changes per session and wait before sending the next turn or decision.
+A successful reply is `{ok: true, level}` with the effective engine level. Check it before
+advertising the change. An absent capability, a mismatched reply or a rejection leaves
+the change unconfirmed. An older runner that ignores the line causes the bridge to
+reject after three seconds with `codigo: "claude_approval_unconfirmed"`.
+
+The runner applies `manual`, `edit` or `auto` at the next tool check, including within a turn.
+Full still uses Auto in the engine and leaves mandatory cards to the host. Other values
+and a missing level select Manual. Plan remains a separate read-only restriction per turn.
+No level change answers a pending gate or stop. A bare NDJSON line works without a reply.
+The Desktop adds its own ticket and consumes the private `__approval_applied` reply
+before replay or display. Session metadata reflects the last confirmed level on reload.
+
 ## Protocolo
 
 Igual ao `anna` (`embedding.md`):

@@ -1,5 +1,10 @@
 # Implemented features — ShvIA Desktop
 
+Since **1.47.18**, a compatible Web page can change approval in an open local Claude
+session. Check [the live approval protocol](../claude-runner/README.md#live-approval)
+before showing the new level. The next tool uses that level even during a turn.
+A pending card still needs its own answer. Codex keeps its own sandbox policy.
+
 The current capability map is [project-state.md](project-state.md); the dated implementation
 record follows below. Work not yet produced stays in
 [`.continue/estado-atual.md`](../.continue/estado-atual.md), decisions in

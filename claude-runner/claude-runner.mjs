@@ -200,27 +200,13 @@ if (process.argv.includes("--uso")) {
 // ------------------------------------------------- gates pendentes (tool_use_id → resolve)
 const pendingGates = new Map();
 
-/**
- * Nível de aprovação, espelhando os três do `anna` — **de propósito**.
- *
- * O SDK tem `permissionMode` ('default'|'acceptEdits'|'bypassPermissions'|'plan'|
- * 'dontAsk'|'auto'), e ele **não é usado aqui**: quem decide é o hook
- * `PreToolUse` abaixo, porque é ele que emite `gate_request` e faz o cartão de
- * aprovação aparecer na tela do ShvIA. Trocar pelo `permissionMode` moveria a
- * decisão para dentro do Claude Code — que a casca não renderiza — e o usuário
- * perderia a tela de aprovação em vez de ganhar controle.
- *
- * Por isso os níveis são os mesmos dos dois motores: quem implementa aprovação
- * nos dois é código nosso, então não há dois vocabulários a conciliar.
- *
- * `bypassPermissions` e `dontAsk` ficam FORA por regra da casa — não são "auto",
- * são *sem gate*, e o `anna` recusa isso com todas as letras ("não existe modo
- * yolo"). Um motor não pode ser a porta dos fundos do outro.
- */
-const APROVACAO = (() => {
-  const v = argOf("--aprovacao");
-  return v === "edit" || v === "auto" ? v : "manual";
-})();
+// Read the current level at each PreToolUse, including later calls in the same turn.
+// The host handles Full confirmations. Its engine policy is still Auto, with the usual
+// mandatory gates. Never switch the SDK into a permission mode that skips those gates.
+function approvalLevel(level) {
+  return level === "edit" || level === "auto" ? level : "manual";
+}
+let APROVACAO = approvalLevel(argOf("--aprovacao"));
 
 /**
  * A Run (docs/code/RUN-20260910.md, B2): `--parada host` installs the `Stop` hook that asks
@@ -647,6 +633,14 @@ rl.on("line", (raw) => {
   if (!msg || typeof msg !== "object") {
     emit({ type: "warn", message: "linha stdin que não é objeto ignorada" });
     return;
+  }
+  if (msg.type === "approval") {
+    APROVACAO = approvalLevel(msg.level === "full" ? "auto" : msg.level);
+    // A write to stdin alone cannot prove an older runner understood the request.
+    if (typeof msg.ticket === "string" && msg.ticket.length > 0 && msg.ticket.length <= 64) {
+      emit({ type: "__approval_applied", ticket: msg.ticket, level: APROVACAO });
+    }
+    return; // Never interpret a level change as an answer to a pending gate or stop.
   }
   if (msg.type === "exit") {
     rl.close();

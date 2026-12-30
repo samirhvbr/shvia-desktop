@@ -1,13 +1,17 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createInterface } from "node:readline";
 
 /**
  * A host line that is valid JSON but not an object — `null` — must not kill a runner (1.6.18).
  *
- * SOURCE check, and it says so: both runners act on import (the Claude one also imports the SDK,
- * which CI does not install, and the Codex one wires the host reader only after its sandbox
- * probe), so a unit test cannot feed them a line. It guards the one decision: in each host
+ * Both runners act on import, and Codex wires the host reader only after its sandbox probe.
+ * This shared source check guards one decision. In each host
  * reader the object check sits between `JSON.parse` and the first use of `msg`.
  */
 const LEITORES = [
@@ -25,5 +29,121 @@ test("each host reader rejects a non-object line before touching it", () => {
     const g = fonte.indexOf(guarda, parse);
     const u = fonte.indexOf(uso, parse);
     assert.ok(parse > a && g > parse && g < u, `${arquivo}: \`${uso}\` is reached before the object check`);
+  }
+});
+
+// Stand in for the SDK only. Each word in the prompt requests a tool on the same turn.
+// Report what the runner's real hook returned without ever running a tool.
+async function* query({ prompt, options }) {
+  if (options.permissionMode !== "default") throw new Error("Unexpected SDK permission mode");
+  const inputs = { Bash: { command: "npm test" }, Read: { file_path: ".env" } };
+  for (const [index, name] of prompt.split(" ").entries()) {
+    const result = await options.hooks.PreToolUse[0].hooks[0]({
+      tool_name: name, tool_input: inputs[name], tool_use_id: "call-" + index,
+    });
+    const text = result.hookSpecificOutput.permissionDecision;
+    yield { type: "assistant", message: { content: [{ type: "text", text }] } };
+  }
+  yield { type: "result", subtype: "success" };
+}
+
+function openClaude(t, level) {
+  const home = mkdtempSync(join(tmpdir(), "claude-approval-"));
+  const sdk = join(home, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(join(sdk, "package.json"), JSON.stringify({ type: "module", main: "index.mjs" }));
+  writeFileSync(join(sdk, "index.mjs"), "export " + query.toString());
+  for (const file of readdirSync(new URL("./", import.meta.url))) {
+    if (file.endsWith(".mjs") && !file.endsWith(".test.mjs")) {
+      copyFileSync(new URL(file, import.meta.url), join(home, file));
+    }
+  }
+  const child = spawn(process.execPath, ["claude-runner.mjs", "--cwd", home, "--aprovacao", level], {
+    cwd: home, env: { HOME: home, USERPROFILE: home, SHVIA_AI_MEMORY: "0" },
+  });
+  t.after(async () => {
+    if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, "exit");
+    }
+    rmSync(home, { recursive: true, force: true });
+  });
+  let stderr = "";
+  child.stderr.on("data", chunk => { stderr += chunk; });
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+  const send = msg => child.stdin.write(JSON.stringify(msg) + "\n");
+  // Read in order so an unexpected acknowledgment or a prematurely resolved card fails the test.
+  async function next(type) {
+    const { value, done } = await lines.next();
+    assert.ok(!done, "Runner closed. " + stderr);
+    const event = JSON.parse(value);
+    assert.equal(event.type, type, value);
+    return event;
+  }
+  async function gate(id, policy) {
+    const event = await next("gate_request");
+    assert.equal(event.id, id);
+    assert.equal(event.policy, policy);
+  }
+  async function applied(ticket, level) {
+    assert.deepEqual(await next("__approval_applied"), { type: "__approval_applied", ticket, level });
+  }
+  const verdict = async expected => assert.equal((await next("text")).delta, expected);
+  async function done() {
+    await next("usage");
+    await next("turn_done");
+  }
+  return { send, gate, applied, verdict, done };
+}
+
+test("live approval changes the next tool in both directions and leaves open cards pending", { timeout: 10000 }, async t => {
+  const { send, gate, applied, verdict, done } = openClaude(t, "auto");
+  send({ type: "user", text: "Bash Read Bash Bash" });
+  await verdict("allow");
+  await gate("call-1", "always");
+  send({ type: "approval", level: "manual", ticket: "one", id: "call-1", decision: "approve" });
+  await applied("one", "manual");
+  send({ id: "call-1", decision: "reject" });
+  await verdict("deny");
+  await gate("call-2", "confirm");
+  send({ type: "approval", level: "auto", ticket: "two", id: "call-2", decision: "approve" });
+  await applied("two", "auto");
+  send({ id: "call-2", decision: "reject" });
+  await verdict("deny");
+  await verdict("allow");
+  await done();
+});
+
+test("Full uses Auto while preserving mandatory cards and plan restrictions", { timeout: 10000 }, async t => {
+  const { send, gate, applied, verdict, done } = openClaude(t, "manual");
+  send({ type: "approval", level: "full", ticket: "full" });
+  await applied("full", "auto");
+  send({ type: "user", text: "Bash Read" });
+  await verdict("allow");
+  await gate("call-1", "always");
+  send({ id: "call-1", decision: "reject" });
+  await verdict("deny");
+  await done();
+  send({ type: "user", text: "Bash", plano: true });
+  await verdict("deny");
+  await done();
+});
+
+test("only valid tickets get an acknowledgment and unknown or missing levels revert to Manual", { timeout: 10000 }, async t => {
+  const { send, gate, applied, verdict, done } = openClaude(t, "manual");
+  for (const level of ["unknown", undefined]) {
+    for (const ticket of [undefined, 42, "", "x".repeat(65)]) {
+      send({ type: "approval", level: "auto", ticket });
+    }
+    send({ type: "user", text: "Bash" });
+    await verdict("allow");
+    await done();
+    send({ type: "approval", level, ticket: "fallback" });
+    await applied("fallback", "manual");
+    send({ type: "user", text: "Bash" });
+    await gate("call-0", "confirm");
+    send({ id: "call-0", decision: "reject" });
+    await verdict("deny");
+    await done();
   }
 });
