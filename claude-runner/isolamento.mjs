@@ -347,9 +347,10 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
           // The whole `.git`: a repository of the command's own put in the index makes the next `git status`, outside, run its code (measured).
           denyWrite: [
             ...pastasDoGit(raiz), ...ganchos(), ...gitDosSubmodulos(), ...configs(), ...protegidos(raiz, plataforma),
-            // Patterns, which only macOS takes: a repository in any folder of the project, and what is in the folders of the other sessions. Not that
-            // whole folder: the client writes there, from inside, in which folder the shell ended, and without that every command fails (measured).
-            ...(plataforma === "darwin" ? [join(raiz, "**", ".git"), join(pastaDasSessoes(), "*", "**")] : []),
+            // Patterns, which only macOS takes, and which cover what is under what they match: a repository in any folder of the project, and what is in
+            // the folders of the other sessions. Not that whole folder, which is also what `*` and `**` mean: the client writes there, from inside, in
+            // which folder the shell ended, and without that every command fails (measured).
+            ...(plataforma === "darwin" ? [join(raiz, "**", ".git"), join(pastaDasSessoes(), "*", "*")] : []),
           ],
         },
         credentials: { envVars: LOGIN_NO_AMBIENTE.map((name) => ({ name, mode: "deny" })) },
