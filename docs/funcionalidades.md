@@ -32,7 +32,9 @@ scheme and effective port. Another service on the same hostname does not inherit
   iteration limits, including after a restart. Since `1.52.1`, two matching
   checks after the reset can confirm an idle plan window with zero use and
   no new timestamp. A missing window also requires a valid open sibling.
-  Incomplete reports trigger another check within the original deadline.
+  Since `1.52.2`, the same open windows can change usage and shift their
+  reset timestamps by up to a minute between checks. Incomplete reports
+  break the pair and trigger a new check within the original deadline.
   See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`

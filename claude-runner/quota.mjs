@@ -115,9 +115,16 @@ export function renewal(proof, { identity, marker, reading }, now, previous) {
     // proof.reset to the next check time while preserving the same attempt.
     if (!windows.some(w => w.window === proof.window
       ? w.used === 0 && w.reset === null : w.reset > now && w.used < 100)) return retry;
-    const snapshot = windows.map(w => [w.window, w.used, w.reset]).sort();
-    const sample = digest(proof.session, identity, marker, proof.window, snapshot);
-    return previous === sample ? { ready: true } : { ...retry, sample };
+    // Window names include the target only for zero use without a date.
+    // Open siblings can gain usage between probes. Compare their actual
+    // reset times since even a fraction of a second can cross a minute.
+    const resets = new Map(windows.map(w => [w.window, w.reset]));
+    const key = digest(proof.session, identity, marker, proof.window, [...resets.keys()].sort());
+    const matches = previous?.key === key && windows.every(({ window, reset }) => {
+      const prior = previous.resets.get(window);
+      return prior === reset || (prior !== null && reset !== null && Math.abs(prior - reset) <= 60_000);
+    });
+    return matches ? { ready: true } : { ...retry, sample: { key, resets } };
   }
   if (reading.blockedUntil) return { reset: reading.blockedUntil };
   return reading.reset > now && reading.reset > proof.reset && reading.used < 100 ? { ready: true } : null;

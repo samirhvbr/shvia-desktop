@@ -178,16 +178,21 @@ session keeps the original protocol without a `run` field.
    closed, the Desktop schedules another check with at least one minute of
    backoff. Available capacity and a new future reset for the same window
    confirm renewal immediately. Since 1.52.1, the runner can also confirm an
-   idle window on two consecutive identical readings after the known reset
+   idle window on two consecutive matching readings after the known reset
    time. It accepts zero use with no next reset. If the original window is
    missing, both reports must instead include another open window with a
    future reset. An unavailable report or an expired sibling alone never
    authorizes a turn. Each retry emits `quota_wait` and keeps the original
    12-hour deadline.
 
-   The runner compares normalized window names, utilization and reset times
-   within one attempt. Its first observation stays in memory. A changed
-   reading starts a new pair. A restart requires two fresh idle readings.
+   As of 1.52.2, the two checks must belong to the same attempt, account
+   and session, show the same set of windows, and agree on whether the
+   original window is missing or has zero use without a date. Usage in
+   another window may rise while it stays below 100%. Compare each window's
+   actual reset timestamps with up to 60 seconds of drift in either
+   direction, even across minute boundaries. A timestamp appearing or
+   disappearing starts a new pair, as does a larger shift. An unavailable
+   reading or runner restart discards the first observation.
    A closed sibling window, a changed account or a changed session ends the
    wait. `cancelQuota({session, attempt})`
    or Stop can withdraw consent while the check runs. If a page reload
@@ -213,6 +218,8 @@ model interprets the new instruction or when a provider will renew a plan.
   stale history, cancellations, duplicate confirmations and the bridge payload.
   Both engines exercise missing and zero-usage windows, matching readings,
   absent or expired siblings, changes between probes and explicit renewal.
+  They cross a minute boundary with rising usage and check the inclusive
+  60-second threshold in both directions.
   Tests also check Run counters and the Claude SDK budget.
 - `code_bridge::quota::tests` exercises a disposable local journal with a
   simulated inhibitor. It checks owner binding, claims, cancellation,

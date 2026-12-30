@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.52.2 - Confirm idle Code renewals despite small reset shifts and rising usage
+
+Claude and Codex can confirm an idle window even if another session raised
+weekly usage between checks. Each open window's reset time can drift by up
+to one minute. A window change, a larger shift or an unavailable reading
+breaks the pair. The same account, session, authorization and original
+12-hour deadline still apply.
+
 ## 1.52.1 - Confirm idle plan resets on two matching Code usage checks
 
 After the known reset time, a local Claude or Codex session can confirm

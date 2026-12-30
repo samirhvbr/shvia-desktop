@@ -240,12 +240,12 @@ for (const engine of ["claude", "codex"]) {
       await check("blocked",{missing:true,weekly:null});
       await check("blocked");
       await check("blocked",{missing,weekly:21});
-      await check("blocked",{weekly:22});
+      await check("blocked",{weeklyReset:reset+10800});
       await check("blocked",{},"other-wait");
       await check("blocked");
       client.send({type:"__quota_cancel",attempt});
       await check("blocked");
-      await check("ready");
+      await check("ready",{weekly:22,weeklyReset:reset+10801});
       const commit={type:"__quota_commit",attempt,text,expires:Date.now()+3000};
       client.send(commit);
       client.send(commit);
@@ -348,6 +348,41 @@ for (const engine of ["claude", "codex"]) {
 }
 
 for(const engine of ["claude","codex"]){
+  for (const missing of [true, false]) {
+    const state = missing ? "missing" : "zero without a date";
+    test(engine+" accepts a moving weekly meter across a minute boundary when the target is "+state,()=>{
+      const account={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro",type:"chatgpt",planType:"plus"};
+      const now=Date.parse("2026-12-29T13:00:00Z");
+      const proof={identity:accountKey(engine,account),marker:"original",window:"five_hour",reset:now,session};
+      const observe=(weekly,stamp,absent=missing)=>{
+        const reading=engine==="claude"
+          ? claudeWindows(account,{subscription_type:"pro",rate_limits_available:true,rate_limits:{
+            five_hour:absent?null:{utilization:0,resets_at:null},
+            seven_day:{utilization:weekly,resets_at:stamp},
+          }},proof.window)
+          : codexWindows(account,{rateLimits:{planType:"plus",
+            primary:absent?null:{windowDurationMins:300,usedPercent:0,resetsAt:null},
+            secondary:{windowDurationMins:10080,usedPercent:weekly,resetsAt:Math.floor(Date.parse(stamp)/1000)}}},
+          proof.window);
+        return {identity:proof.identity,marker:proof.marker,reading};
+      };
+      const stamp="2026-12-29T16:59:59.802314Z";
+      const first=renewal(proof,observe(21,stamp),now);
+      assert.ok(first.sample);
+      const due={...proof,reset:first.reset};
+      const next=(weekly,at,absent)=>renewal(due,observe(weekly,at,absent),due.reset,first.sample);
+      assert.deepEqual(next(22,"2026-12-29T17:00:00.113424Z"),{ready:true});
+      assert.deepEqual(next(99,stamp),{ready:true});
+      const outside=engine==="claude" ? 60_001 : 61_000;
+      for (const delta of [-60_000,60_000,-outside,outside]) {
+        const shifted=new Date(Date.parse(stamp)+delta).toISOString();
+        assert.equal(!!next(21,shifted).ready,Math.abs(delta)===60_000);
+      }
+      assert.equal(next(100,stamp),null);
+      assert.equal(next(21,stamp,!missing).reset,due.reset+60_000);
+    });
+  }
+
   test(engine+" waits for the next native due time and rejects stale siblings",()=>{
     const account={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro",type:"chatgpt",planType:"plus"};
     const proof={identity:accountKey(engine,account),marker:"original",window:"five_hour",reset:reset*1000,session};
@@ -398,6 +433,26 @@ for(const engine of ["claude","codex"]){
     }
   });
 }
+
+test("Claude matches every sibling reset by name across reordered model windows",()=>{
+  const account={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro"};
+  const now=reset*1000;
+  const proof={identity:accountKey("claude",account),marker:"original",window:"five_hour",reset:now,session};
+  const model=(display_name,offset)=>({display_name,utilization:20,resets_at:new Date(now+offset).toISOString()});
+  const observe=model_scoped=>({identity:proof.identity,marker:proof.marker,reading:claudeWindows(account,{
+    subscription_type:"pro",rate_limits_available:true,rate_limits:{model_scoped},
+  },proof.window)});
+  const first=renewal(proof,observe([model("a",600_000),model("b",900_000)]),now);
+  const next=windows=>renewal({...proof,reset:first.reset},observe(windows),first.reset,first.sample);
+  assert.deepEqual(next([model("b",960_000),model("a",540_000)]),{ready:true});
+  for (const changed of [
+    [model("a",600_000)],
+    [model("a",600_000),model("c",900_000)],
+    [model("a",600_000),model("b",960_001)],
+    [model("a",900_000),model("b",600_000)],
+    [model("a",600_000),{display_name:"b",utilization:0,resets_at:null}],
+  ]) assert.equal(next(changed).reset,first.reset+60_000);
+});
 
 test("only a verified plan may retry an idle bucket, and a provider denial never authorizes a call",()=>{
   const claude={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro"};
