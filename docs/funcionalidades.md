@@ -44,6 +44,7 @@ scheme and effective port. Another service on the same hostname does not inherit
   place so the Web can show the configured stop reason without pausing the queue.
   Since 1.50.3 a plan pause requires a rejected Claude plan window or explicit
   Codex plan evidence for that turn. Billing errors keep their original detail.
+  Since 1.50.4 each runner reports only the first provider retry per turn.
 
 - The app shares ShvIA Web's interface and adds native integration. **Local Code** runs anna,
   Claude Code or Codex beside an authorized folder. **Remote Code** runs through the Web's

@@ -15,6 +15,11 @@
   macOS the services of this machine on `127.0.0.1` stay open.
 - `prova:isolamento` measures it with the real runner and SDK, on a Mac (`claude-sandbox.yml`) and on Linux.
 
+## 1.50.4 - Show one provider retry warning per Code turn
+
+Claude and Codex show the first retry warning in each turn. Later attempts
+keep running silently. Other warnings and the final error still appear.
+
 ## 1.50.3 - Require a confirmed plan limit before pausing Code
 
 Claude must name a rejected plan window. Codex must report the plan limit

@@ -499,32 +499,22 @@ function montarPrompt(text, images) {
 }
 
 /**
- * Traduz UMA mensagem do Agent SDK nos eventos do protocolo desta casa
- * (docs/embedding.md). Pura: não emite nada, não lê nem escreve o mundo —
- * devolve `{eventos, estado}` e quem chama despacha.
+ * Translate one SDK message into Code events (docs/embedding.md). Keep this
+ * pure so the runner tests can detect SDK messages that silently lose events.
+ * The session ID lets the next turn resume. Within a turn, sawTextDelta keeps
+ * the full assistant block from repeating streamed text, and retryShown keeps
+ * later attempts from repeating the first warning.
  *
- * ⚠️ POR QUE ELA FOI EXTRAÍDA. Este era o trecho mais perigoso do runner e o
- * único sem prova: quando a forma de um evento do SDK muda, nenhum `case` casa,
- * **nada é emitido e nada falha** — a tela do Modo Code simplesmente emudece, e
- * o turno "termina" sem uma linha. Erro que não erra é a família de defeito que
- * esta casa passou a semana consertando, e aqui ela estava sem nenhuma régua.
- *
- * O estado que atravessa as mensagens é explícito de propósito:
- *  - `sessionId`  → vai no `resume` do turno seguinte; perdê-lo reinicia a
- *                   conversa em silêncio, com o modelo respondendo do zero;
- *  - `sawTextDelta` → o bloco `assistant` traz o texto COMPLETO. Emiti-lo depois
- *                   dos deltas duplicaria a resposta na tela; é fallback, não
- *                   caminho normal.
- *
- * @param {object} message   mensagem do SDK
- * @param {{sessionId: string|undefined, sawTextDelta: boolean, custoDaSessao?: number}} estado
- * @param {string|undefined} modelo  o `--model` da linha de comando (fallback do rótulo)
- * @returns {{eventos: object[], estado: {sessionId: string|undefined, sawTextDelta: boolean, custoDaSessao: number}}}
+ * @param {object} message SDK message
+ * @param {{sessionId: string|undefined, sawTextDelta: boolean, retryShown: boolean, custoDaSessao?: number, interruption?: object|null}} estado
+ * @param {string|undefined} modelo Fallback model name from `--model`
+ * @returns {{eventos: object[], estado: typeof estado}}
  */
 function traduzirMensagem(message, estado, modelo) {
   const eventos = [];
   let sessionId = estado.sessionId;
   let sawTextDelta = estado.sawTextDelta;
+  let retryShown = estado.retryShown ?? false;
   let custoDaSessaoAgora = estado.custoDaSessao ?? 0;
   let interruption = estado.interruption;
   const planWindows = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"];
@@ -546,7 +536,10 @@ function traduzirMensagem(message, estado, modelo) {
     }
     case "system":
       if (message.subtype === "api_retry") {
+        // Every retry clears the previous attempt's limit, even after the warning.
         interruption = null;
+        if (retryShown) break;
+        retryShown = true;
         const limit = message.usage_limit;
         eventos.push({ type: "warn", message: "O provedor está tentando novamente.",
           interruption: reason("provider_retry", limit?.rate_limit_type, limit?.resets_at) });
@@ -662,7 +655,7 @@ function traduzirMensagem(message, estado, modelo) {
     }
   }
 
-  return { eventos, estado: { sessionId, sawTextDelta, custoDaSessao: custoDaSessaoAgora, interruption } };
+  return { eventos, estado: { sessionId, sawTextDelta, retryShown, custoDaSessao: custoDaSessaoAgora, interruption } };
 }
 
 // Whether the turn running now is a PLAN turn (1.9.0). Per turn, never per process: the
@@ -716,9 +709,8 @@ async function runTurn(text, images, plano = false) {
     ...(sessionId ? { resume: sessionId } : {}),
   };
 
-  // O estado atravessa as mensagens do turno: `sessionId` para o `resume` do
-  // turno seguinte, `sawTextDelta` para o fallback de texto do bloco assistant.
-  let estado = { sessionId, sawTextDelta: false, custoDaSessao };
+  // Only the session ID and cumulative cost carry over from the previous turn.
+  let estado = { sessionId, sawTextDelta: false, retryShown: false, custoDaSessao };
   stopsNoTurno = 0; // `iteration` of the stop_request counts within the turn
 
   consultaAtual = query({ prompt: montarPrompt(text, images), options });

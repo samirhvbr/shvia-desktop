@@ -47,12 +47,12 @@ async function* query({ prompt, options }) {
   yield { type: "result", subtype: "success" };
 }
 
-function openClaude(t, level) {
+function openClaude(t, level, sdkQuery = query) {
   const home = mkdtempSync(join(tmpdir(), "claude-approval-"));
   const sdk = join(home, "node_modules", "@anthropic-ai", "claude-agent-sdk");
   mkdirSync(sdk, { recursive: true });
   writeFileSync(join(sdk, "package.json"), JSON.stringify({ type: "module", main: "index.mjs" }));
-  writeFileSync(join(sdk, "index.mjs"), "export " + query.toString());
+  writeFileSync(join(sdk, "index.mjs"), "export " + sdkQuery.toString());
   for (const file of readdirSync(new URL("./", import.meta.url))) {
     if (file.endsWith(".mjs") && !file.endsWith(".test.mjs")) {
       copyFileSync(new URL(file, import.meta.url), join(home, file));
@@ -93,8 +93,24 @@ function openClaude(t, level) {
     await next("usage");
     await next("turn_done");
   }
-  return { send, gate, applied, verdict, done };
+  return { send, next, gate, applied, verdict, done };
 }
+
+test("ten Claude retries produce one warning in each of two turns", { timeout: 10000 }, async t => {
+  const { send, next, done } = openClaude(t, "manual", async function* query() {
+    for (let i = 0; i < 10; i++) {
+      yield { type: "system", subtype: "api_retry", usage_limit: { rate_limit_type: "five_hour", resets_at: 1800000000 + i } };
+    }
+    yield { type: "result", subtype: "success" };
+  });
+  for (const text of ["first", "second"]) {
+    send({ type: "user", text });
+    assert.deepEqual((await next("warn")).interruption, {
+      kind: "provider_retry", engine: "claude", window: "five_hour", resets_at: new Date(1800000000000).toISOString(),
+    });
+    await done();
+  }
+});
 
 test("live approval changes the next tool in both directions and leaves open cards pending", { timeout: 10000 }, async t => {
   const { send, gate, applied, verdict, done } = openClaude(t, "auto");

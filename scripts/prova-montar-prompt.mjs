@@ -54,7 +54,7 @@ if (!t) {
   process.exit(1);
 }
 const traduzirMensagem = new Function("message", "estado", "modelo", t[1]);
-const traduzir = (msg, est = { sessionId: undefined, sawTextDelta: false, custoDaSessao: 0 }) =>
+const traduzir = (msg, est = { sessionId: undefined, sawTextDelta: false, retryShown: false, custoDaSessao: 0 }) =>
   traduzirMensagem(msg, est, "opus");
 
 const falhas = [];
@@ -172,7 +172,7 @@ conferir("…e o turno depois dele custa a diferença certa, não a história in
 // sessão atravessa o turno e volta, o orçamento do turno é o teto SOBRE o custo da sessão, e o teto de
 // iterações da Run não vira `maxTurns` do SDK.
 conferir("runTurn leva o custo da sessão de um turno ao outro (entra no estado e volta dele)",
-  /let estado = \{ sessionId, sawTextDelta: false, custoDaSessao \};/.test(fonte) && /custoDaSessao = estado\.custoDaSessao;/.test(fonte), null);
+  /let estado = \{ sessionId, sawTextDelta: false, retryShown: false, custoDaSessao \};/.test(fonte) && /custoDaSessao = estado\.custoDaSessao;/.test(fonte), null);
 conferir("o orçamento do SDK é o teto sobre o custo da sessão (orcamentoDoTurno), não o teto cru",
   /const orcamento = orcamentoDoTurno\(RUN\.maxBudgetUsd, custoDaSessao\);/.test(fonte) && /maxBudgetUsd: orcamento \}/.test(fonte) && !/maxBudgetUsd: RUN\.maxBudgetUsd/.test(fonte), null);
 conferir("o teto de iterações da Run NÃO entra nas opções do SDK como maxTurns",
@@ -247,6 +247,7 @@ for (const [label, messages] of [
   ["subagent failure", [refusal("five_hour"), { ...throttle, parent_tool_use_id: "child" }]],
   ["recovered request", [refusal("five_hour"), { type: "assistant" }, throttle]],
   ["retry", [refusal("five_hour"), { type: "system", subtype: "api_retry" }, throttle]],
+  ["a repeated retry", [{ type: "system", subtype: "api_retry" }, refusal("five_hour"), { type: "system", subtype: "api_retry" }, throttle]],
 ]) {
   const failure = failedClaudeTurn(...messages);
   conferir(`Claude preserves the provider error for ${label}`,

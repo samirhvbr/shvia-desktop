@@ -285,6 +285,7 @@ let avisarTurno = null;
 // of output and a clean exit code — a failure that looks like success.
 let fimDoTurno = null;
 let turnRateLimits = null;
+let retryShown = false;
 let stdinFechado = false;
 const fila = [];
 
@@ -339,6 +340,7 @@ async function rodarTurno(texto, plano = false) {
     if (!tid) return;
     emit({ type: "model", model: MODEL || "codex", server: "chatgpt" });
     turnRateLimits = null;
+    retryShown = false;
     const acabou = new Promise((resolve) => { fimDoTurno = resolve; });
     // A PLAN turn runs read-only, and the next one gets the thread's own policy back.
     const sandboxPolicy = sandboxDoTurno({ plano, anteriorFoiPlano: ultimoFoiPlano, politicaDaThread, externo: !!EXTERNO_FORA });
@@ -453,7 +455,8 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
   const terminal = msg.method === "turn/completed" || msg.method === "turn/failed";
   const turnId = msg.params?.turnId ?? msg.params?.turn?.id;
   const limits = turnRateLimits;
-  if (msg.method === "error" && msg.params?.willRetry) turnRateLimits = null;
+  const retry = msg.method === "error" && msg.params?.willRetry === true;
+  if (retry) turnRateLimits = null;
   if (msg.method === "error" || terminal) {
     // A late completion can arrive while the next turn/start is pending.
     if (fimDoTurno && !turnoAtual) await turnoIdentificado;
@@ -461,6 +464,10 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
       || (msg.params?.threadId && threadId && msg.params.threadId !== threadId)) return;
   }
   if (terminal && !fimDoTurno) return;
+  if (retry) {
+    if (!fimDoTurno || retryShown) return;
+    retryShown = true;
+  }
   const current = fimDoTurno && turnId && turnId === turnoAtual && msg.params?.threadId === threadId;
   const evento = traduzirNotificacao(msg, current ? limits : null);
   if (evento) emit(evento);

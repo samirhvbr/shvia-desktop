@@ -4,7 +4,8 @@ Local validation on 2026-12-30 (version 1.54.0) covers the sandbox around what t
 a real Mac with a real account; the page telling the runner that the level is Full (it sends `auto`); labels of its own for the new cards
 (`outside_sandbox`, `sandbox_network`), which today show as commands; and Linux through `anna`'s isolation instead of the SDK's.
 
-> Local development, 2026-12-30 (version 1.50.3). Changes skips optional Git locks
+> Local development, 2026-12-30 (version 1.50.4). Claude and Codex show one
+> provider retry warning per turn. Changes skips optional Git locks
 > and reports partial lists above 1,000 files or 256 KiB. The activity summary uses the
 > window's verified account and still needs installed WebView tests.
 > Local runners require explicit plan evidence to pause the queue.
