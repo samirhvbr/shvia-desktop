@@ -541,7 +541,11 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
   the current HEAD in `revision` if two checks around the read agree. An unborn branch,
   failed check or concurrent checkout leaves it null. A working-tree patch still compares
   against the index, a staged patch against HEAD. The Web checks the patch and its side as
-  well as the commit. The read does not create a commit or acquire a working-tree lock.
+  well as the commit. Since `1.50.2`, `gitStatus` runs with `--no-optional-locks` to skip
+  the background index refresh. Desktop reads up to 256 KiB of status data plus one byte
+  to detect overflow, and returns at most 1,000 complete entries. A partial path, incomplete
+  rename, non-UTF-8 path or omitted entry sets `truncated: true`. Git may still need to
+  walk the whole directory before returning output.
 - 🔒 **Authorised-folder fence** (`1.4.0`, finding F-12): `gitStatus`, `listTree`, `gitDiff`,
   `readFile` and `spawn` only reach paths the user picked through the **native dialog**. Before
   this, the bridge reached any path the process could.

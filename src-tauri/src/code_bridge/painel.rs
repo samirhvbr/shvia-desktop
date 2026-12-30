@@ -52,7 +52,114 @@ mod tests_leitura_com_teto {
 
 #[cfg(test)]
 mod tests_git_diff {
-    use super::{git_diff, git_status, parse_git_status, GIT_DIFF_MAX};
+    use super::{git_diff, git_status, parse_git_status, status_output, GIT_DIFF_MAX, STATUS_BYTES, STATUS_FILES};
+
+    #[test]
+    fn status_does_not_refresh_the_index() {
+        let dir = repo_temporario("status-index").expect("this test needs git");
+        let index = dir.join(".git/index");
+        let before = std::fs::read(&index).unwrap();
+        // A plain status would take index.lock to save the new timestamp, even on a clean tree.
+        let file = std::fs::File::options().write(true).open(dir.join("a.txt")).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(946_684_800)).unwrap();
+        drop(file);
+        let status = git_status(&dir.to_string_lossy());
+        let after = std::fs::read(&index).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(status["truncated"], false);
+        assert!(status["files"].as_array().unwrap().is_empty());
+        assert!(after == before, "the Changes panel wrote the Git index");
+    }
+
+    #[test]
+    fn status_marks_only_overflow_as_partial() {
+        let dir = repo_temporario("status-cap").expect("this test needs git");
+        for i in 0..STATUS_FILES {
+            std::fs::write(dir.join(format!("file-{i:04}")), "").unwrap();
+        }
+        let full = git_status(&dir.to_string_lossy());
+        std::fs::write(dir.join("last"), "").unwrap();
+        let partial = git_status(&dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(full["files"].as_array().unwrap().len(), STATUS_FILES);
+        assert_eq!(full["truncated"], false);
+        assert_eq!(partial["truncated"], true);
+        assert_eq!(partial["files"], full["files"]);
+    }
+
+    #[test]
+    fn status_never_publishes_a_partial_path_or_rename() {
+        for tail in ["?? half", "R  new\0old", "C  new\0"] {
+            let status = parse_git_status(format!("## main\0?? two\nlines\0{tail}").as_bytes());
+            assert_eq!(status["truncated"], true, "{tail:?}");
+            assert_eq!(status["files"], serde_json::json!([{"status":"??","path":"two\nlines"}]));
+        }
+        let status = parse_git_status(b"## main\0R  bad-\xff\0?? old\0 M good\0");
+        assert_eq!(status["truncated"], true);
+        assert_eq!(status["files"], serde_json::json!([{"status":"M","path":"good"}]));
+    }
+
+    #[test]
+    fn status_detects_an_extra_byte_even_after_a_complete_record() {
+        let mut bytes = b"?? ".to_vec();
+        bytes.resize(STATUS_BYTES - 1, b'a');
+        bytes.push(0);
+        let exact = parse_git_status(&bytes);
+        assert_eq!(exact["truncated"], false);
+        bytes.push(b'?');
+        let partial = parse_git_status(&bytes);
+        assert_eq!(partial["truncated"], true);
+        assert_eq!(partial["files"], exact["files"]);
+    }
+
+    #[test]
+    fn status_limits_the_pipe_even_before_building_the_file_list() {
+        // Use Git as a producer of a large, predictable stream without creating thousands of files.
+        let dir = repo_temporario("status-pipe").expect("this test needs git");
+        std::fs::write(dir.join("a.txt"), vec![b'a'; 8 * STATUS_BYTES]).unwrap();
+        let mut command = crate::processo::comando("git");
+        command.current_dir(&dir).args(["hash-object", "-w", "a.txt"]);
+        let oid = String::from_utf8(command.output().unwrap().stdout).unwrap();
+        let mut show = crate::processo::comando("git");
+        show.current_dir(&dir).args(["cat-file", "blob", oid.trim()]);
+        let bytes = status_output(show, super::PRAZO_GIT).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(bytes.len(), STATUS_BYTES + 1);
+        let status = parse_git_status(&bytes);
+        assert_eq!(status["truncated"], true);
+        assert!(status["files"].as_array().unwrap().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_reaps_a_stalled_process_even_after_eof() {
+        use std::time::{Duration, Instant};
+        let dir = repo_temporario("status-timeout").expect("this test needs git");
+        for stdout in ["", "exec 1>&-;"] {
+            let mut command = crate::processo::comando("sh");
+            command.current_dir(&dir).args(["-c", &format!("echo $$ > pid; {stdout} exec sleep 10")]);
+            let start = Instant::now();
+            assert!(status_output(command, Duration::from_millis(300)).is_none());
+            assert!(start.elapsed() < Duration::from_secs(5));
+            let pid = std::fs::read_to_string(dir.join("pid")).unwrap().trim().parse().unwrap();
+            assert!(!super::processo_em_execucao(pid));
+            std::fs::remove_file(dir.join("pid")).unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn status_skips_an_unrepresentable_path_instead_of_listing_a_different_file() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = repo_temporario("status-bytes").expect("this test needs git");
+        std::fs::write(dir.join(std::ffi::OsStr::from_bytes(b"bad-\xff")), "").unwrap();
+        std::fs::write(dir.join("good"), "").unwrap();
+        let status = git_status(&dir.to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(status["truncated"], true);
+        assert_eq!(status["files"], serde_json::json!([{"status":"??","path":"good"}]));
+    }
 
     /// The `-z` format, entry by entry — including the rename, whose second field is the
     /// OLD path and must not become a file of its own.
@@ -60,7 +167,7 @@ mod tests_git_diff {
     fn status_z_traz_nomes_crus_e_renomeacao_vira_uma_entrada() {
         let saida = "## master...origin/master [ahead 1]\0 M a b.txt\0 M a\u{e7}\u{e3}o.txt\0\
                      RM novo nome.txt\0velho.txt\0?? n\u{e3}o rastreado.txt\0";
-        let v = parse_git_status(saida);
+        let v = parse_git_status(saida.as_bytes());
         assert_eq!(v["branch"], "master");
         assert_eq!(v["truncated"], false);
         let arquivos: Vec<(String, String)> = v["files"]
@@ -449,6 +556,45 @@ mod tests_read_file {
     }
 }
 
+const STATUS_BYTES: usize = 256 * 1024;
+const STATUS_FILES: usize = 1_000;
+
+// Read one extra byte to distinguish an exact fit from missing data. The general
+// command helper collects both streams in full before returning to the caller.
+fn status_output(mut command: Command, timeout: std::time::Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = iniciar(&mut command).ok()?;
+    let deadline = std::time::Instant::now() + timeout;
+    let stdout = child.stdout.take().expect("stdout piped");
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let result = stdout.take((STATUS_BYTES + 1) as u64).read_to_end(&mut bytes);
+        let _ = send.send(result.map(|_| bytes));
+    });
+    let Ok(Ok(bytes)) = receive.recv_timeout(deadline.saturating_duration_since(std::time::Instant::now())) else {
+        encerrar(&mut child, None);
+        return None;
+    };
+    if bytes.len() > STATUS_BYTES {
+        // Closing the pipe may have interrupted Git. Keep only the complete records we have.
+        encerrar(&mut child, None);
+        return Some(bytes);
+    }
+    // EOF alone does not confirm success. Git must also exit before the original deadline.
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success().then_some(bytes),
+            Ok(None) if std::time::Instant::now() < deadline => std::thread::sleep(std::time::Duration::from_millis(10)),
+            _ => {
+                encerrar(&mut child, None);
+                return None;
+            }
+        }
+    }
+}
+
 pub(super) fn git_status(path: &str) -> serde_json::Value {
     if path.is_empty() {
         return serde_json::json!({ "repo": false });
@@ -462,17 +608,11 @@ pub(super) fn git_status(path: &str) -> serde_json::Value {
     // repository listed every changed file of the whole repository. The paths stay relative to the repository's
     // top, as porcelain always gives them, and that is what `git_diff` takes.
     let mut st = crate::processo::comando("git");
-    st.args(["-C", path, "status", "--porcelain=v1", "--untracked-files=all", "-z", "-b", "--", "."]);
-    match saida_com_prazo(st, PRAZO_GIT) {
-        Ok(o) if o.status.success() => match std::str::from_utf8(&o.stdout) {
-            Ok(text) => parse_git_status(text),
-            Err(_) => {
-                let mut result = parse_git_status(&String::from_utf8_lossy(&o.stdout));
-                result["truncated"] = serde_json::Value::Bool(true);
-                result
-            }
-        },
-        _ => serde_json::json!({ "repo": false }), // não é repo git
+    // Background refresh must leave the index available for an interactive Git command.
+    st.args(["--no-optional-locks", "-C", path, "status", "--porcelain=v1", "--untracked-files=all", "-z", "-b", "--", "."]);
+    match status_output(st, PRAZO_GIT) {
+        Some(bytes) => parse_git_status(&bytes),
+        None => serde_json::json!({ "repo": false }),
     }
 }
 
@@ -481,27 +621,43 @@ pub(super) fn git_status(path: &str) -> serde_json::Value {
 /// A rename or copy is TWO entries — `RM new\0old\0` — and the second (the old path) is
 /// not a file of its own: it is skipped, and the entry keeps the NEW path, which is the
 /// one `gitDiff` can open.
-pub(super) fn parse_git_status(text: &str) -> serde_json::Value {
+fn parse_git_status(bytes: &[u8]) -> serde_json::Value {
     let mut branch = String::new();
     let mut files = Vec::new();
-    let mut campos = text.split('\0');
-    while let Some(campo) = campos.next() {
-        if let Some(rest) = campo.strip_prefix("## ") {
+    let mut truncated = bytes.len() > STATUS_BYTES;
+    let mut fields = bytes[..bytes.len().min(STATUS_BYTES)].split_inclusive(|&byte| byte == 0);
+    while let Some(field) = fields.next() {
+        if files.len() == STATUS_FILES || !field.ends_with(&[0]) {
+            truncated = true;
+            break;
+        }
+        // Consume a rename pair before decoding. An invalid new name must never
+        // turn the old name into another status record.
+        if field.get(..2).is_some_and(|xy| xy.contains(&b'R') || xy.contains(&b'C'))
+            && !fields.next().is_some_and(|old| old.len() > 1 && old.ends_with(&[0]))
+        {
+            truncated = true;
+            break;
+        }
+        let Ok(entry) = std::str::from_utf8(&field[..field.len() - 1]) else {
+            truncated = true;
+            continue;
+        };
+        if let Some(rest) = entry.strip_prefix("## ") {
             branch = rest.split("...").next().unwrap_or("").split(' ').next().unwrap_or("").to_string();
             continue;
         }
-        let (Some(status), Some(path)) = (campo.get(..2), campo.get(3..)) else {
+        let (Some(status), Some(path)) = (entry.get(..2), entry.get(3..)) else {
+            truncated = true;
             continue;
         };
         if path.is_empty() {
+            truncated = true;
             continue;
-        }
-        if status.contains('R') || status.contains('C') {
-            campos.next();
         }
         files.push(serde_json::json!({ "status": status.trim(), "path": path }));
     }
-    serde_json::json!({ "repo": true, "branch": branch, "files": files, "truncated": false })
+    serde_json::json!({ "repo": true, "branch": branch, "files": files, "truncated": truncated })
 }
 
 fn review_head(root: &str) -> Option<String> {

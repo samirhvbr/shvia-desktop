@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.50.2 - Bound the Changes panel read without taking Git's optional index lock
+
+Refreshing Changes leaves the index available for commands such as `git add`.
+Desktop reads up to 256 KiB of status records and shows up to 1,000 files.
+It reports partial coverage when either limit cuts the list or a path cannot
+be represented. A cut rename cannot appear as two files.
+
 ## 1.50.1 - Keep a Run spending cap separate from a subscription limit
 
 Claude reports the final cost, the spending warning and the end of the turn.
