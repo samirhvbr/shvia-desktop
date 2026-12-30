@@ -3,8 +3,9 @@
 ## 1.54.0 - What the Claude engine runs with no card is isolated from the person's files (macOS)
 
 - **At Auto, a test, a build or a script ran with the person's keys, files and network.** It now runs in the Agent SDK's sandbox: it writes only in the
-  project and in a temporary folder, does not read SSH keys and other logins, does not change `.git`, the hooks or the files that instruct an agent, and
-  has no network. `git`, `gh`, `docker ps` and what else does only what its line says run as before, and so does what a card approved, and all of Full.
+  project and in a temporary folder of its own, does not read SSH keys and other logins, does not change `.git`, the hooks or the files that instruct an
+  agent, and has no network. So does what puts in the project files that the line does not name (`tar x`, `unzip`, `cp -R`). `git`, `gh`, `docker ps` and what
+  else does only what its line says run as before, and so does what a card approved, and all of Full.
 - **New cards at Auto**, which the page never answers by itself: to run a program outside, after it failed in there; to open an address
   (`registry.npmjs.org`); both good until the session ends. And for a `git add` that would take another repository lying in the project.
 - Swift, Xcode and the simulator do not work in there. They are asked about before the attempt, once for the session.

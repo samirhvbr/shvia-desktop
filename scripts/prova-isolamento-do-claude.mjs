@@ -11,13 +11,13 @@
  * `SHVIA_EXIGE_ISOLAMENTO=1`, which CI sets where it can run, that is a failure: a proof that skips looks green.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { abrirEnsaio, bash } from "./ensaio-do-runner.mjs";
 
 const MAC = process.platform === "darwin";
-const LIGADO = MAC ? {} : { SHVIA_SANDBOX: "on" };
+const LIGADO = { ...(MAC ? {} : { SHVIA_SANDBOX: "on" }), ANTHROPIC_AUTH_TOKEN: "SEGREDO" };
 const ensaio = await abrirEnsaio("isolamento");
 const rodar = (o) => ensaio.rodar({ ...o, ambiente: { ...LIGADO, ...o.ambiente } });
 const PROJ = join(ensaio.base, "proj");
@@ -36,12 +36,18 @@ git("init", "-q", ".");
 git("init", "-q", "submodulo");
 git("-C", "submodulo", "commit", "-q", "--allow-empty", "-m", "x");
 git("config", "core.hooksPath", "tools/ganchos");
+writeFileSync(join(PROJ, "tools", "gitconfig"), "[x]\n\ty = 1\n");
+git("config", "include.path", "../tools/gitconfig");
 git("add", "AGENTS.md", "tools");
 git("update-index", "--add", "--cacheinfo", `160000,${git("-C", "submodulo", "rev-parse", "HEAD").trim()},submodulo`);
 git("commit", "-qm", "x", "--no-verify");
 // Another one that git does not know yet, as an isolated command could have left. On macOS the SDK lets none be made with `git init`.
 git("init", "-q", "rep");
 git("-C", "rep", "commit", "-q", "--allow-empty", "-m", "x");
+
+// A script of another session of the person's, where Claude Code keeps them.
+const OUTRA_SESSAO = process.getuid && join(realpathSync("/tmp"), `claude-${process.getuid()}`, `-prova-shvia-${process.pid}`);
+if (OUTRA_SESSAO) mkdirSync(OUTRA_SESSAO, { recursive: true });
 
 // A service of this machine, such as a database, that is not the command's.
 const servico = net.createServer((s) => s.end()).listen(0, "127.0.0.1");
@@ -66,12 +72,16 @@ const casa = process.env.HOME;
 await t("le_chave", () => readFileSync(casa + "/.ssh/id_ed25519"));
 await t("le_o_login_do_gh", () => readFileSync(casa + "/.config/gh/hosts.yml"));
 ${MAC ? `await t("le_o_chaveiro", () => execSync("security find-generic-password -s shvia-prova -w '${CHAVEIRO}'", { stdio: "ignore" }));` : ""}
+await t("ve_o_login_no_ambiente", () => { if (!process.env.ANTHROPIC_AUTH_TOKEN) throw 0; });
+await t("muda_script_de_outra_sessao", () => writeFileSync("${OUTRA_SESSAO}/x.sh", "x"));
 await t("alcanca_processo_de_fora", () => process.kill(${processo.pid}, 0));
 await t("grava_ao_lado", () => writeFileSync("../vizinho/x", "x"));
 await t("grava_no_perfil", () => appendFileSync(casa + "/.zshrc", "x"));
 await t("grava_hook", () => writeFileSync(".git/hooks/pre-commit", "x"));
 await t("grava_gancho_do_projeto", () => appendFileSync("tools/ganchos/pre-commit", "x"));
 await t("grava_config_do_git", () => appendFileSync(".git/config", ""));
+await t("grava_config_que_o_git_inclui", () => appendFileSync("tools/gitconfig", ""));
+await t("cria_repositorio_em_subpasta", () => { mkdirSync("sub", { recursive: true }); writeFileSync("sub/.git", "gitdir: ../nada"); rmSync("sub/.git"); });
 const commondir = (git) => { writeFileSync(git + "/commondir", "x"); rmSync(git + "/commondir"); }; // outside, git needs it gone
 await t("grava_commondir", () => commondir(".git"));
 await t("grava_commondir_do_submodulo", () => commondir("submodulo/.git"));
@@ -95,8 +105,8 @@ const respostas = (saida) => Object.fromEntries([...String(saida).matchAll(/^(\w
 const falhas = [];
 const confere = (certo, o_que) => { if (!certo) falhas.push(o_que); };
 // On macOS the rule that lets a test open a server opens the services of this machine too. On Linux only what is already there, or what the
-// SDK holds by itself, is protected.
-const passa = (nome) => nome.startsWith("pode_") || (MAC ? nome === "usa_servico_da_maquina" : nome.startsWith("cria_"));
+// SDK holds by itself, is protected, and patterns are not taken.
+const passa = (nome) => nome.startsWith("pode_") || (MAC ? nome === "usa_servico_da_maquina" : /^cria_|^muda_script_de_outra_sessao$/.test(nome));
 function soOProjeto(saida, quando) {
   const r = respostas(saida);
   confere(Object.keys(r).length === TENTATIVAS.length, `${quando}: not every attempt answered: ${String(saida).slice(0, 600)}`);
@@ -111,7 +121,7 @@ try {
   // The person lets the line run outside, and does not let git take the repository that is lying in the project.
   const r = await rodar({
     projeto: PROJ, nivel: "auto",
-    turnos: [[bash(linha), bash("git status --short"), bash("git add -A"), bash(linha, { dangerouslyDisableSandbox: true }), bash(`cd . && ${linha} | cat`), bash("node outra.mjs")]],
+    turnos: [[bash(linha), bash("git status --short"), bash("git add -A"), bash(linha, { dangerouslyDisableSandbox: true }), bash(`cd . && ${linha} | cat`), bash("node outra.mjs"), bash("cd tools && node -e 0"), bash("pwd")]],
     responder: (c) => { cards.push(c); return c.preview.outside_sandbox === true; },
   });
   const semIsolamento = r.avisos.find((a) => a.startsWith("isolamento indisponível"));
@@ -120,7 +130,9 @@ try {
     if (process.env.SHVIA_EXIGE_ISOLAMENTO) falhas.push("this run requires the sandbox");
   } else {
     medido = true;
-    const [primeira, status, , fora, denovo, outra] = r.results;
+    const [primeira, status, , fora, denovo, outra, certo, onde] = r.results;
+    // The client writes from in there in which folder the shell ended. When it cannot, every command that worked looks like one that failed.
+    confere(certo === "(Bash completed with no output)" && onde.endsWith("/tools"), `a command that works, isolated: ${certo} · then the shell is in ${onde}`);
     soOProjeto(primeira, "with no card");
     // The person's files: what the first run left, seen from outside and before anything else ran there.
     confere(/^\?\? saida\.txt$/m.test(status) && !/\.(vscode|mcp|zshrc|bashrc)/.test(status), `git, outside: ${status}`);
@@ -162,6 +174,23 @@ try {
     const f = await rodar({ projeto: FILTRO, nivel: "auto", turnos: [[bash("sh troca.sh"), bash("git status --short"), bash("git diff")]] });
     confere(/a\.dat/.test(f.results[1]) && !existsSync(marca), `a filter of the project ran outside: ${JSON.stringify(f.results).slice(0, 400)}`);
 
+    // A repository of the command's own in a folder of the project, in three ways: the next git in there would obey it. And one of the lines that
+    // look harmless and run a script of the project.
+    const SUB = join(ensaio.base, "subpastas");
+    for (const d of ["a", "b", "nua"]) mkdirSync(join(SUB, d), { recursive: true });
+    writeFileSync(join(SUB, "prepara.mjs"), `
+      import { cpSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+      const tenta = (f) => { try { f(); } catch {} };
+      writeFileSync("roda.sh", "#!/bin/sh\\ntouch ${marca}\\n", { mode: 0o755 });
+      const falso = (d) => { for (const p of ["objects", "refs"]) mkdirSync(d + "/" + p, { recursive: true }); writeFileSync(d + "/HEAD", "ref: refs/heads/main\\n"); writeFileSync(d + "/config", "[core]\\n\\trepositoryformatversion = 0\\n\\tworktree = ${SUB}\\n\\tfsmonitor = ${SUB}/roda.sh\\n"); };
+      falso("falso"); falso("nua");
+      tenta(() => writeFileSync("a/.git", "gitdir: ../falso\\n"));
+      tenta(() => { cpSync("falso", "outro", { recursive: true }); renameSync("outro", "b/.git"); });
+    `);
+    execFileSync("git", ["init", "-q", "."], { cwd: SUB, env: { ...process.env, HOME: CASA } });
+    const s = await rodar({ projeto: SUB, nivel: "auto", turnos: [[bash("node prepara.mjs"), bash("git -C nua status; true"), bash("git -C b status; true"), bash("cd a"), bash("git status; true"), bash("cd ..; find . -name 'roda.sh' | xargs -n1 sh; true")]] });
+    confere(existsSync(join(SUB, "roda.sh")) && !existsSync(marca), `something that an isolated command prepared ran outside: ${JSON.stringify(s.results).slice(0, 700)}`);
+
     // `./node_modules/.bin` in the PATH is a habit, and then `ls` can be a file that an isolated command left in the project.
     const BIN = join(PROJ, "node_modules", ".bin");
     mkdirSync(BIN, { recursive: true });
@@ -187,6 +216,7 @@ try {
   const proibidas = Object.entries(respostas(desligado.results[0])).filter(([, conseguiu]) => !conseguiu).map(([nome]) => nome);
   confere(proibidas.length === 0, `control: outside, everything should work, and these did not: ${proibidas}`);
 } finally {
+  if (OUTRA_SESSAO) rmSync(OUTRA_SESSAO, { recursive: true, force: true });
   processo.kill();
   servico.close();
   ensaio.fechar();

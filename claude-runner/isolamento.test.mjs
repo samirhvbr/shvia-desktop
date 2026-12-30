@@ -11,6 +11,8 @@ test("a line that runs code nobody has read is told from one that does what it s
     "source .venv/bin/activate && pytest", "for f in *.js; do node $f; done", "if true; then make; fi", "nohup ./server &", "FOO=1 cargo test",
     "/usr/bin/python3 x.py", "node_modules/.bin/rg x", "um-programa-que-ninguem-conhece", "sudo ./x", "git status; npm test",
     "git bisect run npm test", 'git submodule foreach "npm i"', 'git rebase --exec "npm test" main', "awk -f x.awk a", "sed -i -f x.sed a",
+    "find s -name '*.sh' | xargs -n1 sh", "parallel < lista", "brew bundle", "brew install ./x.rb", "open run.command", "open -a Terminal x.sh",
+    "launchctl load x.plist", "sudo dpkg -i ./x.deb", "tar xzf d.tgz", "tar -C out -xf d.tar", "unzip d.zip", "cp -R dist/. .", "git apply x.patch",
     "PATH=./bin:$PATH git status", 'export PATH="$PWD/node_modules/.bin:$PATH"; ls', "PATH=/projeto/bin ls",
   ];
   const doSistema = [
@@ -18,7 +20,8 @@ test("a line that runs code nobody has read is told from one that does what it s
     "docker compose ps", "for f in *.js; do echo $f; done", "find . -name x", 'find . -name "*.txt" -exec wc -l {} +', "xargs -I{} grep x {}",
     "sed -i s/a/b/ f", 'bash -c "ls | wc -l"', "[ -f x ] && echo y", "sudo -u root systemctl status x", "source ~/.nvm/nvm.sh", "command -v node",
     "ps aux | grep node", "while read l; do echo $l; done < f", "/usr/bin/git log", "X=1; echo $X", "awk -F: '{print $1}' a", "sed -n 1,5p a",
-    'export PATH="$HOME/.nvm/versions/node/v22/bin:$PATH"; gh pr view 1',
+    'export PATH="$HOME/.nvm/versions/node/v22/bin:$PATH"; gh pr view 1', "open https://x.dev/a", 'open -a "Google Chrome" index.html', "open .",
+    "brew install jq", "brew services list", "launchctl list", "tar tzf d.tgz", "tar -czf d.tgz dist", "cp a b", "find . -name x | xargs rm",
   ];
   assert.deepEqual(codigo.filter((l) => !rodaCodigo(l, "/projeto").length), [], "these run code");
   assert.deepEqual(doSistema.filter((l) => rodaCodigo(l, "/projeto").length), [], "these do what they say");

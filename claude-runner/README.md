@@ -111,16 +111,17 @@ it with no card, the person gets one, with `policy: "always"`.
 At `auto` a test, a build or a script runs with no card, and it does what the project and its dependencies say. On macOS it now runs in the
 Agent SDK's sandbox. Why, and what was measured: [ADR-056](../docs/decisoes.md#adr-056--what-the-claude-engine-runs-with-no-card-is-isolated-macos).
 
-**What goes in.** Only the lines that run code nobody has read: `npm test`, `node x.js`, `make`, `./run.sh`, a program that is not known
-(`rodaCodigo` in `isolamento.mjs`). `git`, `gh`, `docker ps` or `sed` do what the line says, and run as before. So does what the person approved in
-a card, and everything in Full.
+**What goes in.** The lines that run code nobody has read: `npm test`, `node x.js`, `make`, `./run.sh`, `xargs sh`, a program that is not known
+(`rodaCodigo` in `isolamento.mjs`). And the ones that put in the project files that the line does not name, such as `tar x`, `unzip`, `cp -R` and
+`git apply`: one of those files may be a git hook. `git`, `gh`, `docker ps` or `sed` do what the line says, and run as before. So does what the
+person approved in a card, and everything in Full.
 
 **What is closed in there.**
 
 | | |
 |---|---|
-| Writing | Only the project and a temporary folder. In the project not `.git`, the git hooks, nor the files that run code later or instruct an agent (`.vscode/`, `.mcp.json`, `AGENTS.md`…) |
-| Reading | SSH and cloud keys and Claude's own login (the SDK's list), and other logins such as `gh`, `.netrc`, Docker, browsers and the macOS login keychain (`LOGINS`). The rest of the home folder can be read |
+| Writing | Only the project and a temporary folder of the project's own (`/tmp/shvia-isolado-<uid>/…`, kept for the caches). In the project not a `.git`, the git hooks, a file that git reads its settings from, nor the files that run code later or instruct an agent (`.vscode/`, `.mcp.json`, `AGENTS.md`…) |
+| Reading | Not SSH and cloud keys and Claude's own login (the SDK's list), and other logins such as `gh`, `.netrc`, Docker, browsers and the macOS login keychain (`LOGINS`), nor a login of Claude's in the environment. The rest of the home folder can be read |
 | Network | Closed. Each address is a question, and the answer is good until the session ends. On macOS the services of this machine (`127.0.0.1`) are open: the system's rule that lets a test open a server opens them too |
 
 **New cards at `auto`.** All have `policy: "always"`, so the page never answers them by itself, except in Full.
@@ -131,10 +132,14 @@ a card, and everything in Full.
 - For an address: scope `SandboxNetworkAccess`, `preview.sandbox_network: true`, `preview.command: "rede: registry.npmjs.org"`. A no lasts for the turn.
 - For `git add` of another repository that is lying in the project: git obeys it from then on, and an isolated command may have left it there.
 
+While it is on, everything that the runner starts has two settings more: the PATH loses the folders of the project (a `./node_modules/.bin` there could
+be giving the `git` that runs outside), and git does not take a folder for a bare repository unless it is told to (`safe.bareRepository`).
+
 **Turning it off or on.** `SHVIA_SANDBOX=off`, or `sandbox = "off"` in `anna`'s `config.toml`. The same file has `sandbox_write = ["~/folder"]`, for a
 command that writes outside the project. **On Linux it is off until asked for** (`SHVIA_SANDBOX=on` or `sandbox = "on"`, with `bubblewrap` and `socat`
-installed): there the SDK keeps some twenty empty files in the project while a command runs, and git, an editor and other agents see them.
-Windows has none.
+installed): there the SDK keeps some twenty empty files in the project while a command runs, and git, an editor and other agents see them. It also takes no
+patterns there, so an isolated command can write in the temporary folder of the person's other Claude Code sessions, and can leave a `.git` in a
+subfolder; a line with git in that subfolder then runs isolated. Windows has none.
 
 When it is wanted and cannot start, commands run as before and the person gets one `warn`. A line that should be in the sandbox and finds itself
 outside does not run.

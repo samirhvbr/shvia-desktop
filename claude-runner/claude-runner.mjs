@@ -211,8 +211,8 @@ function approvalLevel(level) {
 let APROVACAO = approvalLevel(argOf("--aprovacao"));
 
 const ISOLAMENTO = criarIsolamento({ projeto: PROJECT_DIR });
-// Claude's commands do not look for programs in the project: what runs outside must not find one that an isolated command left there.
-if (ISOLAMENTO.ativo()) process.env.PATH = ISOLAMENTO.path;
+// What runs outside must not find a program, or a repository, that an isolated command left in the project.
+if (ISOLAMENTO.ativo()) Object.assign(process.env, ISOLAMENTO.ambiente);
 // In Full the person has already said yes to everything, and nothing is isolated. The host tells it only through `approval`.
 let cheio = false;
 let isolando = Promise.resolve(false); // whether the turn in flight has the SDK's sandbox on
@@ -340,7 +340,7 @@ async function julgarChamada(input) {
     edicao: EDICAO,
   });
   if (acao === "allow") {
-    return toolName === "Bash" ? soltar(id, toolInput, motivo) : allowDecision(motivo);
+    return toolName === "Bash" ? soltar(id, toolInput, motivo, input.cwd) : allowDecision(motivo);
   }
   if (!(await perguntar(id, toolName, toolInput, motivo, politica))) return denyDecision("Rejeitado pelo usuário.");
   // What a person approved runs as they approved it, and not in the sandbox.
@@ -365,9 +365,9 @@ async function depoisDaFalha({ tool_use_id, error }) {
 }
 
 /** A Bash call that the level released with no card. What runs the project's code goes isolated. */
-async function soltar(id, toolInput, motivo) {
+async function soltar(id, toolInput, motivo, cwd) {
   if (!(await isolando)) return allowDecision(motivo);
-  const { onde, quem } = cheio ? { onde: "fora" } : ISOLAMENTO.destino(toolInput);
+  const { onde, quem } = cheio ? { onde: "fora" } : ISOLAMENTO.destino(toolInput, cwd);
   if (onde === "dentro") {
     isoladas.set(id, toolInput);
     return allowDecision("isolado", { ...toolInput, command: ISOLAMENTO.dentro(toolInput.command), dangerouslyDisableSandbox: false });

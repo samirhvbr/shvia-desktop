@@ -3819,16 +3819,22 @@ brings a sandbox of its own, off by default.
    it. The yes is good until the session ends, for an address or for a program, named by its first two words (`npx playwright`). Not for the exact line, as in
    `anna`: Claude writes the same test in ten ways, and once the code of the project ran outside, asking again for the same program protects nothing.
    Swift, Xcode and the simulator do not work in there (measured), so they are asked about before the attempt, once and together.
-4. **git runs outside, so nothing in there may prepare something for it.** All of `.git` is read-only, submodules and the hooks folder included. A
-   `.git/commondir`, or a repository of the command's own that the agent's next `git add -A` puts in the index, runs code at the next `git status`
-   (both measured): the second one asks. When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
+4. **git runs outside, so nothing in there may prepare something for it.** All of `.git` is read-only, submodules and the hooks folder included, and so
+   are the files of the project that git's settings include. A `.git/commondir`, or a repository of the command's own that the agent's next `git add -A`
+   puts in the index, runs code at the next `git status` (both measured): the second one asks. So does one that the command left in a subfolder, when
+   the agent goes there (found in review): on macOS no `.git` can be made anywhere in the project, on Linux a git line in there runs isolated, and a
+   bare one is refused by git itself (`safe.bareRepository`). When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
    git runs isolated too. And Claude's commands do not look for programs in the project: with `./node_modules/.bin` in the PATH, a habit, the `git` that
    runs outside could be one that an isolated command left there.
 5. **On macOS by itself, on Linux when asked for.** On macOS the sandbox is a set of rules. On Linux the SDK keeps an empty file in the place of each
    protected name that the project does not have, for as long as a command runs, and everybody sees them: with a server left running, the agent's own
    `git add -A` took 23 of them (measured; the runner now refuses that line and says why). `anna` holds those places with empty folders, which git
    does not list, and is the way for Linux in a later version.
-6. **When it cannot start, commands run as before, and the person is told once.** A command that was to be isolated and finds no sandbox does not run.
+6. **What a line does not name is not trusted either.** `tar x`, `unzip`, `cp -R`, `rsync` and `git apply` run isolated: an archive that an isolated command
+   made planted a git hook when the agent opened it outside (found in review).
+7. **A temporary folder for each project.** The SDK's own is the one where all the Claude Code sessions of the person keep their scripts, and an isolated
+   command changed one that another session was about to run (found in review). On macOS what is in those folders cannot be changed.
+8. **When it cannot start, commands run as before, and the person is told once.** A command that was to be isolated and finds no sandbox does not run.
 
 ### Not covered, and known
 
@@ -3841,6 +3847,8 @@ brings a sandbox of its own, off by default.
 - A line that names a program of the project in an option or a variable (`tar -I ./x`, `GIT_EXTERNAL_DIFF=./x git diff`).
 - What stays in the project and runs later: by the person, by the editor below the top folder, and on Linux a file that instructs an agent where there was
   none (`CLAUDE.md`).
+- On Linux, the temporary folder of the person's other Claude Code sessions: the SDK takes no patterns there, and refusing the whole folder makes every
+  command fail, because the client writes in it from inside.
 - The Desktop's own `git` (the panel of changes, `code_bridge/painel.rs`) runs the same filters outside.
 - The page does not tell the runner that the level is Full, only Auto. Until it does, a line in Full is first tried in there, and the page answers the
   cards by itself.
