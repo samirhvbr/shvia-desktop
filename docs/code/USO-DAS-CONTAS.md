@@ -68,6 +68,39 @@ the duplicate card; it does not repair the default client's shared cache or veri
 Details and the 14/10/2026 measurement belong to
 [the Web Usage tab contract](https://github.com/samirhvbr/shvia-web/blob/master/docs/FRONTEND/ABA-USO.md).
 
+## Interrupted turns
+
+As of 1.49.0 an optional `interruption` on a local runner's error or warning has
+`engine`, `kind`, `window` and `resets_at` (UTC, ISO 8601). Since 1.50.3
+a failed turn needs explicit evidence of a plan limit.
+
+- Claude requires a rejected five-hour or supported weekly window. Paid
+  overage, credit requirements, a shared spending limit and a bare
+  `rate_limit` error cannot establish a plan limit. `server_error` and
+  `overloaded` signal `unavailable`. The runner finishes at the error result
+  so the SDK cannot report the same failure twice.
+- Codex uses `usageLimitExceeded` for several failures. The active turn also
+  needs an `account/rateLimits/updated` notification with the `codex` limit ID,
+  `rateLimitReachedType: "rate_limit_reached"` and no individual limit.
+  A retry, account change or new turn clears that evidence. The error may
+  arrive in the completion alone. Both window fields remain null.
+  `serverOverloaded` signals `unavailable`.
+- A Claude SDK `api_retry` or Codex `willRetry` is a `provider_retry` warning
+  while the turn is still live. With insufficient evidence the page gets
+  the original error. Classification requires no extra provider calls or
+  matching of translated messages.
+
+In 1.50.1 the Claude runner handles `error_max_budget_usd` by sending
+`usage`, a plain `warn`, then `turn_done`.
+The Web can close the Run at the configured cost and leave the queue available.
+Even if a prior SDK event mentioned a rejected plan window, the terminal
+spending-cap warning carries no interruption metadata.
+
+The effective Claude profile comes from the spawn acknowledgement. Codex gives
+no verified account ID. A meter cannot fill a missing account or prove a remote
+Workspace reset. Neither runner offers a checkpoint that can resume the same
+step exactly once. Sending a new message remains a separate action.
+
 ## Tests
 
 - `claude-runner/uso.test.mjs`, `codex-runner/uso.test.mjs` — the normalisers, on the real answers of

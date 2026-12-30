@@ -85,3 +85,41 @@ rl.on("line", (l) => {
   assert.ok(events.findIndex((e) => e.type === "turn_done") < events.findIndex((e) => e.type === "text"),
     "the rejected turn must finish before the queued turn runs");
 });
+
+test("Codex scopes the plan signal to the failed turn, including completion-only failures", () => {
+  const run = rodar(`
+const out = o => console.log(JSON.stringify(o));
+require("node:readline").createInterface({input:process.stdin}).on("line", line => {
+  const q = JSON.parse(line);
+  const reply = result => out({id:q.id, result});
+  if (q.method === "initialize") return reply({});
+  if (q.method === "command/exec") return reply({
+    exitCode: JSON.stringify(q.params.command).includes("shvia-sandbox-controle") ? 0 : 2
+  });
+  const threadId = "main";
+  if (q.method === "thread/start") return reply({thread:{id:threadId}});
+  if (q.method !== "turn/start") return;
+  const turnId = q.params.input[0].text;
+  // The first error already closed the first turn. Its completion arrives
+  // after another request but before that request gets its own turn ID.
+  if (turnId === "billing") out({method:"turn/completed",params:{threadId,turn:{
+    id:"plan",status:"failed",error:{message:"stale",codexErrorInfo:"usageLimitExceeded"}
+  }}});
+  if (turnId === "completed") out({method:"turn/completed",params:{threadId,turn:{id:"old",status:"completed"}}});
+  reply({turn:{id:turnId}});
+  const error = {message:turnId, codexErrorInfo:"usageLimitExceeded"};
+  if (turnId !== "billing") out({method:"account/rateLimits/updated",params:{rateLimits:{
+    limitId:"codex", rateLimitReachedType:turnId === "credits" ? "workspace_owner_credits_depleted" : "rate_limit_reached"
+  }}});
+  if (turnId === "retry") out({method:"error",params:{threadId,turnId,willRetry:true,error}});
+  if (turnId === "switch") out({method:"account/updated",params:{}});
+  if (turnId !== "completed") out({method:"error",params:{threadId,turnId,willRetry:false,error}});
+  if (turnId !== "plan") out({method:"turn/completed",params:{threadId,turn:{id:turnId,status:"failed",error}}});
+});`, [], ["plan", "billing", "credits", "retry", "switch", "completed"].map(text => JSON.stringify({type:"user", text}) + "\n").join(""));
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(erros(run).map(e => [e.message, e.interruption?.kind]), [
+    ["plan", "plan_limit"], ["billing", undefined], ["credits", undefined],
+    ["retry", undefined], ["switch", undefined], ["completed", "plan_limit"],
+  ]);
+  assert.equal(run.stdout.split("\n").filter(line => line && JSON.parse(line).type === "turn_done").length, 6);
+});

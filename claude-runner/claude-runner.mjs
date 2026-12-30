@@ -444,9 +444,31 @@ function traduzirMensagem(message, estado, modelo) {
   let sessionId = estado.sessionId;
   let sawTextDelta = estado.sawTextDelta;
   let custoDaSessaoAgora = estado.custoDaSessao ?? 0;
+  let interruption = estado.interruption;
+  const planWindows = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"];
+  function reason(kind, bucket, seconds) {
+    return {
+      kind, engine: "claude", window: planWindows.includes(bucket) || bucket === "overage" ? bucket : null,
+      resets_at: Number.isSafeInteger(seconds) && seconds > 0 && seconds < 1e11
+        ? new Date(seconds * 1000).toISOString() : null,
+    };
+  }
 
   switch (message?.type) {
+    case "rate_limit_event": {
+      const info = message.rate_limit_info;
+      interruption = info?.status === "rejected" && planWindows.includes(info.rateLimitType)
+        && !info.isUsingOverage && !info.overageInUse && !info.errorCode && !info.limitScope
+        ? reason("plan_limit", info.rateLimitType, info.resetsAt) : null;
+      break;
+    }
     case "system":
+      if (message.subtype === "api_retry") {
+        interruption = null;
+        const limit = message.usage_limit;
+        eventos.push({ type: "warn", message: "O provedor está tentando novamente.",
+          interruption: reason("provider_retry", limit?.rate_limit_type, limit?.resets_at) });
+      }
       if (message.subtype === "init") {
         sessionId = message.session_id ?? sessionId;
         eventos.push({
@@ -467,6 +489,11 @@ function traduzirMensagem(message, estado, modelo) {
     }
 
     case "assistant": {
+      // The SDK also uses rate_limit for capacity and billing failures. Only
+      // the main agent's error can carry a rejected plan window to the result.
+      if (message.parent_tool_use_id != null) interruption = null;
+      else if (message.error === "overloaded" || message.error === "server_error") interruption = reason("unavailable");
+      else if (message.error !== "rate_limit" || interruption?.kind !== "plan_limit") interruption = null;
       for (const block of message.message?.content ?? []) {
         // fallback: se os deltas não vierem, emite o texto completo do bloco
         if (block.type === "text" && !sawTextDelta) {
@@ -546,14 +573,14 @@ function traduzirMensagem(message, estado, modelo) {
       } else if (sub !== "success" || message.is_error) {
         const lista = Array.isArray(message.errors) ? message.errors.filter(Boolean).map(String) : [];
         const texto = lista.length ? lista.join(" · ") : (message.result ? String(message.result) : `erro no turno (${sub})`);
-        eventos.push({ type: "error", message: texto });
+        eventos.push({ type: "error", message: texto, ...(interruption ? { interruption } : {}) });
       }
       eventos.push({ type: "turn_done" });
       break;
     }
   }
 
-  return { eventos, estado: { sessionId, sawTextDelta, custoDaSessao: custoDaSessaoAgora } };
+  return { eventos, estado: { sessionId, sawTextDelta, custoDaSessao: custoDaSessaoAgora, interruption } };
 }
 
 // Whether the turn running now is a PLAN turn (1.9.0). Per turn, never per process: the
@@ -614,6 +641,9 @@ async function runTurn(text, images, plano = false) {
     sessionId = estado.sessionId;
     custoDaSessao = estado.custoDaSessao;
     for (const ev of r.eventos) emit(ev);
+    // SDK 0.3.358 can throw the same failure on the next iteration. The
+    // result already delivered the provider message, usage and turn_done.
+    if (message.type === "result" && message.is_error) break;
   }
 }
 

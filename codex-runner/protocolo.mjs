@@ -218,7 +218,7 @@ export function pedidoParaGate(msg) {
  * the timeline with noise; failing on them would make every Codex release a
  * breaking change here.
  */
-export function traduzirNotificacao(msg) {
+export function traduzirNotificacao(msg, rateLimits) {
   const { method, params } = msg || {};
   const p = params || {};
 
@@ -301,10 +301,13 @@ export function traduzirNotificacao(msg) {
       return { type: "usage", tokens, cost: null, estimated: true };
     }
 
-    // The turn's end is handled by method name in `codex-runner.mjs` (it releases
-    // the wait and emits `turn_done`); there is no payload here worth forwarding.
+    // Some servers report the failure only on completion. The runner closes
+    // the turn on the first terminal notification so an error is shown once.
     case "turn/completed":
-      return null;
+    case "turn/failed":
+      return p.turn?.status === "failed" && p.turn.error
+        ? traduzirNotificacao({ method: "error", params: { error: p.turn.error } }, rateLimits)
+        : null;
 
     // 🔴 The payload is `{error:{message, codexErrorInfo, additionalDetails}, willRetry,
     // threadId, turnId}` — the text is NESTED. Reading `params.message` returned
@@ -320,7 +323,15 @@ export function traduzirNotificacao(msg) {
       const msg = String(e.message ?? p.summary ?? "");
       const det = String(e.additionalDetails ?? "");
       const texto = [msg, det && det !== msg ? det : ""].filter(Boolean).join(" — ");
+      // The same error code covers billing and plans without Codex access.
+      // Only the main plan's explicit reason distinguishes the plan limit.
+      const planLimit = e.codexErrorInfo === "usageLimitExceeded" && rateLimits?.limitId === "codex"
+        && rateLimits.rateLimitReachedType === "rate_limit_reached" && !rateLimits.individualLimit;
+      const kind = p.willRetry ? "provider_retry"
+        : planLimit ? "plan_limit"
+        : e.codexErrorInfo === "serverOverloaded" ? "unavailable" : null;
       return {
+        ...(kind ? { interruption: { kind, engine: "codex", window: null, resets_at: null } } : {}),
         // A retry is not a failure yet: it is reported as a warning so the
         // timeline says something is happening, without claiming the turn died.
         type: p.willRetry ? "warn" : "error",

@@ -1,5 +1,47 @@
 # Changelog
 
+## 1.50.3 - Require a confirmed plan limit before pausing Code
+
+Claude must name a rejected plan window. Codex must report the plan limit
+reason for the active turn. Billing, missing credits and ambiguous failures
+keep the provider's message. An outage can report unavailability. A Claude
+error result ends the turn once even when the SDK raises the same error
+afterward. A delayed Codex completion cannot close a later turn.
+
+## 1.50.2 - Bound the Changes panel read without taking Git's optional index lock
+
+Refreshing Changes leaves the index available for commands such as `git add`.
+Desktop reads up to 256 KiB of status records and shows up to 1,000 files.
+It reports partial coverage when either limit cuts the list or a path cannot
+be represented. A cut rename cannot appear as two files.
+
+## 1.50.1 - Keep a Run spending cap separate from a subscription limit
+
+Claude reports the final cost, the spending warning and the end of the turn.
+This preserves the Run's normal stop reason and leaves queued requests available.
+A spending cap carries no plan interruption, even after an earlier rate-limit event.
+
+## 1.50.0 - Show local Code activity within its verified Desktop window
+
+The optional `sessionSummaries()` bridge method returns a timestamp and a status
+per live agent. An opaque identifier changes when the process is replaced.
+Looking does not attach a page, move its cursor or read the saved conversation.
+The response omits paths, project names, pending requests, account identifiers
+and engine output.
+
+## 1.49.0 - Tell Code why a local engine interrupted a turn
+
+Claude and Codex now distinguish a plan limit from an internal retry, an unavailable
+provider and a spending cap. The runner only includes a reset time when the engine
+reported one. No prompt is resubmitted and no additional usage request runs.
+
+## 1.48.0 - Identify the revision behind each local Code review
+
+The Changes panel can distinguish a complete local Git listing from an older shell that
+does not report coverage. Local diffs carry full blob identifiers and the checked-out
+commit when it is stable across the read. This lets Code recheck comments before sending
+a batch, even when a file has moved on since its drawer opened.
+
 ## 1.47.19 - What the person approves in a card of the Claude engine happens
 
 - **A yes that did nothing.** Claude Code protects some files by itself: `.git`, `.vscode/`, `.idea/`, `.claude/`, `.mcp.json` and the like. After

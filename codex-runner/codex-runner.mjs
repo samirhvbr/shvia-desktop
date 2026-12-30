@@ -284,6 +284,7 @@ let avisarTurno = null;
 // single token streamed. In pipe mode (stdin already at EOF) that means one line
 // of output and a clean exit code — a failure that looks like success.
 let fimDoTurno = null;
+let turnRateLimits = null;
 let stdinFechado = false;
 const fila = [];
 
@@ -337,6 +338,7 @@ async function rodarTurno(texto, plano = false) {
     const tid = await garantirThread();
     if (!tid) return;
     emit({ type: "model", model: MODEL || "codex", server: "chatgpt" });
+    turnRateLimits = null;
     const acabou = new Promise((resolve) => { fimDoTurno = resolve; });
     // A PLAN turn runs read-only, and the next one gets the thread's own policy back.
     const sandboxPolicy = sandboxDoTurno({ plano, anteriorFoiPlano: ultimoFoiPlano, politicaDaThread, externo: !!EXTERNO_FORA });
@@ -441,23 +443,35 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
   if (msg.id !== undefined && msg.method) { responder(msg.id, {}); return; }
 
   // 4. a notification
-  const evento = traduzirNotificacao(msg);
+  // The app-server sends the reason separately from the error. Keep only
+  // the latest update in this attempt. A retry needs evidence of its own.
+  if (msg.method === "account/rateLimits/updated") {
+    if (fimDoTurno) turnRateLimits = msg.params?.rateLimits;
+    return;
+  }
+  if (msg.method === "account/updated") turnRateLimits = null;
+  const terminal = msg.method === "turn/completed" || msg.method === "turn/failed";
+  const turnId = msg.params?.turnId ?? msg.params?.turn?.id;
+  const limits = turnRateLimits;
+  if (msg.method === "error" && msg.params?.willRetry) turnRateLimits = null;
+  if (msg.method === "error" || terminal) {
+    // A late completion can arrive while the next turn/start is pending.
+    if (fimDoTurno && !turnoAtual) await turnoIdentificado;
+    if ((turnId && turnoAtual && turnId !== turnoAtual)
+      || (msg.params?.threadId && threadId && msg.params.threadId !== threadId)) return;
+  }
+  if (terminal && !fimDoTurno) return;
+  const current = fimDoTurno && turnId && turnId === turnoAtual && msg.params?.threadId === threadId;
+  const evento = traduzirNotificacao(msg, current ? limits : null);
   if (evento) emit(evento);
 
   // The turn ends on `turn/completed`, and `turn/failed`/`error` has to release it
   // too — otherwise a failing turn hangs the runner forever waiting for a
   // completion that is never coming, which is the same freeze from the other side.
-  if (msg.method === "turn/completed" || msg.method === "turn/failed") {
-    emit({ type: "turn_done" });
-    if (fimDoTurno) fimDoTurno();
-  } else if (msg.method === "error" && msg.params?.willRetry !== true && fimDoTurno) {
-    // 🔴 `willRetry` decides, and getting this wrong KILLED a turn that was fine.
-    // The app-server reports a reconnect as `error` with `willRetry: true`
-    // ("Reconnecting... 2/5"). The first version ended the turn on any error, the
-    // host sent `exit`, and the runner shut down mid-retry. The turn did not fail
-    // — we aborted it, and the log said the model was unreachable.
+  if (terminal || (msg.method === "error" && msg.params?.willRetry !== true && fimDoTurno)) {
     emit({ type: "turn_done" });
     fimDoTurno();
+    fimDoTurno = null;
   }
 });
 

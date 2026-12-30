@@ -207,6 +207,60 @@ const teto = traduzir({ type: "result", subtype: "error_max_turns", is_error: tr
 conferir("error_max_turns é AVISO + turn_done, não erro", tipos(teto) === "usage,warn,turn_done", teto.eventos);
 const custo = traduzir({ type: "result", subtype: "error_max_budget_usd", is_error: true, errors: [] });
 conferir("error_max_budget_usd é AVISO + turn_done, não erro", tipos(custo) === "usage,warn,turn_done", custo.eventos);
+conferir("A spending cap stays a plain warning so Code can close the Run normally",
+  custo.eventos[1].message.includes("teto de custo") && !("interruption" in custo.eventos[1]), custo.eventos);
+const rejected = traduzir({ type: "rate_limit_event", rate_limit_info: {
+  status: "rejected", rateLimitType: "five_hour", resetsAt: 1800000000,
+} });
+const capped = traduzir({ type: "result", subtype: "error_max_budget_usd", is_error: true, total_cost_usd: 0.5 }, rejected.estado);
+conferir("A spending cap takes precedence over earlier rate-limit metadata without dropping the cost",
+  tipos(capped) === "usage,warn,turn_done" && capped.eventos[0].cost === 0.5
+  && capped.eventos.every(ev => !ev.interruption), capped.eventos);
+const limited = traduzir({ type: "result", is_error: true }, rejected.estado);
+conferir("A rejected plan window survives until a failed result",
+  limited.eventos[1].interruption?.kind === "plan_limit" && limited.eventos[1].interruption?.window === "five_hour"
+  && limited.eventos[1].interruption?.resets_at === new Date(1800000000000).toISOString(), limited.eventos);
+const retry = traduzir({ type: "system", subtype: "api_retry", usage_limit: { resets_at: 1800000000 } });
+conferir("An internal retry does not close a turn", tipos(retry) === "warn" &&
+  retry.eventos[0].interruption?.kind === "provider_retry", retry.eventos);
+const ordinary = traduzir({ type: "result", is_error: true, result: "rate limit" });
+conferir("Error text cannot identify a quota", !ordinary.eventos[1].interruption, ordinary.eventos);
+
+// The SDK also calls a temporary throttle, high demand and missing usage credits "rate_limit".
+function failedClaudeTurn(...messages) {
+  let state;
+  for (const msg of messages) state = traduzir(msg, state).estado;
+  return traduzir({ type: "result", subtype: "success", is_error: true, result: "Provider detail" }, state).eventos[1];
+}
+const refusal = (rateLimitType, extra = {}) => ({ type: "rate_limit_event",
+  rate_limit_info: { status: "rejected", rateLimitType, resetsAt: 1800000000, ...extra } });
+const throttle = { type: "assistant", error: "rate_limit" };
+for (const [label, messages] of [
+  ["bare rate limit", [throttle]],
+  ["no window", [refusal(undefined), throttle]],
+  ["unknown window", [refusal("unknown"), throttle]],
+  ["overage", [refusal("overage", { overageDisabledReason: "out_of_credits" }), throttle]],
+  ["paid credits", [refusal("five_hour", { isUsingOverage: true }), throttle]],
+  ["credits required", [refusal("five_hour", { errorCode: "credits_required" }), throttle]],
+  ["shared spend cap", [refusal("seven_day", { limitScope: "group_pool" }), throttle]],
+  ["billing error", [refusal("five_hour"), { type: "assistant", error: "billing_error" }]],
+  ["subagent failure", [refusal("five_hour"), { ...throttle, parent_tool_use_id: "child" }]],
+  ["recovered request", [refusal("five_hour"), { type: "assistant" }, throttle]],
+  ["retry", [refusal("five_hour"), { type: "system", subtype: "api_retry" }, throttle]],
+]) {
+  const failure = failedClaudeTurn(...messages);
+  conferir(`Claude preserves the provider error for ${label}`,
+    failure.type === "error" && failure.message === "Provider detail" && !failure.interruption, failure);
+}
+for (const window of ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"]) {
+  const failure = failedClaudeTurn(refusal(window), throttle);
+  conferir(`Claude identifies the rejected ${window} window`,
+    failure.interruption?.kind === "plan_limit" && failure.interruption.window === window, failure);
+}
+for (const error of ["overloaded", "server_error"]) {
+  const failure = failedClaudeTurn(refusal("five_hour"), { type: "assistant", error });
+  conferir(`Claude reports ${error} as unavailable`, failure.interruption?.kind === "unavailable", failure);
+}
 // E o turno normal continua limpo: `success` sem `is_error` não ganha nem aviso.
 const limpo = traduzir({ type: "result", subtype: "success", is_error: false, result: "pronto" });
 conferir("success sem is_error fecha limpo (só usage e turn_done)", tipos(limpo) === "usage,turn_done", limpo.eventos);
@@ -256,4 +310,4 @@ if (falhas.length) {
   for (const f of falhas) console.error(`  ✗ ${f}`);
   process.exit(1);
 }
-console.log("[prova-runner] OK: 8 réguas do montarPrompt + 35 da traduzirMensagem + 3 do `--version` (forma de cada evento, o fallback de texto e o turn_done que destrava a tela).");
+console.log("[prova-runner] OK: prompt, SDK events, interruption reasons and version.");

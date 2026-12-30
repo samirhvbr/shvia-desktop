@@ -183,6 +183,26 @@ test("erro do servidor chega COM o texto, que vem aninhado", () => {
   );
 });
 
+test("Only a terminal error with evidence from the Codex plan interrupts the queue", () => {
+  const plan = { limitId: "codex", rateLimitReachedType: "rate_limit_reached" };
+  const outcome = (codexErrorInfo, willRetry = false, limits = plan) => traduzirNotificacao({
+    method: "error", params: { error: { message: "usage limit", codexErrorInfo }, willRetry },
+  }, limits);
+  assert.deepEqual(outcome("usageLimitExceeded").interruption, {
+    kind: "plan_limit", engine: "codex", window: null, resets_at: null,
+  });
+  assert.equal(outcome("usageLimitExceeded", true).interruption.kind, "provider_retry");
+  assert.equal(outcome("serverOverloaded").interruption.kind, "unavailable");
+  assert.equal(outcome("other").interruption, undefined);
+  for (const limits of [
+    null, {}, { limitId: "codex" }, { ...plan, limitId: "codex_luna" },
+    { ...plan, individualLimit: {} }, { ...plan, rateLimitReachedType: "workspace_owner_credits_depleted" },
+    { ...plan, rateLimitReachedType: "workspace_member_usage_limit_reached" },
+  ]) {
+    assert.deepEqual(outcome("usageLimitExceeded", false, limits), { type: "error", message: "usage limit" });
+  }
+});
+
 test("a decisão do cartão de id ZERO é aceita", () => {
   // 🔴 O app-server numera os pedidos DELE a partir de zero, então o primeiro
   // cartão de toda sessão chega com `id: 0`. A versão anterior testava

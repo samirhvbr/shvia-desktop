@@ -142,6 +142,7 @@ struct PendingApproval {
 ///   next document is some page that did not ask for them.
 pub(super) struct Registro {
     gen: u64,
+    observation_id: String,
     /// The page promised, at spawn, to re-attach after a reload. Without it a new document ends
     /// the session, as before 1.8.2: an old page never comes back for it.
     retomavel: bool,
@@ -164,6 +165,7 @@ impl Registro {
     fn novo(gen: u64, retomavel: bool, info: serde_json::Value) -> Self {
         Registro {
             gen,
+            observation_id: uuid::Uuid::new_v4().to_string(),
             retomavel,
             info,
             pending_approval: None,
@@ -393,6 +395,25 @@ impl Sidecars {
         }
         self.matar_da_janela(label, |k| !retomaveis.iter().any(|r| r == k));
         retomaveis.len()
+    }
+
+    /// Project directly from the live process records. A summary never needs the
+    /// session key, the resume snapshot, an attachment or the contents of a gate.
+    pub(super) fn session_summaries(&self, owner_window: &str) -> Option<serde_json::Value> {
+        let records = self.regs.lock().ok()?;
+        let observed = time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .ok()?;
+        let mut live: Vec<_> = records.iter()
+            .filter(|(key, record)| da_janela(key, owner_window) && !record.encerrada)
+            .map(|(_, record)| record)
+            .collect();
+        live.sort_by_key(|record| record.gen);
+        let sessions: Vec<_> = live.into_iter().map(|record| {
+            let status = if !record.abertos.is_empty() { "waiting" } else if record.ocupado { "running" } else { "idle" };
+            serde_json::json!({ "id": record.observation_id, "status": status })
+        }).collect();
+        Some(serde_json::json!({ "source": "desktop", "observed_at": observed, "sessions": sessions }))
     }
 
     /// The resumable sessions of window `label`, for the page that just loaded in it.
@@ -1685,6 +1706,40 @@ mod tests_retomada {
         assert_eq!(lista[0]["info"]["rotulo"], "RADIANT");
         sc.kill_one("janela");
         sc.kill_one("outra");
+    }
+
+    #[test]
+    fn activity_is_owner_scoped_read_only_and_separates_process_generations() {
+        let sc = Sidecars::default();
+        let owner = chave("win", "account");
+        let key = chave(&owner, "private-session");
+        let mut r = Registro::novo(1, true, info("private-name"));
+        r.anotar_saida(r#"{"type":"gate_request","id":"g","preview":"private-operation"}"#);
+        r.anexada = false;
+        let mut ended = Registro::novo(4, true, info("ended"));
+        ended.anotar_saida(r#"{"type":"exited"}"#);
+        {
+            let mut records = sc.regs.lock().unwrap();
+            records.insert(key.clone(), r);
+            records.insert(chave("win", "account2"), Registro::novo(2, true, info("other owner")));
+            records.insert(chave("other", "account"), Registro::novo(3, true, info("other window")));
+            records.insert(chave(&owner, "ended"), ended);
+        }
+        let before = sc.listar(&owner);
+        let value = sc.session_summaries(&owner).unwrap();
+        let id = value["sessions"][0]["id"].as_str().unwrap();
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert_eq!(value["sessions"], serde_json::json!([{ "id": id, "status": "waiting" }]));
+        assert_eq!(value["source"], "desktop");
+        assert_eq!(value.as_object().unwrap().len(), 3);
+        assert_eq!(sc.session_summaries(&owner).unwrap()["sessions"], value["sessions"]);
+        assert_eq!(sc.listar(&owner), before);
+        sc.regs.lock().unwrap().get_mut(&key).unwrap().anotar_entrada(r#"{"id":"g","decision":"reject"}"#);
+        assert_eq!(sc.session_summaries(&owner).unwrap()["sessions"][0]["status"], "running");
+        sc.regs.lock().unwrap().insert(key, Registro::novo(5, true, info("same name")));
+        let after = sc.session_summaries(&owner).unwrap();
+        assert_ne!(after["sessions"][0]["id"], id);
+        assert_eq!(after["sessions"][0]["status"], "idle");
     }
 
     /// Detached, a line is logged and not delivered; the page that comes back gets exactly the

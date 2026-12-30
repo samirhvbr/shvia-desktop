@@ -187,6 +187,8 @@ pub const BRIDGE_JS: &str = r#"(function () {
     bindAgentOwner: function (token) { return post('bindAgentOwner', { token: token }); },
     clearAgentOwner: function () { return post('clearAgentOwner'); },
     saveAgentResumeState: function (snapshot) { return post('saveAgentResumeState', { snapshot: snapshot }); },
+    // Minimal, read-only view for this verified document. A summary ID cannot drive a session.
+    sessionSummaries: function () { return post('sessionSummaries'); },
     sessions: function () { return post('sessions'); }, // {janela, sessoes:[{sessao, seq, ocupado, encerrada, anexada, abertos, info}]} — as retomáveis desta janela (recursos.retomada)
     attach: function (sessao, desde) { return post('attach', { sessao: sessao, desde: desde || 0 }); }, // {ate, lacuna, encerrada}; as linhas depois de `desde` chegam em seguida pelo onEvent
     onEvent: function (cb) { if (typeof cb === 'function') listeners.push(cb); },
@@ -253,7 +255,7 @@ pub const BRIDGE_JS: &str = r#"(function () {
     gitStatus: function (path) { return post('gitStatus', { path: path }); },
     listTree: function (path) { return post('listTree', { path: path }); },
     // Diff de UM arquivo, para a aba "Alterações" do painel abrir ao clique.
-    // → {ok:true, diff, truncated, staged} | {ok:false, erro}
+    // → {ok:true, diff, truncated, staged, revision: string | null} | {ok:false, erro}
     // `staged`: o arquivo pode estar no índice (git add) e aí o diff da árvore de
     // trabalho vem VAZIO — a página precisa saber que "vazio" ali significa
     // "já preparado", não "sem mudança".

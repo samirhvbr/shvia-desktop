@@ -31,8 +31,8 @@ rl.on("line", (l) => {
   }
   if (q.method === "turn/start") {
     fs.appendFileSync(process.env.SHVIA_TESTE_REGISTRO, JSON.stringify(q.params) + "\\n");
-    out({ id: q.id, result: { turn: { id: "u" + Date.now() } } });
-    return out({ method: "turn/completed", params: { threadId: "t1", turn: { id: "u", status: "completed" } } });
+    out({ id: q.id, result: { turn: { id: "u" + q.id } } });
+    return out({ method: "turn/completed", params: { threadId: "t1", turn: { id: "u" + q.id, status: "completed" } } });
   }
   if (q.id !== undefined) out({ id: q.id, result: {} });
 });`;

@@ -22,6 +22,24 @@ scheme and effective port. Another service on the same hostname does not inherit
 
 ## Reading the current product
 
+- **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`
+  uses the window's current document, verified account and exact origin.
+  It returns `{source: "desktop", observed_at, sessions: [{id, status}]}`.
+  `observed_at` is a UTC timestamp. A fresh random ID identifies each process
+  generation and is never accepted as permission to control the agent. An open
+  request takes precedence (`waiting`) over `running`, followed by `idle`. A
+  terminated agent is excluded. An empty list makes no claim about another
+  window, a powered-off device or a remote agent. The call neither prolongs
+  an idle process nor changes its attachment or log.
+
+- **Code interruption reasons** (`1.49.0`). The bundled Claude and Codex runners expose
+  [structured interruption metadata](code/USO-DAS-CONTAS.md#interrupted-turns).
+  Engines installed separately must be updated to expose this data to the Web.
+  As of 1.50.1 a Run spending cap leaves the final cost and plain warning in
+  place so the Web can show the configured stop reason without pausing the queue.
+  Since 1.50.3 a plan pause requires a rejected Claude plan window or explicit
+  Codex plan evidence for that turn. Billing errors keep their original detail.
+
 - The app shares ShvIA Web's interface and adds native integration. **Local Code** runs anna,
   Claude Code or Codex beside an authorized folder. **Remote Code** runs through the Web's
   Workspace channel; local file bindings and provider profiles are not uploaded for it.
@@ -520,6 +538,16 @@ for the Linux/macOS profile, Windows refusal and pending integrated pilot.
   `--modelos` asks `supportedModels()` instead.
 - **`gitDiff` on the bridge** (`1.2.0`) and **`readFile`** (`1.3.0`): the "Changes" tab and the
   "Files" tree have something to open. Both are read-only and confined — see the fence below.
+- **Local review identity** (`1.48.0`): `gitStatus` lists individual untracked files and reports
+  `truncated` for incomplete path decoding. `gitDiff` includes full index blob identifiers and
+  the current HEAD in `revision` if two checks around the read agree. An unborn branch,
+  failed check or concurrent checkout leaves it null. A working-tree patch still compares
+  against the index, a staged patch against HEAD. The Web checks the patch and its side as
+  well as the commit. Since `1.50.2`, `gitStatus` runs with `--no-optional-locks` to skip
+  the background index refresh. Desktop reads up to 256 KiB of status data plus one byte
+  to detect overflow, and returns at most 1,000 complete entries. A partial path, incomplete
+  rename, non-UTF-8 path or omitted entry sets `truncated: true`. Git may still need to
+  walk the whole directory before returning output.
 - 🔒 **Authorised-folder fence** (`1.4.0`, finding F-12): `gitStatus`, `listTree`, `gitDiff`,
   `readFile` and `spawn` only reach paths the user picked through the **native dialog**. Before
   this, the bridge reached any path the process could.
