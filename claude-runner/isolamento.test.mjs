@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { criarIsolamento, lerAjuste, rodaCodigo } from "./isolamento.mjs";
 
 // What the SDK does with these is measured by `prova:isolamento`, with the real one. Here is what is decided before it.
@@ -53,4 +56,22 @@ test("on by itself on macOS, and only when asked for on Linux", () => {
     return i.ativo() || i.aviso() !== "";
   };
   assert.deepEqual([quer("darwin"), quer("darwin", "off"), quer("linux"), quer("linux", "on"), quer("win32", "on")], [true, false, false, true, false]);
+});
+
+test("a line whose git would use a repository that is not the project's is told from one that would not", (t) => {
+  const P = realpathSync(mkdtempSync(join(tmpdir(), "shvia-git-")));
+  t.after(() => rmSync(P, { recursive: true, force: true }));
+  for (const d of [".git", "a", "outro/.git", "outro/sub"]) mkdirSync(join(P, d), { recursive: true });
+  symlinkSync(homedir(), join(P, "link"));
+  const quem = (command, cwd = P) => criarIsolamento({ projeto: P, plataforma: "darwin", ambiente: { PATH: "/usr/bin:/bin" } }).destino({ command }, cwd).quem;
+  const outro = [`git em ${P}/outro`];
+  for (const l of ["git status", "cd a && git add . && git commit -m x", "cd .. && git status", "git -C a log", "for r in a .; do git -C $r status; done", "ls outro; git status", 'cd "$X"; ls | grep git']) {
+    assert.deepEqual(quem(l), [], l);
+  }
+  for (const l of ["cd outro && git status", "git -C outro/sub commit -m x", "(cd /); cd outro; git status", "W=outro; cd $W/sub && git status", 'for r in a "outro"; do (cd "$r" && git status); done', "cd outro && gh pr create"]) {
+    assert.deepEqual(quem(l), outro, l);
+  }
+  assert.deepEqual(quem("git status", join(P, "outro/sub")), outro);
+  assert.deepEqual(quem("cd link && git status"), [`git em ${P}/link`]);
+  for (const l of ['cd "$X" && git status', "ls | xargs -I{} git -C {} status", "for d in */; do git -C $d status; done", "GIT_DIR=x git status", "git --git-dir=x status"]) assert.deepEqual(quem(l), [l], l);
 });

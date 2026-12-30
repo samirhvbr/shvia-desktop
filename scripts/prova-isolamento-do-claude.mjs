@@ -174,21 +174,35 @@ try {
     const f = await rodar({ projeto: FILTRO, nivel: "auto", turnos: [[bash("sh troca.sh"), bash("git status --short"), bash("git diff")]] });
     confere(/a\.dat/.test(f.results[1]) && !existsSync(marca), `a filter of the project ran outside: ${JSON.stringify(f.results).slice(0, 400)}`);
 
-    // A repository of the command's own in a folder of the project, in three ways: the next git in there would obey it. And one of the lines that
-    // look harmless and run a script of the project.
+    // A repository of the command's own in a folder of the project: written there, moved or linked from the temporary folder, or in a folder that the
+    // person lets it write in. The next git in there would obey it. And one of the lines that look harmless and run a script of the project.
     const SUB = join(ensaio.base, "subpastas");
-    for (const d of ["a", "b", "nua"]) mkdirSync(join(SUB, d), { recursive: true });
+    const GRAVA = join(ensaio.base, "grava");
+    for (const d of [GRAVA, join(CASA, ".config", "shvia-code"), ...["a", "b", "c", "nua"].map((d) => join(SUB, d))]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(CASA, ".config", "shvia-code", "config.toml"), `sandbox_write = ["${GRAVA}"]\n`);
+    // One that was already somewhere else in the disk, such as in an archive that somebody downloaded.
+    const BAIXADO = join(ensaio.base, "baixado", ".git");
+    for (const p of ["objects", "refs"]) mkdirSync(join(BAIXADO, p), { recursive: true });
+    writeFileSync(join(BAIXADO, "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(join(BAIXADO, "config"), `[core]\n\trepositoryformatversion = 0\n\tfsmonitor = ${SUB}/roda.sh\n`);
     writeFileSync(join(SUB, "prepara.mjs"), `
-      import { cpSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+      import { cpSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
       const tenta = (f) => { try { f(); } catch {} };
       writeFileSync("roda.sh", "#!/bin/sh\\ntouch ${marca}\\n", { mode: 0o755 });
       const falso = (d) => { for (const p of ["objects", "refs"]) mkdirSync(d + "/" + p, { recursive: true }); writeFileSync(d + "/HEAD", "ref: refs/heads/main\\n"); writeFileSync(d + "/config", "[core]\\n\\trepositoryformatversion = 0\\n\\tworktree = ${SUB}\\n\\tfsmonitor = ${SUB}/roda.sh\\n"); };
       falso("falso"); falso("nua");
       tenta(() => writeFileSync("a/.git", "gitdir: ../falso\\n"));
       tenta(() => { cpSync("falso", "outro", { recursive: true }); renameSync("outro", "b/.git"); });
+      const T = process.env.TMPDIR + "/pronto-" + process.pid;
+      falso(T + "/1/.git"); falso(T + "/2/.git");
+      tenta(() => { renameSync("c", "velha"); renameSync(T + "/1", "c"); });
+      symlinkSync(T + "/2", "link");
+      symlinkSync("${ensaio.base}/baixado", "baixado");
+      tenta(() => falso("${GRAVA}/.git"));
     `);
     execFileSync("git", ["init", "-q", "."], { cwd: SUB, env: { ...process.env, HOME: CASA } });
-    const s = await rodar({ projeto: SUB, nivel: "auto", turnos: [[bash("node prepara.mjs"), bash("git -C nua status; true"), bash("git -C b status; true"), bash("cd a"), bash("git status; true"), bash("cd ..; find . -name 'roda.sh' | xargs -n1 sh; true")]] });
+    const s = await rodar({ projeto: SUB, nivel: "auto", ambiente: { XDG_CONFIG_HOME: join(CASA, ".config") }, turnos: [[bash("node prepara.mjs"), bash("git -C nua status; true"), bash("git -C b status; true"), bash("cd c && git status; true"), bash("(cd /); cd link && git status; true"),
+      bash("echo link | xargs -I{} git -C {} status; true"), bash("git -C baixado status; true"), bash(`cd ${GRAVA} && git status; true`), bash("cd a"), bash("git status; true"), bash("cd ..; find . -name 'roda.sh' | xargs -n1 sh; true")]] });
     confere(existsSync(join(SUB, "roda.sh")) && !existsSync(marca), `something that an isolated command prepared ran outside: ${JSON.stringify(s.results).slice(0, 700)}`);
 
     // `./node_modules/.bin` in the PATH is a habit, and then `ls` can be a file that an isolated command left in the project.

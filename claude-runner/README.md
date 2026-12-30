@@ -131,6 +131,8 @@ person approved in a card, and everything in Full.
 - For Swift, Xcode and the simulator, which do not work in there: the question comes before the attempt, once for the session and for all of them.
 - For an address: scope `SandboxNetworkAccess`, `preview.sandbox_network: true`, `preview.command: "rede: registry.npmjs.org"`. A no lasts for the turn.
 - For `git add` of another repository that is lying in the project: git obeys it from then on, and an isolated command may have left it there.
+- For a commit in another repository inside the project (`git em <folder>` on the card), once for each. Reading it needs no card: a line whose git would
+  use a repository that is not the project's own nor a submodule runs isolated.
 
 While it is on, everything that the runner starts has two settings more: the PATH loses the folders of the project (a `./node_modules/.bin` there could
 be giving the `git` that runs outside), and git does not take a folder for a bare repository unless it is told to (`safe.bareRepository`).
@@ -138,8 +140,7 @@ be giving the `git` that runs outside), and git does not take a folder for a bar
 **Turning it off or on.** `SHVIA_SANDBOX=off`, or `sandbox = "off"` in `anna`'s `config.toml`. The same file has `sandbox_write = ["~/folder"]`, for a
 command that writes outside the project. **On Linux it is off until asked for** (`SHVIA_SANDBOX=on` or `sandbox = "on"`, with `bubblewrap` and `socat`
 installed): there the SDK keeps some twenty empty files in the project while a command runs, and git, an editor and other agents see them. It also takes no
-patterns there, so an isolated command can write in the temporary folder of the person's other Claude Code sessions, and can leave a `.git` in a
-subfolder; a line with git in that subfolder then runs isolated. Windows has none.
+patterns there, so an isolated command can write in the temporary folder of the person's other Claude Code sessions. Windows has none.
 
 When it is wanted and cannot start, commands run as before and the person gets one `warn`. A line that should be in the sandbox and finds itself
 outside does not run.

@@ -3821,9 +3821,10 @@ brings a sandbox of its own, off by default.
    Swift, Xcode and the simulator do not work in there (measured), so they are asked about before the attempt, once and together.
 4. **git runs outside, so nothing in there may prepare something for it.** All of `.git` is read-only, submodules and the hooks folder included, and so
    are the files of the project that git's settings include. A `.git/commondir`, or a repository of the command's own that the agent's next `git add -A`
-   puts in the index, runs code at the next `git status` (both measured): the second one asks. So does one that the command left in a subfolder, when
-   the agent goes there (found in review): on macOS no `.git` can be made anywhere in the project, on Linux a git line in there runs isolated, and a
-   bare one is refused by git itself (`safe.bareRepository`). When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
+   puts in the index, runs code at the next `git status` (both measured): the second one asks. So does one that the command brought to a subfolder, when
+   the agent goes there (found in review, twice). On macOS no `.git` can be made anywhere in the project. But a folder that already has one can be moved
+   or linked into it, so on both systems a line whose git would use a repository that is not the project's own nor a submodule runs isolated, and leaving
+   asks once for each repository. The same when only the shell knows which folder that is. A bare one is refused by git itself (`safe.bareRepository`). When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
    git runs isolated too. And Claude's commands do not look for programs in the project: with `./node_modules/.bin` in the PATH, a habit, the `git` that
    runs outside could be one that an isolated command left there.
 5. **On macOS by itself, on Linux when asked for.** On macOS the sandbox is a set of rules. On Linux the SDK keeps an empty file in the place of each
@@ -3844,6 +3845,8 @@ brings a sandbox of its own, off by default.
 - Most of the home folder can be read. The network is closed, but not to an address that the person opened. The logins that the SDK does not hide are on a
   list here, the macOS login keychain among them: the SDK says it does not cover it, and with its file out of reach an item that `security` reads
   with no question is not found (measured). A login that nobody listed can be read.
+- On macOS, a process that an isolated command left running, still isolated, can change a folder between the moment a line is looked at and the moment
+  its git runs. On Linux everything in there ends with the command.
 - A line that names a program of the project in an option or a variable (`tar -I ./x`, `GIT_EXTERNAL_DIFF=./x git diff`).
 - What stays in the project and runs later: by the person, by the editor below the top folder, and on Linux a file that instructs an agent where there was
   none (`CLAUDE.md`).
@@ -3856,6 +3859,8 @@ brings a sandbox of its own, off by default.
 
 ### Consequences
 
+- In a folder that contains several repositories, a commit in each of them asks once for a session. In the sessions of one developer (64, most of them in such
+  a folder) that would be one repository at the median, and one card or none in a session of a single repository.
 - New cards at Auto: an address that `npm install` needs, and a program that needs what is closed, each once for a session. On macOS also Swift and Xcode, a
   browser, and an npm package that brings a `.vscode/` folder, which the SDK lets nobody write anywhere in the project.
 - About 0.25 s more for each isolated command on macOS, 0.1 to 0.3 on Linux, and 24 KB of text that the SDK adds to the instructions of a turn.

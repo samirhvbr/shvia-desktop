@@ -358,8 +358,8 @@ const isoladas = new Map();
  * whole line out, tests included.
  */
 async function depoisDaFalha({ tool_use_id, error }) {
-  const linha = isoladas.get(tool_use_id)?.command;
-  if (!linha || !ISOLAMENTO.gitVaiFora() || !/\bgit\b/.test(linha) || !/Read-only file system|Operation not permitted/.test(String(error))) return {};
+  const { command: linha, quem } = isoladas.get(tool_use_id) ?? {};
+  if (!linha || !ISOLAMENTO.gitVaiFora(quem) || !/\bgit\b/.test(linha) || !/Read-only file system|Operation not permitted/.test(String(error))) return {};
   const additionalContext = "No isolamento o .git é só leitura. Rode o git em um comando separado, sem código do projeto na mesma linha: ele roda fora do isolamento e não pede cartão.";
   return { hookSpecificOutput: { hookEventName: "PostToolUseFailure", additionalContext } };
 }
@@ -369,7 +369,7 @@ async function soltar(id, toolInput, motivo, cwd) {
   if (!(await isolando)) return allowDecision(motivo);
   const { onde, quem } = cheio ? { onde: "fora" } : ISOLAMENTO.destino(toolInput, cwd);
   if (onde === "dentro") {
-    isoladas.set(id, toolInput);
+    isoladas.set(id, { ...toolInput, quem });
     return allowDecision("isolado", { ...toolInput, command: ISOLAMENTO.dentro(toolInput.command), dangerouslyDisableSandbox: false });
   }
   if (onde === "perguntar") {

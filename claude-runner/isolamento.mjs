@@ -291,6 +291,8 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
   const chamaOProjeto = () => doGit("config", "-z", "--get-regexp", GIT_RODA_DA_CONFIG)
     .flatMap((f) => f.split("\n").slice(1).join(" ").split(/[\s"']+/)).filter((p) => /[/.]/.test(p) && !/^[-%]/.test(p))
     .some((p) => existe(resolve(raiz, p)) && dentroDe(raiz, real(resolve(raiz, p))));
+  // Folders whose own `.git` is the person's: on Linux, where a command could make one, only when it was there from the start.
+  const daPessoa = [raiz, ...ajuste.grava.map(real)].filter((p) => plataforma === "darwin" || existe(join(p, ".git")));
   const liberados = new Set(); // programs the person let run outside, until this process ends (`rodaCodigo` names them)
   const enderecos = new Set(); // hosts the person opened, the same
   let motivo; // see `impedimento`; looked for once, the first time it matters
@@ -302,27 +304,58 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
   };
   const ativo = () => ajuste.ligado && (motivo ??= preparar()) === "";
 
+  // Where isolated commands write. On Linux also where the client's sessions keep their files, because the SDK takes no patterns there.
+  const gravaveis = () => [raiz, temporaria, ...ajuste.grava.map(real), ...(plataforma === "linux" ? [pastaDasSessoes()] : [])].filter(Boolean);
+
   /**
-   * On Linux nothing holds the place of what does not exist, so an isolated command can leave a `.git` in a folder of the project, and the next git in
-   * there obeys it (measured). These are the repositories that a line would use and that are not the project's own nor its submodules.
+   * The repositories that a git of this line would use, in a folder that isolated commands write in, and that are not the project's own nor its submodules.
+   * No `.git` can be written in the project on macOS, but a folder that already has one can be moved or linked into it, and on Linux it can also be
+   * written. The next git in there would obey it, outside (found in review). When only the shell knows where git will be, it is the whole line.
    */
   function deOutroRepositorio(command, cwd) {
-    if (plataforma !== "linux") return []; // on macOS a rule holds every `.git` below the project
-    let aqui = cwd;
+    if (!/\b(?:git|gh|glab|hub)\b/.test(command)) return [];
+    const MUITAS = 200; // folders to look at; beyond that nobody does it by hand
+    // `W=../x; cd $W && git status`, `for r in a b; do git -C $r status; done`: every value that the line itself gives to a name.
+    const nomes = { HOME: [homedir()] };
+    const vale = (nome, valor) => (nomes[nome] ??= []).push(valor.replace(/^["']|["']$/g, ""));
+    for (const [, nome, valor] of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"`]*"|'[^']*'|[^\s;&|()`]*)/g)) vale(nome, valor);
+    for (const [, nome, lista] of command.matchAll(/\bfor\s+(\w+)\s+in\s+([^;\n]+)/g)) (lista.match(/"[^"]*"|'[^']*'|\S+/g) ?? []).forEach((valor) => vale(nome, valor));
+    /** Every path that this may be, or null when only the shell knows. */
+    const caminhos = (p) => {
+      let textos = [p];
+      for (let i = 0; i < 6 && textos.length <= MUITAS; i++) {
+        textos = textos.flatMap((t) => {
+          const m = /\$(?:\{(\w+)\}|(\w+))/.exec(t);
+          return (m && nomes[m[1] ?? m[2]]?.map((valor) => t.replace(m[0], () => valor))) || [t];
+        });
+      }
+      return textos.length > MUITAS || textos.some((t) => /[$`*?{]/.test(t)) ? null : textos.map((t) => t.replace(/^~(?=\/|$)/, homedir()));
+    };
+    let aqui = [cwd]; // every folder that the line may be in by then: a `cd` in parentheses ends with them
+    let temGit = false;
+    let soOShellSabe = /\bGIT_(?:DIR|WORK_TREE)=|\s-execdir\s/.test(command);
     const usadas = new Set();
     for (const { cmd, args } of segmentosEfetivos(command).flatMap(comandosDoSegmento)) {
       if (cmd === "cd" || cmd === "pushd") {
-        const para = args.find((a) => !a.startsWith("-")) ?? homedir();
-        aqui = !aqui || /[$`*?]/.test(para) ? null : resolve(aqui, para.replace(/^~(?=\/|$)/, homedir()));
+        const para = args.find((a) => !a.startsWith("-"));
+        const destinos = para === undefined ? [homedir()] : caminhos(para);
+        if (destinos === null || aqui.length * (destinos.length + 1) > MUITAS) soOShellSabe = true;
+        else aqui = [...new Set([...aqui, ...aqui.flatMap((d) => destinos.map((p) => resolve(d, p)))])];
+      } else if (/^(?:git|gh|glab|hub)$/.test(cmd)) {
+        temGit = true;
+        const trocas = args.filter((_, i) => args[i - 1] === "-C").map(caminhos);
+        if (trocas.includes(null) || args.some((a) => a.startsWith("--git-dir")) || trocas.reduce((n, ps) => n * ps.length, aqui.length) > MUITAS) soOShellSabe = true;
+        else trocas.reduce((ds, ps) => ds.flatMap((d) => ps.map((p) => resolve(d, p))), aqui).forEach((d) => usadas.add(d));
       }
-      if (/^(?:git|gh|glab|hub)$/.test(cmd)) usadas.add(args.reduce((d, a, i) => (d && args[i - 1] === "-C" ? resolve(d, a) : d), aqui));
     }
-    const proprias = usadas.size ? [raiz, ...submodulos()] : [];
-    return [...usadas].flatMap((d) => {
-      if (!d) return [command]; // who knows where it is
-      for (let p = real(d); dentroDe(raiz, p) && !proprias.includes(p); p = dirname(p)) if (existe(join(p, ".git"))) return [`git em ${relative(raiz, p)}`];
+    if (temGit && soOShellSabe) return [command];
+    const proprias = new Set([...daPessoa, ...submodulos()]);
+    return [...usadas].flatMap((d) => gravaveis().flatMap((g) => {
+      const la = real(d);
+      if (!dentroDe(g, la)) return dentroDe(g, resolve(d)) ? [`git em ${d}`] : []; // a link in there that leads out
+      for (let p = la; dentroDe(g, p) && !proprias.has(p); p = dirname(p)) if (existe(join(p, ".git"))) return [`git em ${p}`];
       return [];
-    });
+    }));
   }
 
   return {
@@ -346,11 +379,11 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
           denyRead: LOGINS.map((p) => join(homedir(), p)),
           // The whole `.git`: a repository of the command's own put in the index makes the next `git status`, outside, run its code (measured).
           denyWrite: [
-            ...pastasDoGit(raiz), ...ganchos(), ...gitDosSubmodulos(), ...configs(), ...protegidos(raiz, plataforma),
+            ...[raiz, ...ajuste.grava.map(real)].flatMap(pastasDoGit), ...ganchos(), ...gitDosSubmodulos(), ...configs(), ...protegidos(raiz, plataforma),
             // Patterns, which only macOS takes, and which cover what is under what they match: a repository in any folder of the project, and what is in
             // the folders of the other sessions. Not that whole folder, which is also what `*` and `**` mean: the client writes there, from inside, in
             // which folder the shell ended, and without that every command fails (measured).
-            ...(plataforma === "darwin" ? [join(raiz, "**", ".git"), join(pastaDasSessoes(), "*", "*")] : []),
+            ...(plataforma === "darwin" ? [...[raiz, ...ajuste.grava].map((p) => join(p, "**", ".git")), join(pastaDasSessoes(), "*", "*"), join(pastaDasSessoes(), ".git")] : []),
           ],
         },
         credentials: { envVars: LOGIN_NO_AMBIENTE.map((name) => ({ name, mode: "deny" })) },
@@ -370,8 +403,8 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
       return { onde: dangerouslyDisableSandbox || codigo.every(apple) ? "perguntar" : "dentro", quem };
     },
     liberar: (quem) => quem.forEach((p) => liberados.add(p)),
-    /** Does a line with only git run outside? */
-    gitVaiFora: () => !gitRodaOProjeto,
+    /** Would git alone, in a line of its own, run outside? `quem` is what sent the line in there. */
+    gitVaiFora: (quem) => !gitRodaOProjeto && !quem.some((q) => q.startsWith("git em ")),
 
     /**
      * What this line, which runs outside, would put in git and should not:
