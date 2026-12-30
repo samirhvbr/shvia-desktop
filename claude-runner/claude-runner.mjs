@@ -646,7 +646,7 @@ async function marker() {
 
 // An empty input stream holds back the new user message until the *same*
 // query has identified its account and the native host commits its wait.
-function heldQuery(signal, run) {
+function heldQuery({ signal, run, options = turnOptions(run) } = {}) {
   let release;
   const pending = new Promise(resolve => { release = resolve; });
   const prompt = (async function* () {
@@ -656,10 +656,44 @@ function heldQuery(signal, run) {
       parent_tool_use_id: null, session_id: sessionId,
     };
   })();
-  const q = query({ prompt, options: turnOptions(run) });
-  const close = () => { release(null); q.close?.(); };
+  const q = query({ prompt, options });
+  const close = () => {
+    signal?.removeEventListener("abort", close);
+    release(null);
+    q.close?.();
+  };
   signal?.addEventListener("abort", close, { once: true });
   return { q, release, close, run };
+}
+
+// SDK 0.3.358 updates the session journal as soon as a query resumes it.
+// Read usage without resuming so a delayed check cannot invalidate its own proof.
+async function readQuota(proof, signal) {
+  const options = { cwd: PROJECT_DIR, settingSources: [], persistSession: false };
+  // Even an empty string can start a model request. Never release a user
+  // message to either of these control queries.
+  const client = heldQuery({ signal, options });
+  let meter = client;
+  try {
+    const account = await client.q.accountInfo();
+    const identity = accountKey("claude", account);
+    if (signal.aborted || !identity || identity !== proof.identity) return null;
+    if (usageHome) {
+      meter = heldQuery({ signal, options: {
+        ...options, env: { ...process.env, CLAUDE_CONFIG_DIR: usageHome },
+      } });
+      if (accountKey("claude", await meter.q.accountInfo()) !== identity || signal.aborted) return null;
+    }
+    const method = metodoDeUso(meter.q);
+    if (!method) return null;
+    const reading = claudeWindows(account, await meter.q[method]({ skipBehaviors: true }), proof.window);
+    return { identity, reading };
+  } finally {
+    if (!signal.aborted) {
+      if (meter !== client) meter.close();
+      client.close();
+    }
+  }
 }
 
 const quotaControl = continuation({
@@ -678,23 +712,13 @@ const quotaControl = continuation({
         (!run || Number(argOf("--teto-iteracoes")) !== run.maxIterations || RUN.maxBudgetUsd !== run.maxCostUsd)) return null;
     if (run && (!Number.isFinite(proof.turnCost) || proof.turnCost < 0 || run.costUsd < proof.turnCost)) return null;
     if (sessionId !== proof.session || proof.marker !== await marker() || signal.aborted) return null;
-    const held = heldQuery(signal, run);
-    const account = await held.q.accountInfo();
-    if (signal.aborted || accountKey("claude", account) !== proof.identity) return null;
-    const meter = usageHome ? query({ prompt: "", options: {
-      cwd: PROJECT_DIR, settingSources: [], persistSession: false,
-      env: { ...process.env, CLAUDE_CONFIG_DIR: usageHome },
-    } }) : held.q;
-    let reading;
-    try {
-      const method = metodoDeUso(meter);
-      if (!method || (usageHome && accountKey("claude", await meter.accountInfo()) !== proof.identity)) return null;
-      reading = claudeWindows(account, await meter[method]({ skipBehaviors: true }), proof.window);
-    } finally {
-      if (usageHome) meter.close?.();
-    }
-    const result = renewal(proof, { identity: accountKey("claude", account), marker: proof.marker, reading }, Date.now(), previous);
-    return result?.ready ? { ...result, held } : result;
+    const usage = await readQuota(proof, signal);
+    if (!usage || signal.aborted || sessionId !== proof.session) return null;
+    const result = renewal(proof, { ...usage, marker: await marker() }, Date.now(), previous);
+    if (signal.aborted || !result?.ready) return result;
+    const held = heldQuery({ signal, run });
+    if (accountKey("claude", await held.q.accountInfo()) !== proof.identity || signal.aborted) return null;
+    return { ...result, held };
   },
   start(text, proof, { held }) {
     queue.push({ text, held });

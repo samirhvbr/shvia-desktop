@@ -19,17 +19,29 @@ const reset = Math.floor(Date.now() / 1000) - 30;
 const fakeClaude = `
 import { readFileSync, appendFileSync } from "node:fs";
 const state = () => JSON.parse(readFileSync("state.json"));
+let journalChanged = false;
 export async function getSessionInfo(sessionId, {dir}) {
-  return { sessionId, cwd: dir, lastModified: state().changed ? 22 : 11 };
+  return { sessionId, cwd: dir, lastModified: state().changed || journalChanged ? 22 : 11 };
 }
 export function query({ prompt, options }) {
+  // The published SDK updates the journal on resume even before it receives a prompt.
+  if (options.resume && state().touchOnResume) journalChanged = true;
+  if (prompt === "") appendFileSync("calls.jsonl", JSON.stringify({content:prompt})+"\\n");
+  const account = () => {
+    if (options.resume && state().resumeAccount) return state().resumeAccount;
+    if (options.env?.CLAUDE_CONFIG_DIR && state().meterAccount) return state().meterAccount;
+    return state().account;
+  };
   return {
-    accountInfo: async () => ({ email: state().account, apiProvider: "firstParty", organization: "example", subscriptionType: "Claude Pro" }),
-    getUsage: async () => ({subscription_type:"pro",rate_limits_available:true,rate_limits:state().offline?null:{
-      five_hour: state().missing ? null : { utilization:state().used, resets_at:state().reset==null?null:new Date(state().reset*1000).toISOString() },
-      seven_day:state().closed || state().weekly!=null ?
-        { utilization:state().closed?100:state().weekly,resets_at:new Date(state().weeklyReset*1000).toISOString() }:null
-    }}),
+    accountInfo: async () => ({ email: account(), apiProvider: "firstParty", organization: "example", subscriptionType: "Claude Pro" }),
+    getUsage: async () => {
+      if (state().changeDuringRead) journalChanged = true;
+      return {subscription_type:"pro",rate_limits_available:true,rate_limits:state().offline?null:{
+        five_hour: state().missing ? null : { utilization:state().used, resets_at:state().reset==null?null:new Date(state().reset*1000).toISOString() },
+        seven_day:state().closed || state().weekly!=null ?
+          { utilization:state().closed?100:state().weekly,resets_at:new Date(state().weeklyReset*1000).toISOString() }:null
+      }};
+    },
     close() {},
     async *[Symbol.asyncIterator]() {
       let content=prompt;
@@ -611,6 +623,58 @@ test("Claude requires an exact personal subscription label", () => {
   for (const subscriptionType of ["Claude Team", "Claude Enterprise", "Claude Pro trial", "Max", "team", null]) {
     assert.equal(accountKey("claude", { ...account, subscriptionType }), null);
   }
+});
+
+for (const separate of [false, true]) {
+  test("Claude keeps the journal intact on repeated checks with " +
+    (separate ? "a separate usage home" : "the default usage home"), {timeout:10000}, async t => {
+    const {open, calls, update} = sandbox(t, "claude");
+    const client = open(separate ? ["--quota-read-home", "meter"] : []);
+    client.send(input);
+    const {proof} = await client.until("__quota_offer");
+    update({touchOnResume:true, offline:true});
+    const check = async () => {
+      client.send({type:"__quota_check", attempt, proof});
+      return (await client.until(["__quota_ready", "__quota_blocked", "__quota_refused"])).type;
+    };
+    assert.equal(await check(), "__quota_blocked");
+    assert.equal(await check(), "__quota_blocked");
+    update({offline:false, used:0, reset:null, weekly:25});
+    assert.equal(await check(), "__quota_blocked");
+    assert.equal(await check(), "__quota_ready");
+    await client.close();
+    assert.equal(calls().length, 1);
+  });
+}
+
+test("Claude verifies the meter and the resumed account independently", {timeout:10000}, async t => {
+  const {open, calls, update} = sandbox(t, "claude");
+  const client = open(["--quota-read-home", "meter"]);
+  client.send(input);
+  const {proof} = await client.until("__quota_offer");
+  update({used:1, reset:reset+7200});
+  for (const field of ["meterAccount", "resumeAccount", "account"]) {
+    update({[field]:"different@example.invalid"});
+    client.send({type:"__quota_check", attempt, proof});
+    const event = await client.until(["__quota_ready", "__quota_blocked", "__quota_refused"]);
+    assert.equal(event.type, "__quota_refused", field);
+    update({[field]:"demo@example.invalid"});
+  }
+  await client.close();
+  assert.equal(calls().length, 1);
+});
+
+test("Claude rejects a session that changed while reading the meter", {timeout:10000}, async t => {
+  const {open, calls, update} = sandbox(t, "claude");
+  const client = open();
+  client.send(input);
+  const {proof} = await client.until("__quota_offer");
+  update({changeDuringRead:true, used:1, reset:reset+7200});
+  client.send({type:"__quota_check", attempt, proof});
+  const event = await client.until(["__quota_ready", "__quota_blocked", "__quota_refused"]);
+  assert.equal(event.type, "__quota_refused");
+  await client.close();
+  assert.equal(calls().length, 1);
 });
 
 test("Claude retries an offline meter and requires a fresh pair of readings after it returns", {timeout:10000}, async t => {

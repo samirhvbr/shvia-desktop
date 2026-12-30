@@ -49,6 +49,8 @@ scheme and effective port. Another service on the same hostname does not inherit
   agreement with the current session policy. Live changes require Desktop
   #338 and Web support. Recovery after a restart requires a cache index
   and matching single-use values in app data and OS temporary storage.
+  Since `1.53.2`, Claude checks usage without touching the saved session
+  and verifies the account again when it prepares to resume.
   See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`

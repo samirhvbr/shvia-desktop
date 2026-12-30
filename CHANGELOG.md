@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.53.2 - Check Claude usage without reopening the waiting session
+
+Claude can now retry an unavailable meter without changing the saved
+session. The published client updates its journal when a query resumes,
+even before receiving a message. That change used to end the wait on the
+next check. Usage checks now keep input suspended in both the default
+and separate usage profiles. They send no prompt and leave the journal
+intact. The runner checks the session again after reading usage and
+verifies the account on the resumed query before accepting a new turn.
+
+This builds on #334 and still requires a compatible Web client and
+explicit consent for the run.
+
 ## 1.53.1 - Retry unavailable Claude usage and bind each wait to the confirmed session level
 
 An offline Claude meter can return null even when it advertises usage.

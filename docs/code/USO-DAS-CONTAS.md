@@ -252,6 +252,13 @@ session keeps the original protocol without a `run` field.
    not create an offer. Recheck after at least a minute. An idle window
    needs two fresh observations after connectivity returns.
 
+   Since 1.53.2, Claude reads usage with a suspended input stream and
+   session persistence disabled, including for a separate usage profile.
+   The runner checks the saved session before and after the read. Resuming
+   a query can change its journal, so the runner resumes only after
+   confirming renewal. It verifies the account again on that query before
+   allowing the host to commit the new turn.
+
    As of 1.52.2, the two checks must belong to the same attempt, account
    and session, show the same set of windows, and agree on whether the
    original window is missing or has zero use without a date. Usage in
