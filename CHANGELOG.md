@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.52.4 - Recognize personal Claude subscriptions across account and usage reports
+
+Desktop matches the SDK account names `Claude Max` and `Claude Pro` with the
+respective usage IDs `max` and `pro`. Stored IDs remain valid. Other plans,
+missing account information and conflicting usage reports stay ineligible.
+
 ## 1.52.3 - Cancel Code waits when a window loses its owner
 
 Signing out, changing accounts or closing a window removes its offers and

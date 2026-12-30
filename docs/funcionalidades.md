@@ -38,6 +38,8 @@ scheme and effective port. Another service on the same hostname does not inherit
   Since `1.52.3`, signing out, switching accounts or closing the owning
   window cancels the wait, including its record on disk. A page reload
   or hiding the window in the tray preserves the wait.
+  Since `1.52.4`, the Claude account name and usage plan ID can differ in
+  format for Max and Pro. They must still identify the same plan.
   See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`

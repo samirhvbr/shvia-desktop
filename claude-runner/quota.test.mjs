@@ -24,7 +24,7 @@ export async function getSessionInfo(sessionId, {dir}) {
 }
 export function query({ prompt, options }) {
   return {
-    accountInfo: async () => ({ email: state().account, apiProvider: "firstParty", organization: "example", subscriptionType: "pro" }),
+    accountInfo: async () => ({ email: state().account, apiProvider: "firstParty", organization: "example", subscriptionType: "Claude Pro" }),
     getUsage: async () => ({subscription_type:"pro",rate_limits_available:true,rate_limits:{
       five_hour: state().missing ? null : { utilization:state().used, resets_at:state().reset==null?null:new Date(state().reset*1000).toISOString() },
       seven_day:state().closed || state().weekly!=null ?
@@ -452,6 +452,29 @@ test("Claude matches every sibling reset by name across reordered model windows"
     [model("a",900_000),model("b",600_000)],
     [model("a",600_000),{display_name:"b",utilization:0,resets_at:null}],
   ]) assert.equal(next(changed).reset,first.reset+60_000);
+});
+
+for (const [label, plan] of [["Claude Max", "max"], ["Claude Pro", "pro"]]) {
+  test(label + " identifies the same personal plan across accountInfo and usage", () => {
+    const account = { email: "user@example.invalid", apiProvider: "firstParty", organization: "demo", subscriptionType: label };
+    const identity = accountKey("claude", account);
+    assert.ok(identity);
+    assert.equal(identity, accountKey("claude", { ...account, subscriptionType: plan }));
+    const usage = { subscription_type: plan, rate_limits_available: true, rate_limits: {
+      five_hour: { utilization: 100, resets_at: new Date(reset * 1000).toISOString() },
+    } };
+    assert.equal(claudeWindows(account, usage).window, "five_hour");
+    for (const other of [plan === "pro" ? "max" : "pro", label, null]) {
+      assert.equal(claudeWindows(account, { ...usage, subscription_type: other }), null);
+    }
+  });
+}
+
+test("Claude requires an exact personal subscription label", () => {
+  const account = { email: "user@example.invalid", apiProvider: "firstParty", organization: "demo" };
+  for (const subscriptionType of ["Claude Team", "Claude Enterprise", "Claude Pro trial", "Max", "team", null]) {
+    assert.equal(accountKey("claude", { ...account, subscriptionType }), null);
+  }
 });
 
 test("only a verified plan may retry an idle bucket, and a provider denial never authorizes a call",()=>{

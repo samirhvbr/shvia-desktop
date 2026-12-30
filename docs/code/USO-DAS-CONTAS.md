@@ -116,8 +116,11 @@ attachments and tool calls are never replayed.
 
 - Claude requires a rejected plan bucket and a failed assistant result with
   a typed rate limit. A first-party personal Pro or Max account must expose
-  its identity, organization, subscription and matching usage window. A
-  credential-only profile gets its separate usage home. A default profile
+  its identity, organization, subscription and matching usage window.
+  Since 1.52.4, Desktop maps `Claude Max` and `Claude Pro` from
+  `accountInfo()` to `max` and `pro` for identity and usage checks.
+  Those exact IDs also remain valid account labels. The usage report must
+  supply the matching ID. A credential-only profile gets its separate usage home. A default profile
   sharing its usage cache with a registered credential-only profile is
   ineligible. Restoring uses the original session ID and requires matching
   local session metadata in the project directory. The SDK receives no

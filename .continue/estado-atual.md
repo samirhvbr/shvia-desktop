@@ -1,12 +1,13 @@
 # ShvIA Desktop — Estado e Continuidade
 
-> Local development, 2026-12-30 (version 1.52.3). Code can send one new
+> Local development, 2026-12-30 (version 1.52.4). Code can send one new
 > turn to a verified local subscription session after an explicit opt-in.
 > Closing the window, signing out or changing accounts cancels its waits.
 > The Desktop preserves Run limits and the original 12-hour deadline.
 > Two consecutive checks must agree on the idle state and window set.
 > Usage can change within open sibling windows. A drift of up to 60 seconds
 > in each reset timestamp is allowed. Missing telemetry breaks the pair.
+> Claude Max and Pro labels were checked against SDK 0.3.358 offline.
 > Tests use simulated providers. Real renewals and installed
 > sleep inhibitors still need platform validation. The activity summary uses
 > the window's verified account. Pauses require explicit plan evidence.

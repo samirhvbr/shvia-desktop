@@ -14,13 +14,21 @@ export async function boundedRead(read) {
   finally { clearTimeout(timer); }
 }
 
+// Agent SDK 0.3.358 returns a display name in accountInfo() and a plan ID
+// in usage. Keep the ID in the identity so existing waits still match.
+function claudePlan(subscriptionType) {
+  if (subscriptionType === "Claude Max" || subscriptionType === "max") return "max";
+  if (subscriptionType === "Claude Pro" || subscriptionType === "pro") return "pro";
+  return null;
+}
+
 export function accountKey(engine, info) {
   const email = info?.email?.trim().toLowerCase();
   if (!email) return null;
   if (engine === "claude") {
-    if (info.apiProvider !== "firstParty" || !info.organization?.trim()
-        || !["max", "pro"].includes(info.subscriptionType)) return null;
-    return digest(engine, email, info.organization, info.subscriptionType);
+    const plan = claudePlan(info.subscriptionType);
+    if (info.apiProvider !== "firstParty" || !info.organization?.trim() || !plan) return null;
+    return digest(engine, email, info.organization, plan);
   }
   // The protocol has no unique organization id. Only personal subscriptions
   // can be identified by this account response.
@@ -68,7 +76,7 @@ function readings(windows, target) {
 
 export function claudeWindows(account, usage, target) {
   const limits = usage?.rate_limits;
-  if (!accountKey("claude", account) || account.subscriptionType !== usage?.subscription_type
+  if (!accountKey("claude", account) || claudePlan(account.subscriptionType) !== usage?.subscription_type
       || limits?.extra_usage?.is_enabled) return null;
   if (target && usage.rate_limits_available === false && limits == null) return { window: target, retry: true };
   if (usage.rate_limits_available !== true || !limits) return null;
