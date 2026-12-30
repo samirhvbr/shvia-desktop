@@ -829,6 +829,9 @@ fn local_agent_action(window: &WebviewWindow, req: &str, value: &serde_json::Val
                     return resume_owner::refused(window, req);
                 }
             }
+            if send_approval(window, req, value, &owner_window) {
+                return;
+            }
             let ok = send(window, value, &owner_window);
             reply(window, req, ok, serde_json::json!({ "ok": ok }));
         }

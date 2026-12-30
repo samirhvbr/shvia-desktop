@@ -7,6 +7,7 @@
 
 use super::*;
 use std::collections::VecDeque;
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// One engine process of one session of a window. `gen` is the session's generation: the
@@ -118,6 +119,13 @@ pub(super) enum Aviso {
     Terminou(String),
 }
 
+/// Acknowledgments belong to a single generation and never enter the replay log.
+struct PendingApproval {
+    ticket: String,
+    plan: bool,
+    reply: mpsc::Sender<String>,
+}
+
 /// What the shell keeps of one session so that a page loading again can pick it up (1.8.2).
 ///
 /// Until this, a new document in the window killed its agents (1.6.11): nothing could re-attach,
@@ -138,8 +146,9 @@ pub(super) struct Registro {
     /// the session, as before 1.8.2: an old page never comes back for it.
     retomavel: bool,
     /// What the page needs to serve the session again with nothing of its own: the project, its
-    /// name, the folder, the engine and the approval mode it was started with.
+    /// name, the folder, the engine and the last confirmed approval mode.
     info: serde_json::Value,
+    pending_approval: Option<PendingApproval>,
     seq: u64,
     log: VecDeque<(u64, String)>,
     bytes: usize,
@@ -157,6 +166,7 @@ impl Registro {
             gen,
             retomavel,
             info,
+            pending_approval: None,
             seq: 0,
             log: VecDeque::new(),
             bytes: 0,
@@ -171,6 +181,24 @@ impl Registro {
 
     fn rotulo(&self) -> String {
         self.info.get("rotulo").and_then(|r| r.as_str()).unwrap_or_default().to_string()
+    }
+
+    /// Consume private replies, including stale ones, without advancing the replay cursor.
+    fn approval_reply(&mut self, line: &str) -> bool {
+        if !line.contains("__approval_applied") {
+            return false;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(line) else { return false };
+        if v["type"] != "__approval_applied" {
+            return false;
+        }
+        let Some(level @ ("auto" | "edit" | "manual")) = v["level"].as_str() else { return true };
+        if let Some(pending) = self.pending_approval.take_if(|p| v["ticket"] == p.ticket) {
+            // Keep the separate Plan fence on a bare reload.
+            self.info["aprovacao"] = if pending.plan && level == "manual" { "plan" } else { level }.into();
+            let _ = pending.reply.send(level.to_owned());
+        }
+        true
     }
 
     /// One line the engine printed: numbered, logged, and read for the state a bare page needs.
@@ -399,12 +427,39 @@ impl Sidecars {
         Some(Retomada { eventos, ate, lacuna, encerrada })
     }
 
-    /// A line the engine printed, logged under its session. `None` = not the live generation of
-    /// that key (respawned or ended): the line is a leftover, and nobody is told. Otherwise its
-    /// number, whether a page is attached to receive it now, and the notice it deserves.
+    /// Only a local Claude session needs an acknowledgment. Other engines keep their
+    /// ordinary send path. Replace a superseded request instead of queuing stale replies.
+    fn request_approval(&self, key: &str, level: &serde_json::Value) -> Result<Option<mpsc::Receiver<String>>, ()> {
+        let ticket = uuid::Uuid::new_v4().to_string();
+        let (tx, rx) = mpsc::channel();
+        let gen = {
+            let mut regs = self.regs.lock().map_err(|_| ())?;
+            let r = regs.get_mut(key).ok_or(())?;
+            if r.info["motor"] != "claude" {
+                return Ok(None);
+            }
+            if !r.anexada || r.encerrada {
+                return Err(());
+            }
+            r.pending_approval = Some(PendingApproval { ticket: ticket.clone(), plan: level == "plan", reply: tx });
+            r.gen
+        };
+        // Forward only the level. A caller cannot supply a native ticket or answer a gate here.
+        let line = serde_json::json!({"type":"approval", "level":level, "ticket":ticket});
+        if !self.write_line(key, &line.to_string(), Some(gen)) {
+            return Err(());
+        }
+        Ok(Some(rx))
+    }
+
+    /// Log public output from this generation. Private acknowledgments and stale output
+    /// never reach the page or its replay log.
     pub(super) fn anotar_saida(&self, chave: &str, gen: u64, linha: &str) -> Option<(u64, bool, Option<Aviso>)> {
         let mut regs = self.regs.lock().ok()?;
         let r = regs.get_mut(chave).filter(|r| r.gen == gen)?;
+        if r.approval_reply(linha) {
+            return None;
+        }
         let (seq, aviso) = r.anotar_saida(linha);
         Some((seq, r.anexada, aviso))
     }
@@ -589,10 +644,14 @@ impl Sidecars {
     /// do anna encher (tool longa, gate bloqueante), só esta chamada trava;
     /// outras janelas e o spawn/kill continuam funcionando.
     fn send_line(&self, chave: &str, line: &str) -> bool {
+        self.write_line(chave, line, None)
+    }
+
+    fn write_line(&self, chave: &str, line: &str, expected_gen: Option<u64>) -> bool {
         let mut sidecar = match self.map.lock() {
             Ok(mut map) => match map.get_mut(chave) {
-                Some(slot) => slot.take(),
-                None => None,
+                Some(slot) if expected_gen.is_none_or(|gen| slot.as_ref().is_some_and(|s| s.gen == gen)) => slot.take(),
+                _ => None,
             },
             Err(_) => None,
         };
@@ -601,7 +660,7 @@ impl Sidecars {
         };
         let ok = writeln!(sc.stdin, "{line}").and_then(|_| sc.stdin.flush()).is_ok();
         if let Ok(mut map) = self.map.lock() {
-            if let Some(slot) = map.get_mut(chave) {
+            if let Some(slot) = map.get_mut(chave).filter(|slot| slot.is_none()) {
                 *slot = Some(sc);
             }
             // Se a janela foi removida entre os dois locks, recria sem gravar
@@ -1017,6 +1076,27 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
         resposta["accountLabel"] = serde_json::json!(rotulo);
     }
     reply(window, req, true, resposta);
+}
+
+/// A successful pipe write is insufficient when an older runner can ignore the line.
+/// Keep writes in session order, but wait for the runner off the UI thread.
+pub(super) fn send_approval(window: &WebviewWindow, req: &str, v: &serde_json::Value, owner: &str) -> bool {
+    if v["payload"]["type"] != "approval" {
+        return false;
+    }
+    let result = sessao_do_pedido(v).and_then(|session| {
+        window.state::<Sidecars>().request_approval(&chave(owner, &session), &v["payload"]["level"])
+    });
+    let failure = || serde_json::json!({ "ok": false, "codigo": "claude_approval_unconfirmed" });
+    match result {
+        Ok(None) => return false,
+        Err(()) => reply(window, req, false, failure()),
+        Ok(Some(rx)) => fora_da_ui(window, req, move |_| match rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(level) => (true, serde_json::json!({ "ok": true, "level": level })),
+            Err(_) => (false, failure()),
+        }),
+    }
+    true
 }
 
 pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: &str) -> bool {
@@ -1513,6 +1593,67 @@ mod tests_retomada {
 
     fn info(rotulo: &str) -> serde_json::Value {
         serde_json::json!({ "projectId": "42", "rotulo": rotulo, "pasta": "/tmp", "motor": "claude", "aprovacao": "auto" })
+    }
+
+    #[test]
+    fn claude_only_confirms_the_current_ticket_and_keeps_the_open_gate_on_reload() {
+        let sc = Sidecars::default();
+        let key = chave("main", "p1");
+        let (child, stdin) = processo();
+        let gen = sc.insert_com(key.clone(), child, stdin, true, info("example"));
+        sc.anotar_saida(&key, gen, r#"{"type":"gate_request","id":"g1"}"#).unwrap();
+        let request = |level: &str| {
+            let rx = sc.request_approval(&key, &level.into()).unwrap().unwrap();
+            let ticket = sc.regs.lock().unwrap()[&key].pending_approval.as_ref().unwrap().ticket.clone();
+            (rx, ticket)
+        };
+        let ack = |gen, ticket: &str, level: &str| {
+            let line = serde_json::json!({"type":"__approval_applied", "level":level, "ticket":ticket});
+            assert!(sc.anotar_saida(&key, gen, &line.to_string()).is_none());
+        };
+        let (old, first) = request("edit");
+        assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Empty), "a pipe write alone cannot confirm a change");
+        let (current, second) = request("manual");
+        assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        ack(gen, &first, "edit");
+        ack(gen + 1, &second, "manual");
+        ack(gen, &second, "unknown");
+        assert_eq!(current.try_recv(), Err(mpsc::TryRecvError::Empty));
+        assert_eq!(sc.listar("main")[0]["info"]["aprovacao"], "auto");
+        ack(gen, &second, "manual");
+        assert_eq!(current.try_recv().unwrap(), "manual");
+        ack(gen, &second, "auto");
+        sc.soltar_janela("main");
+        let session = &sc.listar("main")[0];
+        assert_eq!(session["info"]["aprovacao"], "manual");
+        assert_eq!(session["abertos"][0]["id"], "g1");
+        assert_eq!(session["seq"], 1);
+        assert!(!session.to_string().contains(&second));
+        assert!(sc.request_approval(&key, &"auto".into()).is_err());
+        sc.kill_one("main");
+    }
+
+    #[test]
+    fn approval_acknowledgments_are_local_to_claude_and_preserve_plan() {
+        let sc = Sidecars::default();
+        let key = chave("main", "p1");
+        for engine in ["gateway", "codex", "claude"] {
+            let mut meta = info("example");
+            meta["motor"] = engine.into();
+            let (child, stdin) = processo();
+            let gen = sc.insert_com(key.clone(), child, stdin, true, meta);
+            let rx = sc.request_approval(&key, &"plan".into()).unwrap();
+            if engine == "claude" {
+                let ticket = sc.regs.lock().unwrap()[&key].pending_approval.as_ref().unwrap().ticket.clone();
+                let line = serde_json::json!({"type":"__approval_applied","ticket":ticket,"level":"manual"});
+                sc.anotar_saida(&key, gen, &line.to_string());
+                assert_eq!(rx.unwrap().try_recv().unwrap(), "manual");
+                assert_eq!(sc.listar("main")[0]["info"]["aprovacao"], "plan");
+            } else {
+                assert!(rx.is_none());
+            }
+            sc.kill_one("main");
+        }
     }
 
     fn ha_quanto(segundos: u64) -> Instant {
