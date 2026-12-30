@@ -68,11 +68,18 @@ require("node:readline").createInterface({input:process.stdin}).on("line",raw=>{
     turns:[{id:s.changed?"different":"failed-id",status:"failed",error:{codexErrorInfo:"usageLimitExceeded"},completedAt:10}]};
   if(method==="initialize") return answer({});
   if(method==="command/exec") return answer({exitCode:JSON.stringify(params.command).includes("shvia-sandbox-controle")?0:2});
+  const policy={model:"test",modelProvider:"openai",cwd:process.cwd(),approvalPolicy:"on-request",approvalsReviewer:"user"};
+  const sandbox={type:"workspaceWrite",writableRoots:[],networkAccess:false,excludeTmpdirEnvVar:false,excludeSlashTmp:false};
   if(method==="thread/start" || method==="thread/resume") {
     if(method==="thread/resume" && params.threadId!==s.session) process.exit(4);
-    return answer({thread,model:params.model,approvalPolicy:params.approvalPolicy,modelProvider:"openai",cwd:process.cwd(),sandbox:{type:"workspaceWrite"}});
+    return answer({thread,...policy,model:params.model,approvalPolicy:params.approvalPolicy,sandbox,...s.policy});
   }
-  if(method==="thread/read") return answer({thread});
+  if(method==="thread/read") {
+    if(s.settings) send({method:"thread/settings/updated",params:{
+      threadId:s.settingsThread || s.session,threadSettings:{...policy,sandboxPolicy:sandbox,...s.settings}
+    }});
+    return answer({thread});
+  }
   if(method==="account/read") return answer({account:{type:"chatgpt",email:s.account,planType:"plus"}});
   if(method==="account/rateLimits/read") return answer({rateLimits:{planType:"plus",
     secondary:s.closed || s.weekly!=null ? {windowDurationMins:10080,usedPercent:s.closed?100:s.weekly,resetsAt:s.weeklyReset}:null,
@@ -135,10 +142,139 @@ function sandbox(t, engine) {
       send({type:"exit"});
       assert.equal((await once(child,"exit"))[0],0,stderr);
     };
-    return {send,until,close};
+    const finish = async () => {
+      child.stdin.end();
+      const events = [];
+      for await (const line of reader) events.push(JSON.parse(line));
+      return events;
+    };
+    return {send,until,close,finish};
   }
   return {open,calls,update};
 }
+
+for (const level of ["manual", "edit", "auto"]) {
+  test("Claude reports the effective " + level + " approval at offer and readiness", {timeout:10000}, async t => {
+    const {open, update} = sandbox(t, "claude");
+    const client = open(["--aprovacao", level]);
+    client.send(input);
+    const offer = await client.until("__quota_offer");
+    update({used:1, reset:reset+7200});
+    client.send({type:"__quota_check", attempt, proof:offer.proof});
+    const ready = await client.until("__quota_ready");
+    await client.close();
+    assert.deepEqual([offer.approval, ready.approval], [level, level]);
+  });
+}
+
+test("Claude reports the restored process level even if it differs from the offer", {timeout:10000}, async t => {
+  const {open, update, calls} = sandbox(t, "claude");
+  const first = open(["--aprovacao", "auto"]);
+  first.send(input);
+  const offer = await first.until("__quota_offer");
+  await first.close();
+  const next = open(["--aprovacao", "manual"]);
+  update({used:1, reset:reset+7200});
+  next.send({type:"__quota_restore", proof:offer.proof});
+  next.send({type:"__quota_check", attempt, proof:offer.proof});
+  const ready = await next.until("__quota_ready");
+  await next.close();
+  assert.deepEqual([offer.approval, ready.approval], ["auto", "manual"]);
+  assert.equal(calls().length, 1);
+});
+
+const codexTest = {timeout:10000, skip:process.platform === "win32"};
+test("Codex reports its sandbox without echoing the page level", codexTest, async t => {
+  const {open, update} = sandbox(t, "codex");
+  const first = open(["--aprovacao", "manual"]);
+  first.send(input);
+  const offer = await first.until("__quota_offer");
+  await first.close();
+  const next = open(["--aprovacao", "auto"]);
+  update({used:1, reset:reset+7200});
+  next.send({type:"__quota_restore", proof:offer.proof});
+  next.send({type:"__quota_check", attempt, proof:offer.proof});
+  const ready = await next.until("__quota_ready");
+  await next.close();
+  assert.deepEqual([offer.approval, ready.approval], ["sandbox", "sandbox"]);
+});
+
+test("Codex needs a confirmed human reviewer and the expected sandbox to offer a wait", codexTest, async t => {
+  const {open, update} = sandbox(t, "codex");
+  for (const policy of [
+    {approvalsReviewer:"auto_review"}, {approvalsReviewer:"guardian_subagent"}, {approvalsReviewer:null},
+    {approvalPolicy:"never"}, {sandbox:{type:"dangerFullAccess"}}, {sandbox:{type:"workspaceWrite",networkAccess:true}},
+    {sandbox:{type:"workspaceWrite",writableRoots:["/extra"]}},
+  ]) {
+    update({policy});
+    const client = open();
+    client.send(input);
+    const events = await client.finish();
+    assert.ok(events.some(e => e.type === "turn_done"));
+    assert.ok(!events.some(e => e.type === "__quota_offer"), JSON.stringify(policy));
+  }
+});
+
+test("Codex rejects a restored session with a different reviewer", codexTest, async t => {
+  const {open, update, calls} = sandbox(t, "codex");
+  const first = open();
+  first.send(input);
+  const {proof} = await first.until("__quota_offer");
+  await first.close();
+  update({used:1, reset:reset+7200, policy:{approvalsReviewer:"auto_review"}});
+  const client = open();
+  client.send({type:"__quota_restore", proof});
+  client.send({type:"__quota_check", attempt, proof});
+  const reply = await client.until(["__quota_ready", "__quota_refused"]);
+  await client.close();
+  assert.equal(reply.type, "__quota_refused");
+  assert.equal(calls().length, 1);
+});
+
+test("Codex rejects a policy change during a check on the same thread", codexTest, async t => {
+  const {open, update, calls} = sandbox(t, "codex");
+  const client = open();
+  client.send(input);
+  const {proof} = await client.until("__quota_offer");
+  update({used:1, reset:reset+7200, settings:{approvalPolicy:"never"}, settingsThread:"unrelated"});
+  client.send({type:"__quota_check", attempt, proof});
+  await client.until("__quota_ready");
+  client.send({type:"__quota_cancel", attempt});
+  update({settingsThread:session});
+  client.send({type:"__quota_check", attempt, proof});
+  const reply = await client.until(["__quota_ready", "__quota_refused"]);
+  await client.close();
+  assert.equal(reply.type, "__quota_refused");
+  assert.equal(calls().length, 1);
+});
+
+test("Codex rechecks the reviewer before sending a confirmed continuation", codexTest, async t => {
+  const {open, update, calls} = sandbox(t, "codex");
+  const client = open();
+  client.send(input);
+  const {proof} = await client.until("__quota_offer");
+  update({used:1, reset:reset+7200, settings:{approvalsReviewer:"user"}});
+  client.send({type:"__quota_check", attempt, proof});
+  await client.until("__quota_ready");
+  update({settings:{approvalsReviewer:"auto_review"}});
+  client.send({type:"__quota_commit", attempt, text, expires:Date.now()+10000});
+  await client.until("turn_done");
+  await client.close();
+  assert.equal(calls().length, 1);
+});
+
+test("a policy change after readiness prevents the runner from starting", async () => {
+  const events = [];
+  let approval = "sandbox";
+  const control = continuation({enabled:true, emit:e=>events.push(e), idle:()=>true, approval:()=>approval,
+    prepare:async()=>({ready:true}), start:()=>assert.fail("sent under a different policy")});
+  control({type:"__quota_check", attempt, proof:{}});
+  await Promise.resolve();
+  assert.equal(events.at(-1).type, "__quota_ready");
+  approval = null;
+  control({type:"__quota_commit", attempt, text, expires:Date.now()+10000});
+  assert.equal(events.at(-1).type, "__quota_refused");
+});
 
 for (const engine of ["claude", "codex"]) {
   const options={ timeout:10000, skip:engine==="codex" && process.platform==="win32" };
@@ -519,7 +655,7 @@ test("account, plan, overage, sibling windows and unknown readings fail closed",
 test("cancellation during an in-flight check cannot be undone by its late response",async()=>{
   const events=[];
   let done;
-  const control=continuation({enabled:true,emit:e=>events.push(e),idle:()=>true,
+  const control=continuation({enabled:true,emit:e=>events.push(e),idle:()=>true,approval:()=>"manual",
     prepare:()=>new Promise(resolve=>{done=resolve;}),start:()=>assert.fail("spent after cancel")});
   control({type:"__quota_check",attempt,proof:{}});
   control({type:"__quota_cancel",attempt});
@@ -532,6 +668,7 @@ test("cancellation during an in-flight check cannot be undone by its late respon
 test("bridge operations keep the native method separate from the nested wait action",()=>{
   const shim=readFileSync(new URL("../src-tauri/src/code_bridge/shim.rs",import.meta.url),"utf8");
   assert.match(shim,/quotaRun: true/);
+  assert.match(shim,/quotaApproval: true/);
   const post=shim.match(/function post\(action, data\) \{[\s\S]*?\n  \}/)[0];
   const methods=shim.split("\n").filter(line=>/^\s*(quotaCheck|resumeQuota|cancelQuota):/.test(line));
   const sent=[];
@@ -540,11 +677,13 @@ test("bridge operations keep the native method separate from the nested wait act
   });
   for (const [method, action] of [["quotaCheck","pending"],["quotaCheck","arm"],["resumeQuota","restore"],
     ["resumeQuota",undefined],["cancelQuota",undefined]]) {
-    bridge[method]({action,session:"name",attempt});
+    bridge[method]({action,session:"name",attempt,approval:"sandbox",selectedApproval:"manual"});
     const msg=sent.pop();
     assert.equal(msg.action,method);
     assert.equal(msg.quota.action,action);
     assert.equal(msg.quota.attempt,attempt);
+    assert.equal(msg.quota.approval,"sandbox");
+    assert.equal(msg.quota.selectedApproval,"manual");
   }
 });
 
@@ -560,7 +699,7 @@ test("a model-specific Claude window keeps a still-blocked plan paused",()=>{
 test("a live runner can only start a new turn after a recent unexpired confirmation",async()=>{
   const events=[];
   let busy=false, started=0;
-  const control=continuation({enabled:true,emit:e=>events.push(e),idle:()=>!busy,
+  const control=continuation({enabled:true,emit:e=>events.push(e),idle:()=>!busy,approval:()=>"manual",
     prepare:async()=>({ready:true}),start:()=>started++});
   const probe={type:"__quota_check",attempt,proof:{}};
   const commit={type:"__quota_commit",attempt,text,expires:Date.now()-1};

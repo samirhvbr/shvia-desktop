@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.53.0 - Bind Code waits to the approved policy and an idle project folder
+
+A compatible Web client must show the runner's actual approval policy and
+confirm it alongside the current selection. Older clients keep manual
+continuation. Desktop refuses automatic work when another local session
+in the same folder is busy or has an open decision.
+
+Only an orderly app exit can authorize recovery on the next launch.
+Closing a window, signing out or switching accounts revokes its waits
+even when storage denies deletion. Crashes and older journals require
+manual continuation. The Claude and Codex installers include the shared
+`quota.mjs` module. This change builds on Desktop #334 and requires a
+separate Web client for consent. It does not enable the feature.
+
 ## 1.52.4 - Recognize personal Claude subscriptions across account and usage reports
 
 Desktop matches the SDK account names `Claude Max` and `Claude Pro` with the

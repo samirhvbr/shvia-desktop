@@ -664,6 +664,7 @@ function heldQuery(signal, run) {
 
 const quotaControl = continuation({
   enabled: quotaEnabled, emit,
+  approval: () => APROVACAO,
   idle: () => !busy && !queue.length && !pendingGates.size && !pendingStops.size,
   restore(proof) {
     if (!sessionId && proof?.session) {
@@ -752,7 +753,7 @@ async function runTurn(text, images, plano = false, held = null) {
     try {
       const owner = await identity;
       const state = owner && await marker();
-      if (state && !queue.length) emit({ type: "__quota_offer", proof: {
+      if (state && !queue.length) emit({ type: "__quota_offer", approval: APROVACAO, proof: {
         session: sessionId, marker: state, identity: owner,
         window: plan.window, reset: Date.parse(plan.resets_at), spent: custoDaSessao, turnCost,
       } });

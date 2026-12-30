@@ -147,7 +147,7 @@ function validRun(run) {
     run.costUsd < run.maxCostUsd && run.maxCostUsd <= 10);
 }
 
-export function continuation({ enabled, emit, idle, restore, prepare, start }) {
+export function continuation({ enabled, emit, idle, approval, restore, prepare, start }) {
   let check, pending;
   function cancel() {
     if (!check) return;
@@ -169,8 +169,11 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
         cancel();
         emit({ type: "__quota_blocked", attempt: candidate.attempt, reset: result.reset });
       } else if (result?.ready && idle()) {
+        candidate.approval = approval();
+        if (!candidate.approval) return refuse(candidate);
         candidate.prepared = result;
-        emit({ type: "__quota_ready", attempt: candidate.attempt, ...(candidate.run ? { run: candidate.run } : {}) });
+        emit({ type: "__quota_ready", attempt: candidate.attempt, approval: candidate.approval,
+          ...(candidate.run ? { run: candidate.run } : {}) });
       } else refuse(candidate);
     } catch { refuse(candidate); }
   }
@@ -196,7 +199,10 @@ export function continuation({ enabled, emit, idle, restore, prepare, start }) {
       inspect(candidate, previous);
     }
     if (msg.type === "__quota_commit" && check?.prepared && check.attempt === msg.attempt) {
-      if (!idle() || !(Date.now() < msg.expires) || !msg.text) { refuse(check); return true; }
+      if (!idle() || approval() !== check.approval || !(Date.now() < msg.expires) || !msg.text) {
+        refuse(check);
+        return true;
+      }
       clearTimeout(check.timer);
       const current = check;
       check = null;

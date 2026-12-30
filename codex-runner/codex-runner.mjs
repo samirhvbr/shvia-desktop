@@ -308,7 +308,7 @@ child.on("exit", (code, signal) => {
 let politicaDaThread = null;
 let ultimoFoiPlano = false;
 const quotaEnabled = !!MODEL && !EXTERNO_FORA && process.argv.includes("--quota-new-turn");
-let restored, rejectedTurn, confirmedThread = false;
+let restored, rejectedTurn, confirmedThread = false, policyChanged = false;
 const quiet = { silencioso: true };
 async function account() {
   return (await boundedRead(() => pedir("account/read", { refreshToken: false }, quiet)))?.account;
@@ -316,9 +316,15 @@ async function account() {
 async function readThread(session) {
   return (await boundedRead(() => pedir("thread/read", { threadId: session, includeTurns: true }, quiet)))?.thread;
 }
-function confirmed(r) {
-  return r?.model === MODEL && r.modelProvider === "openai" && r.cwd === PROJECT_DIR
-    && r.approvalPolicy === askForApproval && r.sandbox?.type === "workspaceWrite";
+// A single portable policy can be checked again after a restart. The page's
+// level describes its cards, while Codex can write inside the sandbox directly.
+function confirmed(r, sandbox = r?.sandbox) {
+  return !policyChanged && r?.model === MODEL && r.modelProvider === "openai" && r.cwd === PROJECT_DIR
+    && r.approvalPolicy === "on-request" && r.approvalsReviewer === "user"
+    && sandbox?.type === "workspaceWrite"
+    && (sandbox.writableRoots === undefined || (Array.isArray(sandbox.writableRoots) && !sandbox.writableRoots.length))
+    && ["networkAccess", "excludeSlashTmp", "excludeTmpdirEnvVar"].every(key =>
+      sandbox[key] === undefined || sandbox[key] === false);
 }
 async function inspect(proof) {
   const owner = await account();
@@ -341,11 +347,12 @@ async function reconnect(proof) {
 }
 const quotaControl = continuation({
   enabled: quotaEnabled, emit,
+  approval: () => confirmedThread ? "sandbox" : null,
   idle: () => !ocupado && !fila.length && !gatesPendentes.size,
   restore(proof) { if (!threadId && !restored) restored = proof; },
   async prepare(proof, signal, _run, previous) {
     const owner = await inspect(proof);
-    if (!owner || signal.aborted) return null;
+    if (!owner || signal.aborted || policyChanged) return null;
     const reading = codexWindows(owner, await pedir("account/rateLimits/read", null, quiet), proof.window);
     const result = renewal(proof, { identity: accountKey("codex", owner), marker: proof.marker, reading }, Date.now(), previous);
     if (!result?.ready) return result;
@@ -363,8 +370,8 @@ async function offer(owner, tid, turn) {
   if (!reading?.blockedUntil) return;
   const thread = await readThread(tid);
   const marker = codexMarker(tid, PROJECT_DIR, thread);
-  if (!marker || thread.turns.at(-1).id !== turn || fila.length) return;
-  emit({ type: "__quota_offer", proof: {
+  if (!confirmedThread || !marker || thread.turns.at(-1).id !== turn || fila.length) return;
+  emit({ type: "__quota_offer", approval: "sandbox", proof: {
     session: tid, marker, identity, window: reading.window, reset: reading.blockedUntil, spent: null,
   } });
 }
@@ -401,14 +408,16 @@ async function rodarTurno(texto, plano = false, continuationProof = null, expire
   try {
     const proof = continuationProof || restored;
     if (proof) {
-      if (!await inspect(proof) || !await reconnect(proof) || (continuationProof && Date.now() >= expires)) {
+      if (!await inspect(proof) || !await reconnect(proof) || (continuationProof && (!confirmedThread || Date.now() >= expires))) {
         emit({ type: "error", message: "The original Code account or session could not be confirmed." });
         emit({ type: "turn_done" });
         return;
       }
       restored = null;
     }
-    const tid = await garantirThread();
+    // A continuation uses the thread just verified above. Do not yield
+    // between checking its approval policy and submitting the new turn.
+    const tid = continuationProof ? threadId : await garantirThread();
     if (!tid) return;
     const owner = quotaEnabled && confirmedThread && !plano && !continuationProof ? await account() : null;
     emit({ type: "model", model: MODEL || "codex", server: "chatgpt" });
@@ -518,6 +527,17 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
   if (msg.id !== undefined && msg.method) { responder(msg.id, {}); return; }
 
   // 4. a notification
+  if (quotaEnabled && msg.method === "thread/settings/updated") {
+    // Settings can arrive while thread/start or thread/resume is pending.
+    // A later reply must not undo an observed change for this session.
+    const active = threadId ?? restored?.session;
+    const settings = msg.params?.threadSettings;
+    if ((!active || active === msg.params?.threadId) && !confirmed(settings, settings?.sandboxPolicy)) {
+      policyChanged = true;
+      confirmedThread = false;
+    }
+    return;
+  }
   // The app-server sends the reason separately from the error. Keep only
   // the latest update in this attempt. A retry needs evidence of its own.
   if (msg.method === "account/rateLimits/updated") {

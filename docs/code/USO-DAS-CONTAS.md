@@ -112,6 +112,35 @@ message in the same conversation asking the agent to review current progress,
 respect approvals and avoid repeating completed work. The original message,
 attachments and tool calls are never replayed.
 
+### Approval agreement in Desktop 1.53.0
+
+The Web client must check `recursos.quotaApproval` and request both
+`quotaNewTurn: true` and `quotaApproval: true` at spawn. Without this
+agreement the session continues to support manual input only. Desktop #334
+supplies the underlying bridge. This PR does not deliver the Web controls.
+
+Every offer and wait event carries `selectedApproval`, the page's original
+choice, and `approval`, the effective runner policy. Display both before
+consent. Compare the current page selection with the original at offer
+time and again when accepting. Send the **current** selection and the
+policy the person approved on arm, restore and each check. Copying back
+an old selection can conceal a change.
+
+- For Claude, both values must be the same `manual`, `edit` or `auto`.
+  A process started in Auto cannot continue on a later Manual selection.
+- For Codex, `selectedApproval` applies to the page's cards. The effective
+  `approval` is `sandbox`. Codex can write in the project without a card.
+  The runner requires the human reviewer, on-request approval and the
+  standard workspace-write sandbox without extra roots or network access.
+  Custom policies, an unconfirmed reviewer or changed settings prevent
+  automatic continuation.
+
+Desktop compares the runner's policy at offer and readiness. A missing
+or changed value on an authorization request revokes the attempt, even
+during verification. Listing and cancellation require no approval fields.
+A client that cannot show or confirm these values must keep continuation
+manual. The current Web rehearsal does not implement this contract.
+
 ### Eligibility
 
 - Claude requires a rejected plan bucket and a failed assistant result with
@@ -162,10 +191,11 @@ session keeps the original protocol without a `run` field.
 
 1. A typed plan error can be followed by `quota_offer`. The page receives a
    random attempt ID, the local session name, project ID, engine, account
-   label, model, window, reset and deadline. The deadline stays fixed at
+   label, model, both approval fields, window, reset and deadline. The deadline stays fixed at
    12 hours from the offer. A missing Git HEAD keeps the pause manual.
-2. Only an explicit `quotaCheck({action: "arm", session, attempt})` can start
-   the wait. The Desktop requires an OS sleep inhibitor from logind on
+2. Only an explicit
+   `quotaCheck({action: "arm", session, attempt, approval, selectedApproval})`
+   can start the wait. The Desktop requires an OS sleep inhibitor from logind on
    Linux, caffeinate on macOS or the execution state API on Windows. It
    releases the inhibitor on cancellation, expiry or claim. An app that
    is closed cannot keep the computer awake or start work.
@@ -173,19 +203,27 @@ session keeps the original protocol without a `run` field.
    session handle, account and history fingerprints, Git HEAD and the
    minimum launch settings. It omits prompts, titles and credentials.
    A verified page can list its waits through `quotaCheck({action: "pending"})`.
-   After an app restart, the first verified window of the same account
-   and origin can recover any outstanding waits. A `resumeQuota` request
-   with `action: "restore"` reopens the runner with its original settings.
-   It sends no user input.
+   An active record cannot authorize recovery. On an orderly app exit,
+   Desktop marks only live, armed waits for the next launch and saves an
+   index of opaque account partitions and attempt IDs in its private cache.
+   Startup consumes that index before creating windows. The first verified
+   window of the same account and origin binds its handoff. Desktop consumes
+   the record before admitting the wait. A crash, a missing index, an older
+   record or a failed handoff leaves continuation manual. Updating the app
+   is not guaranteed to run the orderly exit path.
+   A `resumeQuota` request with `action: "restore"` and both approval fields
+   reopens the runner with the original settings and sends no user input.
 
    Since 1.52.3, signing out, switching accounts or destroying a window
    revokes all its pending offers and waits, including checks in progress
    and waits restored without a running agent. Desktop releases the sleep
-   inhibitor and removes the saved record. The owner lock is released
+   inhibitor and tries to remove the record. Since 1.53.0, even a
+   read-only active file cannot authorize a new process. The owner lock is released
    before cleanup. A new grant requires the same document after cleanup.
    Reloading a page or hiding a window in the tray keeps the wait. Closing
    a different window has no effect.
-4. At the reset time, `resumeQuota({session, attempt})` asks the runner
+4. At the reset time,
+   `resumeQuota({session, attempt, approval, selectedApproval})` asks the runner
    to recheck identity, session and plan. If the original window is still
    closed, the Desktop schedules another check with at least one minute of
    backoff. Available capacity and a new future reset for the same window
@@ -214,7 +252,13 @@ session keeps the original protocol without a `run` field.
    A committed turn or a failed journal deletion cannot confirm cancellation.
 5. The Desktop rechecks the bound owner, authorized canonical folder,
    Git HEAD, process generation and absence of open gates or competing
-   work. It consumes the durable wait before writing the new message.
+   work. The folder check covers registered sessions in this Desktop
+   instance across accounts, windows and engines. A busy session, a
+   pending decision or another automatic turn awaiting acknowledgment
+   blocks the same canonical folder. An unknown busy folder also blocks
+   automatic work. External editors and independent apps are outside this
+   check. Desktop consumes the wait and reserves the folder before writing
+   the continuation message.
    A lost acknowledgment cannot cause a duplicate. The Web sees
    `quota_started` after the runner accepts the message or `quota_refused`
    on a failed check. A later provider error is a separate turn result.
@@ -235,7 +279,10 @@ model interprets the new instruction or when a provider will renew a plan.
   Tests also check Run counters and the Claude SDK budget.
 - `code_bridge::quota::tests` exercises a disposable local journal with a
   simulated inhibitor. It checks owner binding, claims, cancellation,
-  malformed records, caps and the fixed total deadline. OS inhibitors and
+  malformed records, caps, one-use restart handoffs and the fixed deadline.
+  Unix tests deny directory and file writes during account and window
+  teardown. Session tests also exercise concurrent processes and paths
+  that resolve to the same directory. OS inhibitors and
   real provider renewals still require installed-client validation.
 - `claude-runner/uso.test.mjs`, `codex-runner/uso.test.mjs` — the normalisers, on the real answers of
   13/10/2026 (`npm run prova:politica`).

@@ -453,7 +453,12 @@ pub(super) fn bind(window: &WebviewWindow, req: &str, nonce: &str, origin: &str,
                     w.state::<Sidecars>().kill_one(w.label());
                 });
             match scope {
-                Some(scope) => reply(&w, &req, true, json!({ "scope": scope })),
+                Some(scope) => {
+                    if let Some(grant) = w.state::<ResumeOwners>().grant(w.label(), &page.nonce, &page.origin) {
+                        w.state::<Sidecars>().quota.bind(&grant.quota_owner);
+                    }
+                    reply(&w, &req, true, json!({ "scope": scope }));
+                }
                 None => refused(&w, &req),
             }
         });
@@ -829,5 +834,67 @@ mod tests {
             }
             assert!(cleared);
         }
+    }
+
+    #[cfg(unix)]
+    fn check_storage_failure(event: &str) {
+        for mode in [0o600, 0o400] {
+            storage_failure(event, mode);
+        }
+    }
+
+    #[cfg(unix)]
+    fn storage_failure(event: &str, mode: u32) {
+        let owners = ResumeOwners::default();
+        let origin = "https://ai.shvia.org";
+        let nonce = owners.finished("main", origin.into()).unwrap();
+        let first = owners.begin("main", &nonce, origin).unwrap();
+        owners.complete("main", &first, Some(7), "first", || panic!()).unwrap();
+        let owner = owners.grant("main", &nonce, origin).unwrap().quota_owner;
+        super::super::quota::check_revocation(&owner, mode, |agents| {
+            let cleanup = || agents.kill_one("main");
+            match event {
+                "logout" => assert!(owners.clear("main", &nonce, origin, cleanup)),
+                "close" => {
+                    owners.forget("main");
+                    cleanup();
+                }
+                "switch" => {
+                    let next = owners.begin("main", &nonce, origin).unwrap();
+                    assert!(owners.complete("main", &next, Some(8), "second", cleanup).is_none());
+                }
+                "reload-switch" => {
+                    owners.started("main");
+                    let nonce = owners.finished("main", origin.into()).unwrap();
+                    let next = owners.begin("main", &nonce, origin).unwrap();
+                    assert!(owners.complete("main", &next, Some(8), "second", cleanup).is_some());
+                }
+                _ => unreachable!(),
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logout_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("logout");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn window_close_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("close");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn account_switch_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("switch");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn account_switch_after_reload_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("reload-switch");
     }
 }

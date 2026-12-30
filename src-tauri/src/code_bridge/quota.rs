@@ -4,6 +4,8 @@
 mod awake;
 #[cfg(test)]
 mod tests;
+#[cfg(all(test, unix))]
+pub(super) use tests::check_revocation;
 
 use super::{
     chave, painel, pasta_autorizada, reply, resume_owner, sessao, Sidecars, WebviewWindow,
@@ -107,6 +109,7 @@ impl Launch {
         // Run's caps by opening a second turn with a fresh allowance.
         if !catalog
             || v["quotaNewTurn"] != true
+            || v["quotaApproval"] != true
             || v["retomavel"] != true
             || session.is_empty()
             || !sessao::sessao_valida(session)
@@ -115,7 +118,7 @@ impl Launch {
             || model.len() > 256
             || effort.len() > 40
             || account.is_empty()
-            || info["aprovacao"] == "plan"
+            || info["aprovacao"] != v["approval"]
             || !matches!(v["approval"].as_str(), Some("manual" | "edit" | "auto"))
             || !(caps.is_null()
                 || caps
@@ -151,12 +154,29 @@ impl Launch {
             caps: bound,
         })
     }
+    fn effective_approval(&self) -> Option<&str> {
+        let selected = self.info["aprovacao"].as_str()?;
+        if !matches!(selected, "manual" | "edit" | "auto") {
+            return None;
+        }
+        match self.info["motor"].as_str()? {
+            "claude" => Some(selected),
+            // Codex applies a fixed sandbox policy regardless of the page's
+            // selection. The runner verifies that policy against the thread.
+            "codex" => Some("sandbox"),
+            _ => None,
+        }
+    }
+    fn confirms_approval(&self, approval: &Value) -> bool {
+        self.effective_approval()
+            .is_some_and(|level| approval == level)
+    }
     fn spawn_request(&self) -> Value {
         let mut v = json!({
             "engine":self.info["motor"],"projectDir":self.info["pasta"],"approval":self.info["aprovacao"],
             "accountId":self.account,"model":self.model,"effort":self.effort,"sessao":self.session,
             "meta":{"projectId":self.info["projectId"]},
-            "retomavel":true,"quotaNewTurn":true,
+            "retomavel":true,"quotaNewTurn":true,"quotaApproval":true,
             "modelDoClaude":self.info["motor"]=="claude","modelDoCodex":self.info["motor"]=="codex"
         });
         if let Some(caps) = &self.caps {
@@ -231,7 +251,7 @@ impl Wait {
         )
     }
     fn runner_ready(&self, reply: &Value) -> bool {
-        if reply["type"] != "__quota_ready" {
+        if reply["type"] != "__quota_ready" || !self.launch.confirms_approval(&reply["approval"]) {
             return false;
         }
         match (&self.run, reply.get("run")) {
@@ -250,6 +270,7 @@ impl Wait {
     }
     fn eligible(&self, owner: &str, at: i64) -> bool {
         self.launch.owner == owner
+            && self.launch.effective_approval().is_some()
             && self.proof.valid()
             && (self.launch.info["motor"] != "claude" || self.proof.spent.is_some())
             && !self.revision.is_empty()
@@ -262,6 +283,7 @@ impl Wait {
     fn event(&self, kind: &str, at: i64) -> Value {
         let l = &self.launch;
         let mut value = json!({"type":kind,"attempt":self.attempt,"sessao":l.session,"projectId":l.info["projectId"],
+            "approval":l.effective_approval(),"selectedApproval":l.info["aprovacao"],
             "engine":l.info["motor"],"model":l.model,"account":l.account,"window":self.proof.window,
             "resets_at":iso(at),"expires_at":iso(self.created+MAX_WAIT)});
         if let Some(run) = &self.run {
@@ -274,7 +296,9 @@ impl Wait {
             return None;
         }
         fs::create_dir_all(root).ok()?;
-        let path = root.join(format!("{}.json", self.attempt));
+        // An active file is a one-use claim for this process. Its presence
+        // alone never proves consent to resume in a later process.
+        let path = root.join(format!("{}.active", self.attempt));
         let mut open = fs::OpenOptions::new();
         open.write(true).create_new(true);
         #[cfg(unix)]
@@ -292,6 +316,9 @@ impl Wait {
         Some(path)
     }
     fn load(path: &Path, owner: &str, at: i64) -> Option<Self> {
+        if path.extension()?.to_str()? != "restart" {
+            return None;
+        }
         let meta = fs::symlink_metadata(path).ok()?;
         if !meta.is_file() || meta.len() > 32 * 1024 {
             return None;
@@ -309,6 +336,9 @@ impl Wait {
             let _ = fs::remove_file(path);
             return None;
         }
+        // Take the handoff before admitting the wait. Other windows and
+        // processes cannot take it again, even if all later writes fail.
+        fs::rename(path, path.with_extension("active")).ok()?;
         Some(data)
     }
 }
@@ -386,6 +416,16 @@ impl Active {
         value["restore"] = json!(restore);
         value
     }
+    fn prepare_restart(&self, at: i64) -> bool {
+        // Failed cancellation always drops the inhibitor. Neither that
+        // entry nor an unarmed offer or a committed turn may be passed on.
+        if self.committing || self.awake.is_none() || !self.valid(&self.wait.launch.owner, at) {
+            return false;
+        }
+        self.journal
+            .as_ref()
+            .is_some_and(|path| fs::rename(path, path.with_extension("restart")).is_ok())
+    }
     fn remove(&mut self) -> bool {
         self.awake.take();
         if !self
@@ -451,11 +491,46 @@ struct Cancelled {
 #[derive(Default)]
 struct Records {
     loaded: HashSet<String>,
+    index: Option<PathBuf>,
+    // Only opaque attempt IDs and account partitions survive in the cache.
+    // The first verified window binds its partition before any page request.
+    incoming: HashMap<String, HashSet<String>>,
     entries: HashMap<String, Active>,
     cancelled: HashMap<String, Cancelled>,
 }
 
 impl Records {
+    fn stop_matching(&mut self, matches: impl Fn(&Active) -> bool) {
+        self.entries.retain(|_, e| {
+            if !matches(e) {
+                return true;
+            }
+            e.remove();
+            false
+        });
+    }
+
+    // Check both values supplied by the current page on every arm, restore
+    // and recheck. A changed choice also invalidates a check in flight.
+    fn authorized(
+        &mut self,
+        owner: &str,
+        session: &str,
+        attempt: &str,
+        approval: &Value,
+        selected: &Value,
+    ) -> Option<&mut Active> {
+        let entry = self.entries.get(attempt)?;
+        if !entry.matches(owner, session) || entry.committing {
+            return None;
+        }
+        let launch = &entry.wait.launch;
+        if !launch.confirms_approval(approval) || selected != &launch.info["aprovacao"] {
+            self.entries.remove(attempt)?.remove();
+            return None;
+        }
+        self.entries.get_mut(attempt)
+    }
     fn cancel(&mut self, owner: &str, session: &str, attempt: &str) -> bool {
         if let Some(receipt) = self.cancelled.get(attempt) {
             return receipt.owner == owner && receipt.session == session;
@@ -495,14 +570,44 @@ impl Records {
             live
         });
     }
-    fn load(&mut self, dir: &Path, owner: &str, at: i64) {
-        if !self.loaded.insert(partition(owner).to_owned()) {
+    fn load(
+        &mut self,
+        dir: &Path,
+        owner: &str,
+        at: i64,
+        acquire: impl Fn(Duration) -> Option<awake::Awake>,
+    ) {
+        if !self.loaded.insert(owner.to_owned()) {
             return;
         }
+        // Consume the permission even if the directory is temporarily
+        // inaccessible. An unreadable handoff must not skip a generation.
+        let incoming = self.incoming.remove(owner).unwrap_or_default();
         let Ok(files) = fs::read_dir(dir) else { return };
         for file in files.flatten() {
             let path = file.path();
-            if path.extension().and_then(|x| x.to_str()) != Some("json") {
+            // A crash or failed deletion may leave an inert file. Only
+            // collect it after the maximum lifetime of any live claim.
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !matches!(
+                path.extension().and_then(|s| s.to_str()),
+                Some("active" | "restart")
+            ) || uuid::Uuid::parse_str(id).is_err()
+            {
+                continue;
+            }
+            if !incoming.contains(id) {
+                if file
+                    .metadata()
+                    .and_then(|m| m.modified())
+                    .ok()
+                    .and_then(|t| t.elapsed().ok())
+                    .is_some_and(|age| age.as_millis() >= MAX_WAIT as u128)
+                {
+                    let _ = fs::remove_file(&path);
+                }
                 continue;
             }
             let Some(wait) = Wait::load(&path, owner, at) else {
@@ -512,8 +617,8 @@ impl Records {
                 continue;
             }
             let mut e = Active::new(wait, at, None);
-            e.journal = Some(path);
-            e.awake = awake::Awake::acquire(e.deadline.saturating_duration_since(Instant::now()));
+            e.journal = Some(path.with_extension("active"));
+            e.awake = acquire(e.deadline.saturating_duration_since(Instant::now()));
             if e.awake.is_none() {
                 e.remove();
                 continue;
@@ -526,29 +631,89 @@ impl Records {
 #[derive(Default)]
 pub(super) struct Ledger(Mutex<Records>);
 impl Ledger {
+    // Consume the previous process's list before any window can sign in.
+    // Losing the cache or failing to claim it leaves continuation manual.
+    pub(super) fn begin_process(&self, cache: &Path) {
+        let Ok(mut state) = self.0.lock() else { return };
+        let path = cache.join("code-waits-next.json");
+        state.index = Some(path.clone());
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            return;
+        };
+        if !meta.is_file() || meta.len() > 1024 * 1024 {
+            return;
+        }
+        let data = fs::read(&path);
+        if fs::remove_file(&path).is_ok() {
+            if let Ok(bytes) = data {
+                state.incoming = serde_json::from_slice(&bytes).unwrap_or_default();
+            }
+        }
+    }
+    pub(super) fn bind(&self, owner: &str) {
+        if let Ok(mut state) = self.0.lock() {
+            if let Some(attempts) = state.incoming.remove(partition(owner)) {
+                state.incoming.insert(owner.to_owned(), attempts);
+            }
+        }
+    }
+    // Only the application exit path may create restartable records.
+    // A window teardown removes its entries even if unlink fails.
+    pub(super) fn prepare_restart(&self) {
+        let Ok(mut state) = self.0.lock() else { return };
+        let at = now();
+        state.prune(at);
+        let mut next = HashMap::<String, HashSet<String>>::new();
+        for (id, e) in state.entries.drain() {
+            if e.prepare_restart(at) {
+                next.entry(partition(&e.wait.launch.owner).to_owned())
+                    .or_default()
+                    .insert(id);
+            }
+        }
+        let Some(index) = &state.index else { return };
+        if next.is_empty() {
+            // A startup read could have failed before storage recovered.
+            let _ = fs::remove_file(index);
+            return;
+        }
+        let save = || -> std::io::Result<()> {
+            if let Some(dir) = index.parent() {
+                fs::create_dir_all(dir)?;
+            }
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o600);
+            }
+            let mut file = options.open(index)?;
+            serde_json::to_writer(&mut file, &next)?;
+            file.sync_all()
+        };
+        if save().is_err() {
+            let _ = fs::remove_file(index);
+            eprintln!(
+                "Code could not save the waits for restart. Manual continuation is required."
+            );
+        }
+    }
     pub(super) fn stop(&self, owner: &str, session: &str) {
-        self.stop_matching(|e| e.matches(owner, session));
+        if let Ok(mut state) = self.0.lock() {
+            state.stop_matching(|e| e.matches(owner, session));
+        }
     }
     pub(super) fn stop_window(&self, label: &str) {
-        // A restored wait can have no live process. Use its current window,
-        // including the exact label, independently of the sidecar registry.
-        self.stop_matching(|e| {
-            e.wait
-                .launch
-                .owner
+        let belongs = |owner: &str| {
+            owner
                 .split_once(':')
                 .is_some_and(|(_, window)| window == label)
-        });
-    }
-    fn stop_matching(&self, matches: impl Fn(&Active) -> bool) {
+        };
         if let Ok(mut state) = self.0.lock() {
-            state.entries.retain(|_, e| {
-                if !matches(e) {
-                    return true;
-                }
-                e.remove();
-                false
-            });
+            // Include handoffs bound before the first pending-list request.
+            state.incoming.retain(|owner, _| !belongs(owner));
+            state.stop_matching(|e| belongs(&e.wait.launch.owner));
         }
     }
     pub(super) fn allow_page_input(&self, owner: &str, session: &str, payload: &Value) -> bool {
@@ -631,17 +796,13 @@ pub(super) fn request(
     let owner = grant.quota_owner.clone();
     let key = chave(owner_window, &session);
     let sidecars = window.state::<Sidecars>();
+    let approval = v["approval"].clone();
+    let selected = v["selectedApproval"].clone();
     if method == "resumeQuota" && action == "restore" {
-        let Some(wait) = sidecars.quota.0.lock().ok().and_then(|records| {
+        let Some(wait) = sidecars.quota.0.lock().ok().and_then(|mut records| {
             records
-                .entries
-                .get(&attempt)
-                .filter(|e| {
-                    e.matches(&owner, &session)
-                        && e.valid(&owner, now())
-                        && e.journal.is_some()
-                        && e.checking.is_none()
-                })
+                .authorized(&owner, &session, &attempt, &approval, &selected)
+                .filter(|e| e.valid(&owner, now()) && e.journal.is_some() && e.checking.is_none())
                 .map(|e| e.wait.clone())
         }) else {
             return denied();
@@ -666,7 +827,7 @@ pub(super) fn request(
         let Ok(dir) = w.app_handle().path().app_data_dir() else {
             return failure;
         };
-        let dir = dir.join("code-waits-v1").join(partition(&owner));
+        let dir = dir.join("code-waits-v2").join(partition(&owner));
         let agents = w.state::<Sidecars>();
         let Ok(mut records) = agents.quota.0.lock() else {
             return failure;
@@ -679,7 +840,7 @@ pub(super) fn request(
             return failure;
         }
         records.prune(now());
-        records.load(&dir, &owner, now());
+        records.load(&dir, &owner, now(), awake::Awake::acquire);
         if method == "quotaCheck" && action == "pending" {
             let waits: Vec<_> = records
                 .entries
@@ -699,16 +860,10 @@ pub(super) fn request(
             );
             return (true, json!({"cancelled":true}));
         }
-        let Some(entry) = records
-            .entries
-            .get_mut(&attempt)
-            .filter(|e| e.matches(&owner, &session))
+        let Some(entry) = records.authorized(&owner, &session, &attempt, &approval, &selected)
         else {
             return failure;
         };
-        if entry.committing {
-            return failure;
-        }
         if !entry
             .gen
             .is_some_and(|gen| agents.idle_for_quota(&key, gen))
@@ -771,7 +926,10 @@ pub(super) fn runner_event(
     if kind == "__quota_offer" {
         let proof: Proof = serde_json::from_value(v["proof"].clone()).ok()?;
         let created = now();
-        if !verified(window, scope, launch) || !proof.valid() {
+        if !verified(window, scope, launch)
+            || !proof.valid()
+            || !launch.confirms_approval(&v["approval"])
+        {
             return None;
         }
         let wait = Wait {
@@ -833,7 +991,7 @@ pub(super) fn runner_event(
     let ready = valid && entry.wait.runner_ready(&v);
     let sent = entry
         .claim(ready, revision.as_deref(), at)
-        .is_some_and(|line| agents.send_line(key, &line));
+        .is_some_and(|line| agents.send_quota_commit(key, gen, &line));
     if sent {
         // A successful pipe write is not an acknowledgement. Wait for the
         // runner's final deadline and idle checks before showing a live turn.

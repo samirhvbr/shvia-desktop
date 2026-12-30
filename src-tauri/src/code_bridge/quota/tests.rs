@@ -2,7 +2,7 @@ use super::*;
 
 fn spec() -> Value {
     json!({"engine":"claude","projectDir":"/demo","model":"example","modelDoClaude":true,
-        "quotaNewTurn":true,"retomavel":true,"approval":"manual","sessao":"sample",
+        "quotaNewTurn":true,"quotaApproval":true,"retomavel":true,"approval":"manual","sessao":"sample",
         "meta":{"projectId":42,"rotulo":"Test"},"autonomy":{"stopByHost":true},
         "apiKey":"never persist this","old_prompt":"do not repeat"})
 }
@@ -41,6 +41,8 @@ fn partial_caps_and_unknown_or_unpinned_sessions_do_not_opt_in() {
     assert_eq!(launch(&l.spawn_request()), Some(l));
     for (k, value) in [
         ("quotaNewTurn", json!(false)),
+        ("quotaApproval", json!(false)),
+        ("approval", json!("auto")),
         ("modelDoClaude", json!(false)),
         ("autonomy", json!({"maxCostUsd":10})),
         ("autonomy", json!({"maxIterations":2})),
@@ -83,7 +85,8 @@ fn linux_mac_and_windows_share_the_same_fixed_deadline_and_recheck_rule() {
     assert!(!e.can_check("alice", due));
     assert!(e.postpone(due, due));
     assert_eq!(e.due, due + 60_000);
-    let restored = Wait::load(&file, "alice", due).unwrap();
+    e.prepare_restart(due);
+    let restored = Wait::load(&file.with_extension("restart"), "alice", due).unwrap();
     assert_eq!(restored.proof.reset, e.due);
     assert_eq!(restored.created, start);
     assert!(!e.can_check("alice", due + 59_999));
@@ -102,9 +105,22 @@ fn a_wait_survives_restart_for_its_verified_owner_and_only_one_window_claims_it(
     let root = std::env::temp_dir().join(format!("code-quota-{}", w.attempt));
     let file = w.persist(&root).unwrap();
     assert!(w.persist(&root).is_none());
-    assert!(Wait::load(&file, "bob", now()).is_none());
-    assert!(Wait::load(&file, "bob:main", now()).is_none());
-    let recovered = Wait::load(&file, "alice:main", now()).unwrap();
+    assert!(Wait::load(&file, "alice:main", now()).is_none());
+    let agents = Sidecars::default();
+    agents
+        .quota
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .insert(w.attempt.clone(), armed(w.clone(), file.clone()));
+    agents.kill_all();
+    let handoff = file.with_extension("restart");
+    assert!(Wait::load(&handoff, "bob", now()).is_none());
+    assert!(Wait::load(&handoff, "bob:main", now()).is_none());
+    let recovered = Wait::load(&handoff, "alice:main", now()).unwrap();
+    assert!(Wait::load(&handoff, "alice:other", now()).is_none());
+    assert!(Wait::load(&file, "alice:other", now()).is_none());
     assert!(recovered.eligible("alice:main", now()));
     assert!(!recovered.eligible("alice:win-open-1", now()));
     let stored = fs::read_to_string(&file).unwrap();
@@ -113,7 +129,9 @@ fn a_wait_survives_restart_for_its_verified_owner_and_only_one_window_claims_it(
             && !stored.contains("do not repeat")
             && !stored.contains("rotulo")
     );
-    let copy = Wait::load(&file, "alice", now()).unwrap();
+    let current = armed(recovered, file.clone());
+    current.prepare_restart(now());
+    let copy = Wait::load(&handoff, "alice", now()).unwrap();
     assert_eq!(copy.launch, w.launch);
     let mut wire = Vec::new();
     assert!(Restore(copy.clone()).bind(&mut wire));
@@ -267,7 +285,8 @@ fn retry_preserves_run_deadline_caps_and_counters_on_disk_and_in_pending_events(
         let due = e.due;
         e.checking = Some(Instant::now());
         assert!(e.postpone(due + 60000, due));
-        let recovered = Wait::load(&file, "alice", due).unwrap();
+        e.prepare_restart(due);
+        let recovered = Wait::load(&file.with_extension("restart"), "alice", due).unwrap();
         assert_eq!(recovered.created, start);
         let mut resumed = armed(recovered, file.clone());
         assert!(!resumed.can_check("alice", due + 59999));
@@ -283,13 +302,15 @@ fn retry_preserves_run_deadline_caps_and_counters_on_disk_and_in_pending_events(
             assert_eq!(event["run"], snapshot);
             assert_eq!(event["expires_at"], iso(start + MAX_WAIT).unwrap());
         }
-        assert!(!resumed.wait.runner_ready(&json!({"type":"__quota_ready"})));
         assert!(!resumed
             .wait
-            .runner_ready(&json!({"type":"__quota_ready","run":different})));
+            .runner_ready(&json!({"type":"__quota_ready","approval":"manual"})));
+        assert!(!resumed
+            .wait
+            .runner_ready(&json!({"type":"__quota_ready","approval":"manual","run":different})));
         assert!(resumed
             .wait
-            .runner_ready(&json!({"type":"__quota_ready","run":run})));
+            .runner_ready(&json!({"type":"__quota_ready","approval":"manual","run":run})));
         resumed.checking = Some(Instant::now());
         assert!(resumed
             .claim(true, Some("specific-head"), resumed.due)
@@ -416,4 +437,283 @@ fn ending_a_window_revokes_its_offers_and_waits_even_during_a_check() {
     agents.kill_one("main-2");
     agents.kill_one("other");
     fs::remove_dir(root).unwrap();
+}
+
+#[cfg(unix)]
+pub(in super::super) fn check_revocation(owner: &str, mode: u32, end: impl FnOnce(&Sidecars)) {
+    use std::os::unix::fs::PermissionsExt;
+    let agents = Sidecars::default();
+    let mut w = fixture();
+    w.launch.owner = owner.into();
+    let dir = std::env::temp_dir().join(format!("wait-denied-{}", w.attempt));
+    let path = w.persist(&dir).unwrap();
+    let mut entry = armed(w.clone(), path.clone());
+    let (hold, stop) = awake::Awake::observed();
+    entry.awake = Some(hold);
+    entry.checking = Some(Instant::now());
+    agents
+        .quota
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .insert(w.attempt.clone(), entry);
+    fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    end(&agents);
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(
+        stop.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected)
+    );
+    assert!(agents.quota.0.lock().unwrap().entries.is_empty());
+    // Exit with a writable directory. The revoked wait must not be handed off.
+    agents.kill_all();
+    let next = format!("{}:new", partition(owner));
+    let restored = fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .any(|f| Wait::load(&f.path(), &next, now()).is_some());
+    fs::remove_dir_all(dir).unwrap();
+    assert!(!restored, "revoked consent was recovered in another window");
+}
+
+#[test]
+fn the_process_approval_is_visible_and_must_match_before_consuming_a_wait() {
+    let mut w = fixture();
+    let mut v = spec();
+    v["approval"] = json!("auto");
+    let info = sessao::info_da_sessao(v.get("meta"), "/demo", "claude", "auto");
+    w.launch = Launch::new(&v, &info, "profile", "alice").unwrap();
+    for kind in [
+        "quota_offer",
+        "quota_wait",
+        "quota_started",
+        "quota_refused",
+    ] {
+        assert_eq!(w.event(kind, w.proof.reset)["approval"], "auto");
+    }
+    assert!(!w.runner_ready(&json!({"type":"__quota_ready","approval":"manual"})));
+    assert!(!w.runner_ready(&json!({"type":"__quota_ready"})));
+    assert!(w.runner_ready(&json!({"type":"__quota_ready","approval":"auto"})));
+}
+
+#[test]
+fn a_crash_or_an_old_journal_cannot_reauthorize_a_turn() {
+    let w = fixture();
+    let root = std::env::temp_dir().join(format!("wait-crash-{}", w.attempt));
+    let active = w.persist(&root).unwrap();
+    let old = active.with_extension("json");
+    fs::copy(&active, &old).unwrap();
+    for file in [&active, &old] {
+        assert!(Wait::load(file, "alice:new", now()).is_none());
+    }
+    let e = armed(w, active.clone());
+    e.prepare_restart(now());
+    let handoff = active.with_extension("restart");
+    let wait = Wait::load(&handoff, "alice:new", now()).unwrap();
+    let mut e = armed(wait, active.clone());
+    e.awake.take();
+    e.prepare_restart(now());
+    assert!(!handoff.exists());
+    assert!(Wait::load(&active, "alice:next", now()).is_none());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_cancel_or_an_unwritable_exit_never_passes_on_a_wait() {
+    use std::os::unix::fs::PermissionsExt;
+    for cancel in [false, true] {
+        let agents = Sidecars::default();
+        let wait = fixture();
+        let id = wait.attempt.clone();
+        let dir = std::env::temp_dir().join(format!("wait-cancel-{id}"));
+        let path = wait.persist(&dir).unwrap();
+        agents
+            .quota
+            .0
+            .lock()
+            .unwrap()
+            .entries
+            .insert(id.clone(), armed(wait, path.clone()));
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+        if cancel {
+            assert!(!agents
+                .quota
+                .0
+                .lock()
+                .unwrap()
+                .cancel("alice", "sample", &id));
+            fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        agents.kill_all();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(!path.with_extension("restart").exists());
+        assert!(Wait::load(&path, "alice:other", now()).is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[test]
+fn a_runner_cannot_approve_a_turn_at_another_level() {
+    let w = fixture();
+    assert!(!w.runner_ready(&json!({"type":"__quota_ready","approval":"auto"})));
+    assert!(!w.runner_ready(&json!({"type":"__quota_ready"})));
+}
+
+#[test]
+fn codex_offers_the_sandbox_even_when_the_page_selected_manual() {
+    let mut w = fixture();
+    let mut v = spec();
+    v["engine"] = json!("codex");
+    v["modelDoCodex"] = json!(true);
+    let info = sessao::info_da_sessao(v.get("meta"), "/demo", "codex", "manual");
+    w.launch = Launch::new(&v, &info, "codex", "alice").unwrap();
+    let offer = w.event("quota_offer", w.proof.reset);
+    assert_eq!(offer["approval"], "sandbox");
+    assert_eq!(offer["selectedApproval"], "manual");
+    assert!(!w.runner_ready(&json!({"type":"__quota_ready","approval":"manual"})));
+    assert!(w.runner_ready(&json!({"type":"__quota_ready","approval":"sandbox"})));
+}
+
+#[test]
+fn approval_changes_revoke_the_offer_and_any_armed_or_checking_wait() {
+    for (engine, selected, effective) in [
+        ("claude", "auto", "auto"),
+        ("claude", "edit", "edit"),
+        ("claude", "manual", "manual"),
+        ("codex", "manual", "sandbox"),
+    ] {
+        for stage in ["offer", "armed", "checking", "restore"] {
+            let other = if selected == "manual" {
+                "auto"
+            } else {
+                "manual"
+            };
+            for (policy, choice) in [
+                (json!(effective), json!(other)),
+                (json!(other), json!(selected)),
+                (json!(effective), Value::Null),
+                (Value::Null, json!(selected)),
+                (json!(effective), json!("full")),
+                (json!(effective), json!("plan")),
+            ] {
+                let mut w = fixture();
+                w.launch.info["aprovacao"] = json!(selected);
+                w.launch.info["motor"] = json!(engine);
+                let id = w.attempt.clone();
+                let mut records = Records::default();
+                let root = std::env::temp_dir().join(format!("wait-level-{id}"));
+                let mut e = Active::new(w.clone(), now(), Some(4));
+                if stage != "offer" {
+                    e = armed(w.clone(), w.persist(&root).unwrap());
+                    if stage == "checking" {
+                        e.checking = Some(Instant::now());
+                    }
+                    if stage == "restore" {
+                        e.gen = None;
+                    }
+                }
+                records.entries.insert(id.clone(), e);
+                // Another account cannot revoke the original wait.
+                assert!(records
+                    .authorized("bob", "sample", &id, &policy, &choice)
+                    .is_none());
+                let event = w.event("quota_offer", w.proof.reset);
+                assert!(records
+                    .authorized(
+                        "alice",
+                        "sample",
+                        &id,
+                        &event["approval"],
+                        &event["selectedApproval"]
+                    )
+                    .is_some());
+                assert!(records
+                    .authorized("alice", "sample", &id, &policy, &choice)
+                    .is_none());
+                assert!(records.entries.is_empty());
+                if stage != "offer" {
+                    fs::remove_dir(root).unwrap();
+                }
+            }
+        }
+    }
+}
+
+fn saved_wait() -> (PathBuf, PathBuf, Wait) {
+    let mut w = fixture();
+    w.launch.owner = "alice:main".into();
+    let root = std::env::temp_dir().join(format!("wait-admission-{}", w.attempt));
+    let dir = root.join("alice");
+    let file = w.persist(&dir).unwrap();
+    let first = Sidecars::default();
+    first.begin_code_waits(&root);
+    first
+        .quota
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .insert(w.attempt.clone(), armed(w.clone(), file.clone()));
+    first.kill_all();
+    assert!(file.with_extension("restart").exists());
+    (root, dir, w)
+}
+
+fn pending(agents: &Sidecars, dir: &Path, owner: &str) -> usize {
+    agents.quota.bind(owner);
+    let mut records = agents.quota.0.lock().unwrap();
+    records.load(dir, owner, now(), |_| Some(awake::Awake::simulated()));
+    records
+        .entries
+        .values()
+        .filter(|e| e.wait.launch.owner == owner)
+        .count()
+}
+
+#[cfg(unix)]
+#[test]
+fn a_restart_that_cannot_claim_the_wait_does_not_pass_it_to_another_restart() {
+    use std::os::unix::fs::PermissionsExt;
+    let (root, dir, _) = saved_wait();
+    let second = Sidecars::default();
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
+    second.begin_code_waits(&root);
+    assert_eq!(pending(&second, &dir, "alice:main"), 0);
+    second.kill_one("main");
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    // Even an abrupt process exit cannot leave a reusable handoff.
+    drop(second);
+    let third = Sidecars::default();
+    third.begin_code_waits(&root);
+    assert_eq!(pending(&third, &dir, "alice:next"), 0);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn a_handoff_needs_the_first_verified_window_even_before_it_lists_waits() {
+    for close_before_pending in [true, false] {
+        let (root, dir, _) = saved_wait();
+        let second = Sidecars::default();
+        second.begin_code_waits(&root);
+        second.quota.bind("alice:second");
+        assert_eq!(pending(&second, &dir, "alice:other"), 0);
+        if close_before_pending {
+            second.kill_one("second");
+            assert_eq!(pending(&second, &dir, "alice:second"), 0);
+        } else {
+            assert_eq!(pending(&second, &dir, "alice:second"), 1);
+        }
+        second.kill_all();
+        let third = Sidecars::default();
+        third.begin_code_waits(&root);
+        assert_eq!(
+            pending(&third, &dir, "alice:next"),
+            usize::from(!close_before_pending)
+        );
+        third.kill_one("next");
+        fs::remove_dir_all(root).unwrap();
+    }
 }

@@ -24,7 +24,7 @@ scheme and effective port. Another service on the same hostname does not inherit
 
 - **Continue after a plan reset** (`1.51.0`). On a compatible Web pilot the
   person may authorize one new message during a local Claude or Codex
-  plan pause. A wait can last up to 12 hours, survives reload and app restart,
+  plan pause. A wait can last up to 12 hours, survives reload and an orderly restart,
   and requires an OS sleep inhibitor. Since `1.51.1`, macOS launches the
   inhibitor through the shared process helper. The Desktop checks the account, plan,
   session and project before sending. Since `1.52.0`, a compatible pilot also
@@ -36,10 +36,15 @@ scheme and effective port. Another service on the same hostname does not inherit
   reset timestamps by up to a minute between checks. Incomplete reports
   break the pair and trigger a new check within the original deadline.
   Since `1.52.3`, signing out, switching accounts or closing the owning
-  window cancels the wait, including its record on disk. A page reload
+  window cancels the wait. A page reload
   or hiding the window in the tray preserves the wait.
   Since `1.52.4`, the Claude account name and usage plan ID can differ in
   format for Max and Pro. They must still identify the same plan.
+  Since `1.53.0`, a compatible client must confirm both the runner's
+  policy and the current page selection. Another local session working
+  in the same folder blocks automatic continuation. Only a clean app
+  exit can transfer a live wait to the next launch. Failed deletion
+  leaves an inert file. A crash or a missing handoff requires manual action.
   See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`
