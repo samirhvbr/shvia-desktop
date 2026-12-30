@@ -642,6 +642,51 @@ fn approval_changes_revoke_the_offer_and_any_armed_or_checking_wait() {
     }
 }
 
+#[test]
+fn a_new_offer_binds_the_confirmed_level_even_when_the_process_started_in_auto() {
+    let mut w = fixture();
+    let mut original = w.launch.clone();
+    original.info["aprovacao"] = json!("auto");
+    assert!(original.at_level("plan").is_none());
+    assert!(original.at_level("unknown").is_none());
+    w.launch = original.at_level("manual").unwrap();
+    assert!(w.launch.confirms_approval(&json!("manual")));
+    assert!(!w.launch.confirms_approval(&json!("auto")));
+    let event = w.event("quota_offer", w.proof.reset);
+    assert_eq!(event["approval"], "manual");
+    assert_eq!(event["selectedApproval"], "manual");
+    assert_eq!(w.launch.spawn_request()["approval"], "manual");
+    assert!(w.runner_ready(&json!({"type":"__quota_ready","approval":"manual"})));
+    assert!(!w.runner_ready(&json!({"type":"__quota_ready","approval":"auto"})));
+    assert_eq!(w.launch.at_level("auto").unwrap(), original);
+}
+
+#[test]
+fn changing_approval_revokes_consent_even_if_the_page_never_asks_again() {
+    let agents = Sidecars::default();
+    for stage in ["offer", "armed", "checking"] {
+        let w = fixture();
+        let root = std::env::temp_dir().join(format!("wait-change-{}", w.attempt));
+        let mut e = Active::new(w.clone(), now(), Some(8));
+        if stage != "offer" {
+            e = armed(w.clone(), w.persist(&root).unwrap());
+            if stage == "checking" {
+                e.checking = Some(Instant::now());
+            }
+        }
+        let records = &agents.quota.0;
+        records.lock().unwrap().entries.insert(w.attempt.clone(), e);
+        approval_requested(&agents, "key", "alice", "sample", &json!("manual"));
+        approval_requested(&agents, "key", "bob", "sample", &json!("auto"));
+        assert!(records.lock().unwrap().entries.contains_key(&w.attempt));
+        approval_requested(&agents, "key", "alice", "sample", &json!("auto"));
+        assert!(records.lock().unwrap().entries.is_empty());
+        if stage != "offer" {
+            fs::remove_dir(root).unwrap();
+        }
+    }
+}
+
 fn saved_wait() -> (PathBuf, PathBuf, Wait) {
     let mut w = fixture();
     w.launch.owner = "alice:main".into();
@@ -649,7 +694,7 @@ fn saved_wait() -> (PathBuf, PathBuf, Wait) {
     let dir = root.join("alice");
     let file = w.persist(&dir).unwrap();
     let first = Sidecars::default();
-    first.begin_code_waits(&root);
+    begin_waits(&first, &root);
     first
         .quota
         .0
@@ -680,14 +725,14 @@ fn a_restart_that_cannot_claim_the_wait_does_not_pass_it_to_another_restart() {
     let (root, dir, _) = saved_wait();
     let second = Sidecars::default();
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o500)).unwrap();
-    second.begin_code_waits(&root);
+    begin_waits(&second, &root);
     assert_eq!(pending(&second, &dir, "alice:main"), 0);
     second.kill_one("main");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
     // Even an abrupt process exit cannot leave a reusable handoff.
     drop(second);
     let third = Sidecars::default();
-    third.begin_code_waits(&root);
+    begin_waits(&third, &root);
     assert_eq!(pending(&third, &dir, "alice:next"), 0);
     fs::remove_dir_all(root).unwrap();
 }
@@ -697,7 +742,7 @@ fn a_handoff_needs_the_first_verified_window_even_before_it_lists_waits() {
     for close_before_pending in [true, false] {
         let (root, dir, _) = saved_wait();
         let second = Sidecars::default();
-        second.begin_code_waits(&root);
+        begin_waits(&second, &root);
         second.quota.bind("alice:second");
         assert_eq!(pending(&second, &dir, "alice:other"), 0);
         if close_before_pending {
@@ -708,7 +753,7 @@ fn a_handoff_needs_the_first_verified_window_even_before_it_lists_waits() {
         }
         second.kill_all();
         let third = Sidecars::default();
-        third.begin_code_waits(&root);
+        begin_waits(&third, &root);
         assert_eq!(
             pending(&third, &dir, "alice:next"),
             usize::from(!close_before_pending)
@@ -716,4 +761,136 @@ fn a_handoff_needs_the_first_verified_window_even_before_it_lists_waits() {
         third.kill_one("next");
         fs::remove_dir_all(root).unwrap();
     }
+}
+
+fn begin_waits(agents: &Sidecars, root: &Path) {
+    agents.begin_code_waits(Some(root.join("cache")), Some(root.join("data")), &root.join("temp"));
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_or_unremovable_handoff_cannot_skip_a_process() {
+    use std::os::unix::fs::PermissionsExt;
+    let chmod = |path: &Path, mode| {
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    };
+    for failed in ["cache/code-waits-next.json", "data/code-waits-next.token"] {
+        for (dir_mode, file_mode) in [(0o500, 0o600), (0o500, 0o400), (0o500, 0), (0o700, 0)] {
+            for clean_exit in [true, false] {
+                let (root, dir, _) = saved_wait();
+                let path = root.join(failed);
+                let parent = path.parent().unwrap();
+                chmod(&path, file_mode);
+                chmod(parent, dir_mode);
+                let second = Sidecars::default();
+                begin_waits(&second, &root);
+                assert_eq!(pending(&second, &dir, "alice:second"), 0);
+                if file_mode == 0o600 {
+                    assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+                }
+                second.kill_one("second");
+                if clean_exit {
+                    second.kill_all();
+                }
+                drop(second);
+                chmod(parent, 0o700);
+                if path.exists() {
+                    chmod(&path, 0o600);
+                }
+                let third = Sidecars::default();
+                begin_waits(&third, &root);
+                assert_eq!(pending(&third, &dir, "alice:next"), 0);
+                fs::remove_dir_all(root).unwrap();
+            }
+        }
+    }
+}
+
+#[test]
+fn a_missing_path_still_consumes_the_other_half_of_a_handoff() {
+    for cache_known in [true, false] {
+        let (root, dir, _) = saved_wait();
+        let second = Sidecars::default();
+        second.begin_code_waits(
+            cache_known.then(|| root.join("cache")),
+            (!cache_known).then(|| root.join("data")),
+            &root.join("temp"),
+        );
+        assert_eq!(pending(&second, &dir, "alice:second"), 0);
+        drop(second);
+        let third = Sidecars::default();
+        begin_waits(&third, &root);
+        assert_eq!(pending(&third, &dir, "alice:next"), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn the_restart_token_must_belong_to_the_same_exit() {
+    let (root, dir, _) = saved_wait();
+    let (other, _, _) = saved_wait();
+    let token = "data/code-waits-next.token";
+    fs::copy(other.join(token), root.join(token)).unwrap();
+    let second = Sidecars::default();
+    begin_waits(&second, &root);
+    assert_eq!(pending(&second, &dir, "alice:second"), 0);
+    fs::remove_dir_all(root).unwrap();
+    fs::remove_dir_all(other).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn invalidating_an_unremovable_handoff_never_writes_through_a_link() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let (root, _, _) = saved_wait();
+    let cache = root.join("cache");
+    let target = root.join("untouched");
+    fs::write(&target, b"keep").unwrap();
+    symlink(&target, cache.join("symlink")).unwrap();
+    fs::hard_link(&target, cache.join("hardlink")).unwrap();
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o500)).unwrap();
+    for link in ["symlink", "hardlink"] {
+        assert!(!RestartIndex::invalidate(&cache.join(link)));
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+    fs::set_permissions(&cache, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unavailable_app_volume_cannot_carry_consent_across_a_closed_window() {
+    use std::os::unix::fs::PermissionsExt;
+    for clean_exit in [true, false] {
+        let (root, dir, _) = saved_wait();
+        let access = |mode| {
+            for name in ["cache", "data"] {
+                fs::set_permissions(root.join(name), fs::Permissions::from_mode(mode)).unwrap();
+            }
+        };
+        access(0);
+        let second = Sidecars::default();
+        begin_waits(&second, &root);
+        assert_eq!(pending(&second, &dir, "alice:second"), 0);
+        second.kill_one("second");
+        if clean_exit {
+            second.kill_all();
+        }
+        drop(second);
+        access(0o700);
+        let third = Sidecars::default();
+        begin_waits(&third, &root);
+        assert_eq!(pending(&third, &dir, "alice:third"), 0);
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[test]
+fn a_cleared_temporary_directory_requires_manual_continuation() {
+    let (root, dir, _) = saved_wait();
+    fs::remove_dir_all(root.join("temp")).unwrap();
+    let second = Sidecars::default();
+    begin_waits(&second, &root);
+    assert_eq!(pending(&second, &dir, "alice:second"), 0);
+    fs::remove_dir_all(root).unwrap();
 }

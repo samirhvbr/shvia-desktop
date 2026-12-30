@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.53.1 - Retry unavailable Claude usage and bind each wait to the confirmed session level
+
+An offline Claude meter can return null even when it advertises usage.
+Retry an existing wait after a minute and start a fresh pair of idle
+readings. The original deadline and consent still apply.
+
+A new offer uses the level confirmed for this session. A different selection
+revokes the earlier wait before the next check. Recovery after an orderly
+exit requires matching, single-use files in the app cache, app data and
+OS temporary directory. Clearing temporary files requires manual continuation.
+
+This branch builds on #334 and inherits live Claude approval from #338.
+The Web page must support both live approval and the wait controls before
+it can offer automatic continuation. Nothing is activated here.
+
 ## 1.53.0 - Bind Code waits to the approved policy and an idle project folder
 
 A compatible Web client must show the runner's actual approval policy and

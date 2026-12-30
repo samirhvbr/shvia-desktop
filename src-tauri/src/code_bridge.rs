@@ -825,6 +825,14 @@ fn local_agent_action(window: &WebviewWindow, req: &str, value: &serde_json::Val
             spawn(window, req, value, &owner_window, grant, None);
         }
         "send" => {
+            if value["payload"]["type"] == "approval" {
+                if let Ok(session) = sessao_do_pedido(value) {
+                    let key = chave(&owner_window, &session);
+                    quota::approval_requested(
+                        &window.state::<Sidecars>(), &key, &grant.quota_owner, &session, &value["payload"]["level"],
+                    );
+                }
+            }
             if let Some(payload) = value.get("payload").filter(|p| p.get("type").and_then(|v| v.as_str()) == Some("credential")) {
                 let token = payload.get("api_key").and_then(|v| v.as_str()).unwrap_or_default();
                 if !owners.allows_token(window.label(), &grant, token) {

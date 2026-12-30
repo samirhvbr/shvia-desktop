@@ -154,6 +154,21 @@ impl Launch {
             caps: bound,
         })
     }
+    // All other launch fields stay pinned. Claude can confirm a new level
+    // in the same process, including before its first quota offer.
+    fn at_level(&self, level: &str) -> Option<Self> {
+        let mut current = self.clone();
+        if current.info["motor"] == "claude" {
+            current.info["aprovacao"] = json!(level);
+        } else if current.info["aprovacao"] != level {
+            return None;
+        }
+        current.effective_approval()?;
+        Some(current)
+    }
+    fn current(&self, agents: &Sidecars, key: &str, gen: u64) -> bool {
+        agents.quota_approval(key, gen).as_deref() == self.info["aprovacao"].as_str()
+    }
     fn effective_approval(&self) -> Option<&str> {
         let selected = self.info["aprovacao"].as_str()?;
         if !matches!(selected, "manual" | "edit" | "auto") {
@@ -488,11 +503,106 @@ struct Cancelled {
     expires: i64,
 }
 
+#[derive(Serialize, Deserialize)]
+struct RestartIndex {
+    token: [u8; 16],
+    attempts: HashMap<String, HashSet<String>>,
+}
+
+impl RestartIndex {
+    fn invalidate(path: &Path) -> bool {
+        if fs::remove_file(path).is_ok() {
+            return true;
+        }
+        // A read-only directory may still contain a writable file. Erase
+        // its contents without following links. This is never a valid claim.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+            if let Ok(file) = fs::OpenOptions::new()
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(path)
+            {
+                if file.metadata().is_ok_and(|m| m.is_file() && m.nlink() == 1) {
+                    let _ = file.set_len(0).and_then(|()| file.sync_all());
+                }
+            }
+        }
+        false
+    }
+
+    fn take<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
+        let data = fs::symlink_metadata(path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() <= 1024 * 1024)
+            .and_then(|_| fs::read(path).ok());
+        if !Self::invalidate(path) {
+            return None;
+        }
+        serde_json::from_slice(&data?).ok()
+    }
+
+    // Cache and app data may be on the same unavailable volume. Consume
+    // an independent one-use token in OS temporary storage on each launch.
+    // A cleared temp directory simply requires manual continuation.
+    fn temporary_path(temp: &Path, data: &Path) -> PathBuf {
+        use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+        use sha2::{Digest, Sha256};
+        let id = URL_SAFE_NO_PAD.encode(Sha256::digest(data.as_os_str().as_encoded_bytes()));
+        temp.join(format!("shvia-code-wait-{id}.token"))
+    }
+
+    fn take_temporary(path: &Path) -> Option<[u8; 16]> {
+        // The temp directory can be shared. Only unlink the directory entry,
+        // never truncate a file here. Bound the read and refuse links.
+        use std::io::Read;
+        let read = || {
+            let mut options = fs::OpenOptions::new();
+            options.read(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+            }
+            if !fs::symlink_metadata(path).ok()?.is_file() {
+                return None;
+            }
+            let file = options.open(path).ok()?;
+            if !file.metadata().ok()?.is_file() {
+                return None;
+            }
+            serde_json::from_reader(file.take(128)).ok()
+        };
+        let value = read();
+        fs::remove_file(path).ok()?;
+        value
+    }
+
+    fn save(path: &Path, data: &impl Serialize) -> std::io::Result<()> {
+        if let Some(dir) = path.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        serde_json::to_writer(&mut file, data)?;
+        file.sync_all()
+    }
+}
+
 #[derive(Default)]
 struct Records {
     loaded: HashSet<String>,
     index: Option<PathBuf>,
-    // Only opaque attempt IDs and account partitions survive in the cache.
+    restart_token: Option<PathBuf>,
+    temporary_token: Option<PathBuf>,
+    // The cache holds only the token, opaque attempt IDs and account partitions.
     // The first verified window binds its partition before any page request.
     incoming: HashMap<String, HashSet<String>>,
     entries: HashMap<String, Active>,
@@ -631,22 +741,24 @@ impl Records {
 #[derive(Default)]
 pub(super) struct Ledger(Mutex<Records>);
 impl Ledger {
-    // Consume the previous process's list before any window can sign in.
-    // Losing the cache or failing to claim it leaves continuation manual.
-    pub(super) fn begin_process(&self, cache: &Path) {
+    // Always attempt all three reads, even when the first one fails.
+    pub(super) fn begin_process(&self, cache: Option<PathBuf>, data: Option<PathBuf>, temp: &Path) {
         let Ok(mut state) = self.0.lock() else { return };
-        let path = cache.join("code-waits-next.json");
-        state.index = Some(path.clone());
-        let Ok(meta) = fs::symlink_metadata(&path) else {
-            return;
-        };
-        if !meta.is_file() || meta.len() > 1024 * 1024 {
-            return;
-        }
-        let data = fs::read(&path);
-        if fs::remove_file(&path).is_ok() {
-            if let Ok(bytes) = data {
-                state.incoming = serde_json::from_slice(&bytes).unwrap_or_default();
+        state.index = cache.map(|dir| dir.join("code-waits-next.json"));
+        state.temporary_token = data.as_deref().map(|dir| RestartIndex::temporary_path(temp, dir));
+        state.restart_token = data.map(|dir| dir.join("code-waits-next.token"));
+        let index = state
+            .index
+            .as_deref()
+            .and_then(RestartIndex::take::<RestartIndex>);
+        let token = state
+            .restart_token
+            .as_deref()
+            .and_then(RestartIndex::take::<[u8; 16]>);
+        let temporary = state.temporary_token.as_deref().and_then(RestartIndex::take_temporary);
+        if let (Some(index), Some(token), Some(temporary)) = (index, token, temporary) {
+            if index.token == token && token == temporary {
+                state.incoming = index.attempts;
             }
         }
     }
@@ -671,29 +783,32 @@ impl Ledger {
                     .insert(id);
             }
         }
-        let Some(index) = &state.index else { return };
+        // Retry invalidation if a location has recovered since startup.
+        for path in [&state.index, &state.restart_token].into_iter().flatten() {
+            RestartIndex::invalidate(path);
+        }
+        if let Some(path) = &state.temporary_token {
+            let _ = fs::remove_file(path);
+        }
         if next.is_empty() {
-            // A startup read could have failed before storage recovered.
-            let _ = fs::remove_file(index);
             return;
         }
-        let save = || -> std::io::Result<()> {
-            if let Some(dir) = index.parent() {
-                fs::create_dir_all(dir)?;
-            }
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(index)?;
-            serde_json::to_writer(&mut file, &next)?;
-            file.sync_all()
+        let (Some(index), Some(token), Some(temporary)) =
+            (&state.index, &state.restart_token, &state.temporary_token)
+        else {
+            return;
         };
-        if save().is_err() {
-            let _ = fs::remove_file(index);
+        let handoff = RestartIndex {
+            token: uuid::Uuid::new_v4().into_bytes(),
+            attempts: next,
+        };
+        if RestartIndex::save(index, &handoff)
+            .and_then(|()| RestartIndex::save(token, &handoff.token))
+            .and_then(|()| RestartIndex::save(temporary, &handoff.token))
+            .is_err()
+        {
+            RestartIndex::invalidate(index);
+            RestartIndex::invalidate(token);
             eprintln!(
                 "Code could not save the waits for restart. Manual continuation is required."
             );
@@ -772,6 +887,31 @@ impl Ledger {
             }
         }
     }
+}
+
+// Run before dispatching the page's approval line. A reload that reasserts
+// the same choice preserves consent. A change revokes it before the next probe.
+pub(super) fn approval_requested(
+    agents: &Sidecars,
+    key: &str,
+    owner: &str,
+    session: &str,
+    level: &Value,
+) {
+    let Ok(mut records) = agents.quota.0.lock() else { return };
+    agents.expect_quota_approval(key, level);
+    records.stop_matching(|e| {
+        let revoke = e.matches(owner, session)
+            && !e.committing
+            && e.wait.launch.info["aprovacao"] != *level;
+        if revoke && e.checking.is_some() {
+            agents.send_line(
+                key,
+                &json!({"type":"__quota_cancel","attempt":e.wait.attempt}).to_string(),
+            );
+        }
+        revoke
+    });
 }
 
 fn verified(window: &WebviewWindow, scope: &str, launch: &Launch) -> bool {
@@ -864,10 +1004,9 @@ pub(super) fn request(
         else {
             return failure;
         };
-        if !entry
-            .gen
-            .is_some_and(|gen| agents.idle_for_quota(&key, gen))
-            || !verified(w, &grant.scope, &entry.wait.launch)
+        if !entry.gen.is_some_and(|gen| {
+            entry.wait.launch.current(&agents, &key, gen) && agents.idle_for_quota(&key, gen)
+        }) || !verified(w, &grant.scope, &entry.wait.launch)
             || !entry.valid(&owner, now())
         {
             return failure;
@@ -924,6 +1063,7 @@ pub(super) fn runner_event(
     let launch = launch?;
     let agents = window.state::<Sidecars>();
     if kind == "__quota_offer" {
+        let launch = &launch.at_level(&agents.quota_approval(key, gen)?)?;
         let proof: Proof = serde_json::from_value(v["proof"].clone()).ok()?;
         let created = now();
         if !verified(window, scope, launch)
@@ -945,7 +1085,8 @@ pub(super) fn runner_event(
         }
         let mut records = agents.quota.0.lock().ok()?;
         records.prune(now());
-        if !agents.idle_for_quota(key, gen)
+        if !launch.current(&agents, key, gen)
+            || !agents.idle_for_quota(key, gen)
             || records
                 .entries
                 .values()
@@ -970,7 +1111,11 @@ pub(super) fn runner_event(
     let entry = records
         .entries
         .get_mut(attempt)
-        .filter(|e| e.gen == Some(gen) && &e.wait.launch == launch && e.checking.is_some())?;
+        .filter(|e| e.gen == Some(gen) && e.checking.is_some())?;
+    let pinned = &entry.wait.launch;
+    if &launch.at_level(pinned.info["aprovacao"].as_str()?)? != pinned {
+        return None;
+    }
     if entry.committing {
         let event = match kind {
             "__quota_started" => "quota_started",
@@ -982,6 +1127,7 @@ pub(super) fn runner_event(
     }
     let at = now();
     let valid = entry.valid(&launch.owner, at)
+        && pinned.current(&agents, key, gen)
         && entry.awake.is_some()
         && verified(window, scope, launch)
         && agents.idle_for_quota(key, gen);

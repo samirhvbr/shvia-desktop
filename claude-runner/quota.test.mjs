@@ -25,7 +25,7 @@ export async function getSessionInfo(sessionId, {dir}) {
 export function query({ prompt, options }) {
   return {
     accountInfo: async () => ({ email: state().account, apiProvider: "firstParty", organization: "example", subscriptionType: "Claude Pro" }),
-    getUsage: async () => ({subscription_type:"pro",rate_limits_available:true,rate_limits:{
+    getUsage: async () => ({subscription_type:"pro",rate_limits_available:true,rate_limits:state().offline?null:{
       five_hour: state().missing ? null : { utilization:state().used, resets_at:state().reset==null?null:new Date(state().reset*1000).toISOString() },
       seven_day:state().closed || state().weekly!=null ?
         { utilization:state().closed?100:state().weekly,resets_at:new Date(state().weeklyReset*1000).toISOString() }:null
@@ -336,21 +336,6 @@ for (const engine of ["claude", "codex"]) {
     assert.equal(calls().at(-1).resume,session);
   });
 
-  test(engine+" keeps a credit denial out of the renewal path", options, async t => {
-    const {open, calls, update} = sandbox(t, engine);
-    update({denial:"workspace_owner_credits_depleted", error:engine==="claude"?"billing_error":"usageLimitExceeded"});
-    const client = open();
-    client.send(input);
-    const failure = await client.until("error");
-    assert.equal(failure.interruption, undefined);
-    await client.until("turn_done");
-    client.send({type:"user", text:"Manual follow-up"});
-    const next = await client.until(["__quota_offer", "error", "turn_done"]);
-    assert.equal(next.type, "turn_done");
-    await client.close();
-    assert.deepEqual(calls().map(call => call.content), [input.text, "Manual follow-up"]);
-  });
-
   for (const missing of [true,false]) {
     const status = missing ? "missing window" : "zero usage with no reset time";
     test(engine+" confirms a "+status+" only on two matching checks in the same wait",options,async t=>{
@@ -469,6 +454,21 @@ for (const engine of ["claude", "codex"]) {
     assert.deepEqual(calls().map(c=>c.content),[input.text,text]);
     assert.equal(calls().at(-1).resume,session);
     if(engine==="claude") assert.equal(calls().at(-1).budget,2.62);
+  });
+
+  test(engine+" keeps a credit denial out of the renewal path", options, async t => {
+    const {open, calls, update} = sandbox(t, engine);
+    update({denial:"workspace_owner_credits_depleted", error:engine==="claude"?"billing_error":"usageLimitExceeded"});
+    const client = open();
+    client.send(input);
+    const failure = await client.until("error");
+    assert.equal(failure.interruption, undefined);
+    await client.until("turn_done");
+    client.send({type:"user", text:"Manual follow-up"});
+    const next = await client.until(["__quota_offer", "error", "turn_done"]);
+    assert.equal(next.type, "turn_done");
+    await client.close();
+    assert.deepEqual(calls().map(call => call.content), [input.text, "Manual follow-up"]);
   });
 
   test(engine+" declines a credential error without starting any new turn",options,async t=>{
@@ -613,12 +613,44 @@ test("Claude requires an exact personal subscription label", () => {
   }
 });
 
+test("Claude retries an offline meter and requires a fresh pair of readings after it returns", {timeout:10000}, async t => {
+  const {open, calls, update} = sandbox(t, "claude");
+  const client = open();
+  client.send(input);
+  const {proof} = await client.until("__quota_offer");
+  update({used:0, reset:null, weekly:21});
+  const probe = async () => {
+    client.send({type:"__quota_check", attempt, proof});
+    return client.until(["__quota_ready", "__quota_blocked", "__quota_refused"]);
+  };
+  assert.equal((await probe()).type, "__quota_blocked");
+  // Agent SDK 0.3.358 reported rate_limits_available: true with a null
+  // payload in the offline test using the published client.
+  update({offline:true});
+  for (let i = 0; i < 2; i++) {
+    const before = Date.now();
+    const event = await probe();
+    assert.equal(event.type, "__quota_blocked");
+    assert.ok(event.reset >= before + 60_000);
+  }
+  update({offline:false});
+  assert.equal((await probe()).type, "__quota_blocked");
+  assert.equal((await probe()).type, "__quota_ready");
+  await client.close();
+  assert.equal(calls().length, 1);
+});
+
 test("only a verified plan may retry an idle bucket, and a provider denial never authorizes a call",()=>{
   const claude={email:"user@example.invalid",apiProvider:"firstParty",organization:"demo",subscriptionType:"pro"};
-  const idle={subscription_type:"pro",rate_limits_available:false,rate_limits:null};
-  assert.deepEqual(claudeWindows(claude,idle,"five_hour"),{window:"five_hour",retry:true});
-  assert.equal(claudeWindows(claude,{...idle,subscription_type:null},"five_hour"),null);
-  assert.equal(claudeWindows(claude,idle),null);
+  for (const available of [false, true, undefined]) {
+    const idle={subscription_type:"pro",rate_limits_available:available,rate_limits:null};
+    assert.deepEqual(claudeWindows(claude,idle,"five_hour"),{window:"five_hour",retry:true});
+    assert.deepEqual(claudeWindows(claude,{...idle,rate_limits:undefined},"five_hour"),
+      available === false ? {window:"five_hour",retry:true} : null);
+    assert.equal(claudeWindows(claude,{...idle,subscription_type:null},"five_hour"),null);
+    assert.equal(claudeWindows(claude,{...idle,subscription_type:"max"},"five_hour"),null);
+    assert.equal(claudeWindows(claude,idle),null);
+  }
   const codex={email:claude.email,type:"chatgpt",planType:"pro"};
   const weekly={windowDurationMins:10080,usedPercent:40,resetsAt:reset+7200};
   const usage={rateLimits:{planType:"pro",primary:weekly,secondary:null}};

@@ -154,6 +154,8 @@ pub(super) struct Registro {
     folder: Option<PathBuf>,
     /// A second runner may become ready before this one acknowledges its new turn.
     quota_committing: bool,
+    /// Only a guard against racing a change. The runner must confirm the actual policy.
+    quota_choice: Option<String>,
     seq: u64,
     log: VecDeque<(u64, String)>,
     bytes: usize,
@@ -176,6 +178,7 @@ impl Registro {
             pending_approval: None,
             folder,
             quota_committing: false,
+            quota_choice: None,
             seq: 0,
             log: VecDeque::new(),
             bytes: 0,
@@ -331,6 +334,29 @@ pub struct Sidecars {
 }
 
 impl Sidecars {
+    pub(super) fn expect_quota_approval(&self, key: &str, choice: &serde_json::Value) {
+        if let Ok(mut regs) = self.regs.lock() {
+            if let Some(session) = regs.get_mut(key).filter(|r| r.info["motor"] == "claude") {
+                session.quota_choice = Some(match choice.as_str() {
+                    Some(level @ ("manual" | "edit" | "auto")) => level.to_owned(),
+                    _ => String::new(),
+                });
+            }
+        }
+    }
+
+    pub(super) fn quota_approval(&self, key: &str, gen: u64) -> Option<String> {
+        let regs = self.regs.lock().ok()?;
+        let session = regs.get(key).filter(|r| r.gen == gen && !r.encerrada)?;
+        // The live approval bridge updates session metadata only on a runner reply.
+        // No offer may use the launch value while a different choice is in flight.
+        let confirmed = session.info["aprovacao"].as_str()?;
+        if session.quota_choice.as_deref().is_some_and(|level| level != confirmed) {
+            return None;
+        }
+        Some(confirmed.to_owned())
+    }
+
     pub(super) fn idle_for_quota(&self, key: &str, gen: u64) -> bool {
         self.regs.lock().is_ok_and(|regs| Self::can_continue(&regs, key, gen))
     }
@@ -642,8 +668,8 @@ impl Sidecars {
         self.sessoes_da_janela(label) > 0
     }
 
-    pub(crate) fn begin_code_waits(&self, cache: &std::path::Path) {
-        self.quota.begin_process(cache);
+    pub(crate) fn begin_code_waits(&self, cache: Option<PathBuf>, data: Option<PathBuf>, temp: &std::path::Path) {
+        self.quota.begin_process(cache, data, temp);
     }
 
     /// Stop all agent processes on application exit.
@@ -1702,6 +1728,23 @@ mod tests_quota_folder {
     use super::*;
 
     #[test]
+    fn a_changed_level_waits_for_confirmation_from_the_same_process() {
+        let sc = Sidecars::default();
+        let key = chave("main", "waiting");
+        let meta = info_da_sessao(None, "/demo", "claude", "auto");
+        sc.regs.lock().unwrap().insert(key.clone(), Registro::novo(4, true, meta));
+        assert_eq!(sc.quota_approval(&key, 4).as_deref(), Some("auto"));
+        sc.expect_quota_approval(&key, &"manual".into());
+        assert!(sc.quota_approval(&key, 4).is_none());
+        // Simulate the session metadata change on the live bridge's private reply.
+        sc.regs.lock().unwrap().get_mut(&key).unwrap().info["aprovacao"] = "manual".into();
+        assert_eq!(sc.quota_approval(&key, 4).as_deref(), Some("manual"));
+        assert!(sc.quota_approval(&key, 5).is_none());
+        sc.expect_quota_approval(&key, &"full".into());
+        assert!(sc.quota_approval(&key, 4).is_none());
+    }
+
+    #[test]
     fn quota_refuses_other_work_in_the_same_folder_until_the_turn_finishes() {
         let sc = Sidecars::default();
         let info = serde_json::json!({"pasta":std::env::temp_dir(),"motor":"claude","projectId":"42"});
@@ -1817,6 +1860,8 @@ mod tests_retomada {
         };
         let (old, first) = request("edit");
         assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Empty), "a pipe write alone cannot confirm a change");
+        sc.expect_quota_approval(&key, &"manual".into());
+        assert!(sc.quota_approval(&key, gen).is_none());
         let (current, second) = request("manual");
         assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         ack(gen, &first, "edit");
@@ -1826,6 +1871,7 @@ mod tests_retomada {
         assert_eq!(sc.listar("main")[0]["info"]["aprovacao"], "auto");
         ack(gen, &second, "manual");
         assert_eq!(current.try_recv().unwrap(), "manual");
+        assert_eq!(sc.quota_approval(&key, gen).as_deref(), Some("manual"));
         ack(gen, &second, "auto");
         sc.soltar_janela("main");
         let session = &sc.listar("main")[0];

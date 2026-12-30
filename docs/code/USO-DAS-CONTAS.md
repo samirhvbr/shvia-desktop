@@ -112,22 +112,27 @@ message in the same conversation asking the agent to review current progress,
 respect approvals and avoid repeating completed work. The original message,
 attachments and tool calls are never replayed.
 
-### Approval agreement in Desktop 1.53.0
+### Approval agreement since Desktop 1.53.0
 
 The Web client must check `recursos.quotaApproval` and request both
 `quotaNewTurn: true` and `quotaApproval: true` at spawn. Without this
 agreement the session continues to support manual input only. Desktop #334
 supplies the underlying bridge. This PR does not deliver the Web controls.
 
-Every offer and wait event carries `selectedApproval`, the page's original
-choice, and `approval`, the effective runner policy. Display both before
-consent. Compare the current page selection with the original at offer
+Every offer and wait event carries `selectedApproval`, the choice at the time
+of the offer, and `approval`, the effective runner policy. Display both before
+consent. Compare the current page selection with the offer at display
 time and again when accepting. Send the **current** selection and the
 policy the person approved on arm, restore and each check. Copying back
 an old selection can conceal a change.
 
 - For Claude, both values must be the same `manual`, `edit` or `auto`.
-  A process started in Auto cannot continue on a later Manual selection.
+  Since 1.53.1, a change revokes earlier consent immediately. Sending the
+  same choice again on reload preserves it. An open session can make a
+  new offer at a different level only after the runner confirms it.
+  This requires Desktop #338 and a Web client that checks
+  `recursos.claudeApproval` and waits for the matching `send` reply.
+  Never substitute the launch setting for a missing confirmation.
 - For Codex, `selectedApproval` applies to the page's cards. The effective
   `approval` is `sandbox`. Codex can write in the project without a card.
   The runner requires the human reviewer, on-request approval and the
@@ -206,7 +211,16 @@ session keeps the original protocol without a `run` field.
    An active record cannot authorize recovery. On an orderly app exit,
    Desktop marks only live, armed waits for the next launch and saves an
    index of opaque account partitions and attempt IDs in its private cache.
-   Startup consumes that index before creating windows. The first verified
+   Since 1.53.1, the cache index and two separate files in app data and OS
+   temporary storage must contain the same random value from that exit.
+   The temporary file contains only that value. Startup tries to consume
+   each file independently before opening windows. If the cache and data
+   share an inaccessible volume, the temporary file can still be consumed.
+   Clearing temporary files or losing any of the three requires manual
+   continuation. If all three locations preserve their old contents and
+   cannot be modified during an entire run, no durable record of that
+   run can be made. Keep automatic continuation disabled on such storage.
+   The first verified
    window of the same account and origin binds its handoff. Desktop consumes
    the record before admitting the wait. A crash, a missing index, an older
    record or a failed handoff leaves continuation manual. Updating the app
@@ -233,7 +247,10 @@ session keeps the original protocol without a `run` field.
    missing, both reports must instead include another open window with a
    future reset. An unavailable report or an expired sibling alone never
    authorizes a turn. Each retry emits `quota_wait` and keeps the original
-   12-hour deadline.
+   12-hour deadline. Since 1.53.1, Claude's `rate_limits: null` postpones
+   an existing wait even when `rate_limits_available` is true. It does
+   not create an offer. Recheck after at least a minute. An idle window
+   needs two fresh observations after connectivity returns.
 
    As of 1.52.2, the two checks must belong to the same attempt, account
    and session, show the same set of windows, and agree on whether the

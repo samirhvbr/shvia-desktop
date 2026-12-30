@@ -1,9 +1,13 @@
 # ShvIA Desktop — Estado e Continuidade
 
-> Local development, 2026-12-30 (version 1.53.0). Code can send one new
+> Local development, 2026-12-30 (version 1.53.1). Code can send one new
 > turn to a verified local subscription session after an explicit opt-in.
 > Closing the window, signing out or changing accounts cancels its waits.
 > Only an orderly exit can transfer a live wait to the next app launch.
+> Recovery requires the cache index and matching one-use values in app
+> data and OS temporary storage.
+> Claude waits retry null usage reports and follow the last confirmed
+> level. Desktop includes #338. Live changes still need a compatible Web client.
 > The Web client must confirm the actual runner policy and current selection.
 > A busy local session in the same folder blocks automatic continuation.
 > The Desktop preserves Run limits and the original 12-hour deadline.

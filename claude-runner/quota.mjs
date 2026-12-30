@@ -78,7 +78,11 @@ export function claudeWindows(account, usage, target) {
   const limits = usage?.rate_limits;
   if (!accountKey("claude", account) || claudePlan(account.subscriptionType) !== usage?.subscription_type
       || limits?.extra_usage?.is_enabled) return null;
-  if (target && usage.rate_limits_available === false && limits == null) return { window: target, retry: true };
+  // The SDK can advertise a meter while offline. A null report only
+  // postpones an existing wait and cannot count toward a renewal.
+  if (target && (limits === null || (limits === undefined && usage.rate_limits_available === false))) {
+    return { window: target, retry: true };
+  }
   if (usage.rate_limits_available !== true || !limits) return null;
   const scoped = limits.model_scoped ?? [];
   if (!Array.isArray(scoped) || scoped.some(w => typeof w?.display_name !== "string" || !w.display_name)) return null;

@@ -45,6 +45,10 @@ scheme and effective port. Another service on the same hostname does not inherit
   in the same folder blocks automatic continuation. Only a clean app
   exit can transfer a live wait to the next launch. Failed deletion
   leaves an inert file. A crash or a missing handoff requires manual action.
+  Since `1.53.1`, null Claude usage postpones a check. An offer requires
+  agreement with the current session policy. Live changes require Desktop
+  #338 and Web support. Recovery after a restart requires a cache index
+  and matching single-use values in app data and OS temporary storage.
   See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`

@@ -1786,9 +1786,11 @@ pub fn run() {
             // Load before the first navigation checks `is_server_origin`, otherwise
             // the configured destination would open in the OS browser.
             server::load(app.handle());
-            if let Ok(cache) = app.path().app_cache_dir() {
-                app.state::<code_bridge::Sidecars>().begin_code_waits(&cache);
-            }
+            app.state::<code_bridge::Sidecars>().begin_code_waits(
+                app.path().app_cache_dir().ok(),
+                app.path().app_data_dir().ok(),
+                &std::env::temp_dir(),
+            );
             #[cfg(unix)]
             code_bridge::pentest_engine_init(app.handle());
             #[cfg(unix)]
