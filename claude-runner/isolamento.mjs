@@ -187,18 +187,22 @@ function impedimento(plataforma, pastas, projeto) {
   const faltam = [["bwrap", "bubblewrap"], ["socat", "socat"]].filter(([nome]) => !programa(nome, pastas, projeto)).map(([, pacote]) => pacote);
   if (faltam.length) return `falta instalar ${faltam.join(" e ")} (no Debian e no Ubuntu: sudo apt install ${faltam.join(" ")})`;
   // One inside the other, because the SDK opens a second user namespace in there. Ubuntu's AppArmor profile for `/usr/bin/bwrap` allows the
-  // first one only, and then every command fails (measured on a GitHub machine).
-  const bwrap = programa("bwrap", pastas, projeto);
-  const ensaio = [..."--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc".split(" "), bwrap, ..."--unshare-user --ro-bind / / true".split(" ")];
-  let erro;
-  // Twice: it fails when a disk of the machine goes away while it starts, and Docker takes one away with each container (1 in 5,000, measured).
-  for (let i = 0; i < 2; i++) {
-    try {
-      execFileSync(bwrap, ensaio, { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
-      return "";
-    } catch (e) { erro = e; }
+  // first one only, and then every command fails. And the SDK takes that one even when another comes first in the PATH (both measured on a
+  // GitHub machine), so both have to work.
+  for (const bwrap of new Set(["/usr/bin/bwrap", programa("bwrap", pastas, projeto)].filter(existe))) {
+    const ensaio = [..."--unshare-user --unshare-pid --unshare-net --ro-bind / / --dev /dev --proc /proc".split(" "), bwrap, ..."--unshare-user --ro-bind / / true".split(" ")];
+    let erro;
+    // Twice: it fails when a disk of the machine goes away while it starts, and Docker takes one away with each container (1 in 5,000, measured).
+    for (let i = 0; i < 2; i++) {
+      try {
+        execFileSync(bwrap, ensaio, { stdio: ["ignore", "ignore", "pipe"], timeout: 10_000 });
+        erro = null;
+        break;
+      } catch (e) { erro = e; }
+    }
+    if (erro) return `o bubblewrap não funciona aqui: ${String(erro.stderr || erro.message || erro).trim().split("\n")[0]}`;
   }
-  return `o bubblewrap não funciona aqui: ${String(erro?.stderr || erro?.message || erro).trim().split("\n")[0]}`;
+  return "";
 }
 
 /** Where git keeps the repository of this folder: `.git`, or for a worktree the pointer to it and the folder of the main one. */
