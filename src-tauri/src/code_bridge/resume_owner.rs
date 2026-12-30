@@ -156,19 +156,33 @@ impl ResumeOwners {
         {
             // A shared cookie jar can change while the old document is still
             // alive. Its in-memory state cannot become another account's.
-            clear();
             *w = WindowOwner::default();
+            drop(windows);
+            clear();
             return None;
         }
-        w.document_owner = Some(owner.clone());
-        if w.owner
-            .as_ref()
-            .is_some_and(|(previous, _)| previous != &owner)
-        {
-            clear();
+        let w = if w.owner.as_ref().is_some_and(|(previous, _)| previous != &owner) {
+            // Quota checks take the ledger before checking the current owner.
+            // Revoke the old grant now, then tear down without this lock. Keep
+            // the new grant private until cleanup finishes for this document.
+            w.bound = false;
+            w.binding = true;
             w.owner = None;
             w.snapshot = None;
-        }
+            w.token_hashes.clear();
+            drop(windows);
+            clear();
+            windows = self.0.lock().ok()?;
+            let w = windows.get_mut(label)?;
+            if w.page.as_ref() != Some(page) || !w.binding {
+                return None;
+            }
+            w.binding = false;
+            w
+        } else {
+            w
+        };
+        w.document_owner = Some(owner.clone());
         let (_, scope) = w
             .owner
             .get_or_insert_with(|| (owner, uuid::Uuid::new_v4().simple().to_string()));
@@ -324,6 +338,7 @@ impl ResumeOwners {
         // current document can do this before proof finishes, but cannot list,
         // attach, send to or kill a named agent without a verified grant.
         *w = WindowOwner::default();
+        drop(windows);
         clear();
         true
     }
@@ -762,5 +777,57 @@ mod tests {
             target.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
+    }
+
+    #[test]
+    fn navigation_during_cleanup_cannot_bind_the_replacement_account_to_a_new_page() {
+        let owners = ResumeOwners::default();
+        let origin = "https://ai.shvia.org";
+        let nonce = owners.finished("main", origin.into()).unwrap();
+        let first = owners.begin("main", &nonce, origin).unwrap();
+        owners.complete("main", &first, Some(7), "first", || panic!()).unwrap();
+        owners.started("main");
+        let second = owners.finished("main", origin.into()).unwrap();
+        let page = owners.begin("main", &second, origin).unwrap();
+        let scope = owners.complete("main", &page, Some(8), "second", || {
+            assert!(owners.0.try_lock().is_ok());
+            assert!(owners.grant("main", &second, origin).is_none());
+            assert!(owners.begin("main", &second, origin).is_none());
+            owners.started("main");
+        });
+        assert!(scope.is_none());
+        assert!(owners.grant("main", &second, origin).is_none());
+    }
+
+    #[test]
+    fn cleanup_can_lock_the_wait_ledger_without_holding_the_owner_lock() {
+        for event in ["logout", "same-document switch", "new-document switch"] {
+            let owners = ResumeOwners::default();
+            let origin = "https://ai.shvia.org";
+            let nonce = owners.finished("main", origin.into()).unwrap();
+            let first = owners.begin("main", &nonce, origin).unwrap();
+            owners.complete("main", &first, Some(7), "first", || panic!()).unwrap();
+            let mut cleared = false;
+            let cleanup = || {
+                let windows = owners.0.try_lock().expect("owner lock held during wait cleanup");
+                assert!(!windows["main"].bound);
+                cleared = true;
+            };
+            if event == "logout" {
+                assert!(owners.clear("main", &nonce, origin, cleanup));
+            } else {
+                let reload = event == "new-document switch";
+                let nonce = if reload {
+                    owners.started("main");
+                    owners.finished("main", origin.into()).unwrap()
+                } else {
+                    nonce
+                };
+                let next = owners.begin("main", &nonce, origin).unwrap();
+                let scope = owners.complete("main", &next, Some(8), "second", cleanup);
+                assert_eq!(scope.is_some(), reload);
+            }
+            assert!(cleared);
+        }
     }
 }

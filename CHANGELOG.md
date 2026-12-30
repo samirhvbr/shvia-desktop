@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.52.3 - Cancel Code waits when a window loses its owner
+
+Signing out, changing accounts or closing a window removes its offers and
+saved waits and releases its sleep inhibitors. A fresh sign-in cannot start
+a turn from the old consent. Other windows and ordinary reloads keep their
+waits. The new owner can bind only after cleanup.
+
 ## 1.52.2 - Confirm idle Code renewals despite small reset shifts and rising usage
 
 Claude and Codex can confirm an idle window even if another session raised

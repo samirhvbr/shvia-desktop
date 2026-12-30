@@ -341,3 +341,79 @@ fn cancellation_receipt_survives_a_page_reload_only_for_the_same_unclaimed_wait(
         fs::remove_dir(&root).unwrap();
     }
 }
+
+#[test]
+fn ending_a_window_revokes_its_offers_and_waits_even_during_a_check() {
+    let agents = Sidecars::default();
+    let root = std::env::temp_dir().join(format!("code-close-{}", uuid::Uuid::new_v4()));
+    let mut paths = Vec::new();
+    let mut ids = Vec::new();
+    let mut inhibitors = Vec::new();
+    for owner in ["alice:main", "alice:main", "alice:main-2", "bob:other"] {
+        let mut wait = fixture();
+        wait.launch.owner = owner.into();
+        wait.launch.session = format!("s{}", ids.len());
+        let path = wait.persist(&root).unwrap();
+        let mut active = armed(wait, path.clone());
+        let (hold, stop) = awake::Awake::observed();
+        active.awake = Some(hold);
+        inhibitors.push(stop);
+        if ids.is_empty() {
+            active.checking = Some(Instant::now());
+        } else {
+            active.gen = None;
+        }
+        ids.push(active.wait.attempt.clone());
+        paths.push(path);
+        agents
+            .quota
+            .0
+            .lock()
+            .unwrap()
+            .entries
+            .insert(active.wait.attempt.clone(), active);
+    }
+    let mut offer = fixture();
+    offer.launch.owner = "alice:main".into();
+    let offered = offer.attempt.clone();
+    agents
+        .quota
+        .0
+        .lock()
+        .unwrap()
+        .entries
+        .insert(offered.clone(), Active::new(offer, now(), Some(1)));
+
+    // A document reload keeps the waits eligible for reattachment.
+    agents.soltar_janela("main");
+    assert!(paths.iter().all(|path| path.exists()));
+    assert_eq!(agents.quota.0.lock().unwrap().entries.len(), 5);
+    use std::sync::mpsc::TryRecvError;
+    assert!(inhibitors
+        .iter()
+        .all(|rx| rx.try_recv() == Err(TryRecvError::Empty)));
+
+    // Sign-out, account replacement and destruction all end the window.
+    agents.kill_one("main");
+    agents.kill_one("main");
+    let records = agents.quota.0.lock().unwrap();
+    for i in 0..2 {
+        assert!(
+            !paths[i].exists(),
+            "restart journal survived window teardown"
+        );
+        assert!(Wait::load(&paths[i], "alice:reopened", now()).is_none());
+        assert!(!records.entries.contains_key(&ids[i]));
+        assert_eq!(inhibitors[i].try_recv(), Err(TryRecvError::Disconnected));
+    }
+    assert!(!records.entries.contains_key(&offered));
+    assert_eq!(records.entries.len(), 2);
+    for i in 2..4 {
+        assert!(paths[i].exists());
+        assert_eq!(inhibitors[i].try_recv(), Err(TryRecvError::Empty));
+    }
+    drop(records);
+    agents.kill_one("main-2");
+    agents.kill_one("other");
+    fs::remove_dir(root).unwrap();
+}

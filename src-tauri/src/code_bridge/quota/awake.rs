@@ -9,9 +9,13 @@ pub(super) struct Awake {
 impl Awake {
     #[cfg(test)]
     pub(super) fn simulated() -> Self {
-        Self {
-            _release: mpsc::channel().0,
-        }
+        Self::observed().0
+    }
+
+    #[cfg(test)]
+    pub(super) fn observed() -> (Self, mpsc::Receiver<()>) {
+        let (release, stop) = mpsc::channel();
+        (Self { _release: release }, stop)
     }
 
     pub(super) fn acquire(duration: Duration) -> Option<Self> {

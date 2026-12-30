@@ -35,6 +35,9 @@ scheme and effective port. Another service on the same hostname does not inherit
   Since `1.52.2`, the same open windows can change usage and shift their
   reset timestamps by up to a minute between checks. Incomplete reports
   break the pair and trigger a new check within the original deadline.
+  Since `1.52.3`, signing out, switching accounts or closing the owning
+  window cancels the wait, including its record on disk. A page reload
+  or hiding the window in the tray preserves the wait.
   See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
 
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`

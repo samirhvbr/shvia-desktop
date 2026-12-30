@@ -527,14 +527,27 @@ impl Records {
 pub(super) struct Ledger(Mutex<Records>);
 impl Ledger {
     pub(super) fn stop(&self, owner: &str, session: &str) {
+        self.stop_matching(|e| e.matches(owner, session));
+    }
+    pub(super) fn stop_window(&self, label: &str) {
+        // A restored wait can have no live process. Use its current window,
+        // including the exact label, independently of the sidecar registry.
+        self.stop_matching(|e| {
+            e.wait
+                .launch
+                .owner
+                .split_once(':')
+                .is_some_and(|(_, window)| window == label)
+        });
+    }
+    fn stop_matching(&self, matches: impl Fn(&Active) -> bool) {
         if let Ok(mut state) = self.0.lock() {
             state.entries.retain(|_, e| {
-                if e.matches(owner, session) {
-                    e.remove();
-                    false
-                } else {
-                    true
+                if !matches(e) {
+                    return true;
                 }
+                e.remove();
+                false
             });
         }
     }
@@ -658,14 +671,15 @@ pub(super) fn request(
         let Ok(mut records) = agents.quota.0.lock() else {
             return failure;
         };
-        records.prune(now());
-        records.load(&dir, &owner, now());
+        // A request queued before sign-out must not restore a wait after cleanup.
         if !w
             .state::<resume_owner::ResumeOwners>()
             .still_bound(w.label(), &grant.scope)
         {
             return failure;
         }
+        records.prune(now());
+        records.load(&dir, &owner, now());
         if method == "quotaCheck" && action == "pending" {
             let waits: Vec<_> = records
                 .entries

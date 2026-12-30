@@ -353,6 +353,7 @@ impl Sidecars {
             regs.retain(|k, _| !da_janela(k, label));
         }
         self.matar_da_janela(label, |_| true);
+        self.quota.stop_window(label);
     }
 
     /// Removes and ends the sessions of `label` that `alvo` picks, off the calling thread.

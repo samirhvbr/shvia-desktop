@@ -171,8 +171,17 @@ session keeps the original protocol without a `run` field.
    minimum launch settings. It omits prompts, titles and credentials.
    A verified page can list its waits through `quotaCheck({action: "pending"})`.
    After an app restart, the first verified window of the same account
-   and origin can recover them. A `resumeQuota` request with `action: "restore"`
-   reopens the runner with its original settings. It sends no user input.
+   and origin can recover any outstanding waits. A `resumeQuota` request
+   with `action: "restore"` reopens the runner with its original settings.
+   It sends no user input.
+
+   Since 1.52.3, signing out, switching accounts or destroying a window
+   revokes all its pending offers and waits, including checks in progress
+   and waits restored without a running agent. Desktop releases the sleep
+   inhibitor and removes the saved record. The owner lock is released
+   before cleanup. A new grant requires the same document after cleanup.
+   Reloading a page or hiding a window in the tray keeps the wait. Closing
+   a different window has no effect.
 4. At the reset time, `resumeQuota({session, attempt})` asks the runner
    to recheck identity, session and plan. If the original window is still
    closed, the Desktop schedules another check with at least one minute of

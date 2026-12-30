@@ -1128,6 +1128,7 @@ pub(crate) fn build_shvia_window(
                                 // `destroy` o label sai do mapa de janelas e ninguém mais
                                 // sabe qual `anna` era desta — é assim que nasce órfão, e
                                 // já há um zumbi de 06/08 nesta máquina para provar.
+                                app.state::<code_bridge::resume_owner::ResumeOwners>().forget(janela.label());
                                 app.state::<code_bridge::Sidecars>().kill_one(janela.label());
                                 // `destroy`, NUNCA `close`: `close` reemite
                                 // `CloseRequested` e cairíamos aqui de novo, perguntando
@@ -1850,8 +1851,8 @@ pub fn run() {
         } => {
             code_bridge::stop_pentest(Some(&label));
             code_bridge::release_traffic(Some(&label));
-            app_handle.state::<code_bridge::Sidecars>().kill_one(&label);
             app_handle.state::<code_bridge::resume_owner::ResumeOwners>().forget(&label);
+            app_handle.state::<code_bridge::Sidecars>().kill_one(&label);
             // The last real window is gone (closed with "close keeps running" off, or after
             // the Code question): the app would end here, as it did before 1.10.0 — but a
             // hidden quick window still counts as a window and would keep it alive with
