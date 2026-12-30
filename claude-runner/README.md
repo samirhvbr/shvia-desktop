@@ -102,6 +102,10 @@ pessoal do usuário de auto-aprovar). Leitura (`Read`/`Glob`/…) = auto; o rest
 `gate_request` (bloqueia) → decisão do card → `allow`/`deny`. O `gate_request.id`
 é o `tool_use_id` real (casa com o `tool_result`).
 
+Claude Code also protects some files by itself (`.git`, `.vscode/`, `.claude/`, `.mcp.json`…). For those it asks once more after the hook
+allowed the call, through `canUseTool` (1.47.19). A card already approved for that call is the answer; when the level had released
+it with no card, the person gets one, with `policy: "always"`.
+
 ## ai-memory capture (1.45.0)
 
 `settingSources: []` also keeps out the hooks that `ai-memory install-hooks --agent claude-code`

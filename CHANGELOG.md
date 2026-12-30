@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.47.19 - What the person approves in a card of the Claude engine happens
+
+- **A yes that did nothing.** Claude Code protects some files by itself: `.git`, `.vscode/`, `.idea/`, `.claude/`, `.mcp.json` and the like. After
+  the card was approved it asked once more, found nobody to answer and refused: the person had said yes, and Claude read "which is
+  a sensitive file". It was so with SDK 0.3.301 and 0.3.358. The yes to that call is now the answer.
+- **A command it refused without a word.** At Auto, `mkdir -p .idea; echo x > .idea/workspace.xml` had no card, and Claude Code refused it.
+  Now it shows one, which the page never approves by itself.
+- `prova:cartao` measures it in CI with the real runner and SDK. Their stand-in for the API moved from `prova:cd` to
+  `scripts/ensaio-do-runner.mjs`, for both.
+
 ## 1.47.18 - Apply approval changes to the next action in an open Claude session
 
 - A local Claude runner reads the new level before the next tool call, even during a turn.
