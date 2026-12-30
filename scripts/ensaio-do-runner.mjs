@@ -117,7 +117,7 @@ export async function abrirEnsaio(nome) {
       let turns = 0, buf = "", stderr = "";
       child.stderr.on("data", (d) => (stderr += d));
       return new Promise((resolve) => {
-        const limit = setTimeout(() => child.kill("SIGKILL"), 90_000);
+        const limit = setTimeout(() => child.kill("SIGKILL"), 900_000);
         child.stdout.on("data", (d) => {
           buf += d;
           for (let i; (i = buf.indexOf("\n")) >= 0;) {
