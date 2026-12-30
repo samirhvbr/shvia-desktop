@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.47.17 - Update `zbus` to 5.19.2 and `zvariant` to 5.15.2, for two advisories that let another program hang a second launch on Linux
+
+- **`cargo deny` stops on master since 29/12/2026.** RustSec listed RUSTSEC-2026-0740 (`zbus`) and RUSTSEC-2026-0741
+  (`zvariant`), one advisory of the project itself (GHSA-v9rf-3vmw-55xv). Every PR would fail on it, whatever it changes.
+  The fixed versions came out the same day. The `ignore` list gained nothing.
+- **What it did here, on Linux.** `dbus-daemon` passes on some messages that `zbus` finds invalid, and one of them ended the
+  connection to the bus. The app's single-instance service stays on that connection for the app's whole life, and any
+  program of the same user can write to it. 1.47.14 closed the same consequence by another road, a flag `zbus` did not
+  know. This one is a message whose type holds 34 arrays, two in each structure: `dbus-daemon` counts only the arrays that
+  follow each other. Measured with the real app, in a private session on a virtual display:
+
+  | After that one message | 1.47.16 (`zbus` 5.19.1) | 1.47.17 (`zbus` 5.19.2) |
+  |---|---|---|
+  | The single-instance service | gives no answer | answers |
+  | Opening the app again with a `shvia://` link | hangs (stopped after 12 s) | goes to the open window in 50 ms |
+
+  The same message with 32 arrays, within the limit, breaks neither. `zbus` 5.19.2 also bounds the memory a message can
+  take, and `zvariant` 5.15.2 returns an error where some conversions panicked.
+- **The differences were read.** No new dependency and no build script. The only new `unsafe` code that ships is in one file of
+  `zvariant`, `shared_signature.rs`: each container points at its own part of a signature that it also keeps alive, and
+  nothing changes that signature afterwards.
+- **`field-offset` 0.3.6 to 0.3.8**, the withdrawn crate that 1.47.14 left for later because its replacement was a day old.
+  It is under GTK 3, for widget templates, which the app does not define. 0.3.8 closes a use-after-free and drops the
+  build script. `cargo deny` has no warning left.
+- Only those five crates move in the lock (with `zbus_macros` and `zvariant_utils`). `cargo update` also pointed eight
+  dependencies of other crates at older versions of `windows-sys`, `getrandom` and `proc-macro-crate` already in the lock,
+  which would have changed the Windows build; those were put back.
+- `src-tauri/deny.toml`: the written reason for `zvariant` said "no flaw reported", which stopped being true.
+- Measured locally: `cargo test --locked` (553 passed, 4 ignored), `cargo deny` on both Rust locks, `npm run build`, and
+  `prova:bump`, `prova:doc`, `prova:dependabot`, `prova:tauri-par`, `prova:runner-version` and `prova:instalador`. macOS and
+  Windows run in CI only; `zbus` is not in those builds.
+
 ## 1.47.16 - The Claude engine always asks before writing a file that runs code later
 
 - At the Edit and Auto levels, Claude's file tools wrote these with no card. They run without anybody running the project: it is
