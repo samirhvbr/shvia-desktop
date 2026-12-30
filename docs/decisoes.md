@@ -3816,7 +3816,9 @@ brings a sandbox of its own, off by default.
    `git commit` would have failed. What is not known to be a program of the system is taken for code.
 2. **A person's yes is a yes.** What a card approved, and everything in Full, runs as before.
 3. **Leaving asks, with `policy: "always"`.** Claude asks because of what the project printed, so neither Auto nor a remembered answer of the page decides
-   it. The yes is good for that exact line, and for an address, until the session ends: a question that always comes is one that nobody reads.
+   it. The yes is good until the session ends, for an address or for a program, named by its first two words (`npx playwright`). Not for the exact line, as in
+   `anna`: Claude writes the same test in ten ways, and once the code of the project ran outside, asking again for the same program protects nothing.
+   Swift, Xcode and the simulator do not work in there (measured), so they are asked about before the attempt, once and together.
 4. **git runs outside, so nothing in there may prepare something for it.** All of `.git` is read-only, submodules and the hooks folder included. A
    `.git/commondir`, or a repository of the command's own that the agent's next `git add -A` puts in the index, runs code at the next `git status`
    (both measured): the second one asks. When the person's configuration gives git a program that is a file of the project (`filter.x.clean = ./tools/x`),
@@ -3832,8 +3834,9 @@ brings a sandbox of its own, off by default.
 - **A git hook of the project runs outside**, with the agent's `git commit` or `git push`. The hook cannot be changed from in there; a script that it calls can.
 - **On macOS, the services of this machine on `127.0.0.1`.** One rule opens them and lets a test open a server. A database there is an example, and so is a
   proxy or a browser under control. Ports are not asked about, as they are in `anna`.
-- The macOS Keychain, which the SDK says it does not cover, and most of the home folder, which can be read. The network is closed, but not to an address that
-  the person opened.
+- Most of the home folder can be read. The network is closed, but not to an address that the person opened. The logins that the SDK does not hide are on a
+  list here, the macOS login keychain among them: the SDK says it does not cover it, and with its file out of reach an item that `security` reads
+  with no question is not found (measured). A login that nobody listed can be read.
 - A line that names a program of the project in an option or a variable (`tar -I ./x`, `GIT_EXTERNAL_DIFF=./x git diff`).
 - What stays in the project and runs later: by the person, by the editor below the top folder, and on Linux a file that instructs an agent where there was
   none (`CLAUDE.md`).
@@ -3844,6 +3847,7 @@ brings a sandbox of its own, off by default.
 
 ### Consequences
 
-- New cards at Auto: an address that `npm install` needs, once for each session; a test that needs what is closed, once for each line.
-- About 0.3 s more for each isolated command on Linux, and 24 KB of text that the SDK adds to the instructions of a turn. Not measured on macOS.
+- New cards at Auto: an address that `npm install` needs, and a program that needs what is closed, each once for a session. On macOS also Swift and Xcode, a
+  browser, and an npm package that brings a `.vscode/` folder, which the SDK lets nobody write anywhere in the project.
+- About 0.25 s more for each isolated command on macOS, 0.1 to 0.3 on Linux, and 24 KB of text that the SDK adds to the instructions of a turn.
 - The settings are the ones of `anna`: `sandbox`, `sandbox_write` and `sandbox_ports` in its `config.toml`, and `SHVIA_SANDBOX`.
