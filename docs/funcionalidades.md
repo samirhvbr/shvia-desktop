@@ -22,6 +22,37 @@ scheme and effective port. Another service on the same hostname does not inherit
 
 ## Reading the current product
 
+- **Continue after a plan reset** (`1.51.0`). On a compatible Web pilot the
+  person may authorize one new message during a local Claude or Codex
+  plan pause. A wait can last up to 12 hours, survives reload and an orderly restart,
+  and requires an OS sleep inhibitor. Since `1.51.1`, macOS launches the
+  inhibitor through the shared process helper. The Desktop checks the account, plan,
+  session and project before sending. Since `1.52.0`, a compatible pilot also
+  accepts an explicit choice before execution. A Run keeps its cost and
+  iteration limits, including after a restart. Since `1.52.1`, two matching
+  checks after the reset can confirm an idle plan window with zero use and
+  no new timestamp. A missing window also requires a valid open sibling.
+  Since `1.52.2`, the same open windows can change usage and shift their
+  reset timestamps by up to a minute between checks. Incomplete reports
+  break the pair and trigger a new check within the original deadline.
+  Since `1.52.3`, signing out, switching accounts or closing the owning
+  window cancels the wait. A page reload
+  or hiding the window in the tray preserves the wait.
+  Since `1.52.4`, the Claude account name and usage plan ID can differ in
+  format for Max and Pro. They must still identify the same plan.
+  Since `1.53.0`, a compatible client must confirm both the runner's
+  policy and the current page selection. Another local session working
+  in the same folder blocks automatic continuation. Only a clean app
+  exit can transfer a live wait to the next launch. Failed deletion
+  leaves an inert file. A crash or a missing handoff requires manual action.
+  Since `1.53.1`, null Claude usage postpones a check. An offer requires
+  agreement with the current session policy. Live changes require Desktop
+  #338 and Web support. Recovery after a restart requires a cache index
+  and matching single-use values in app data and OS temporary storage.
+  Since `1.53.2`, Claude checks usage without touching the saved session
+  and verifies the account again when it prepares to resume.
+  See [eligibility and cancellation](code/USO-DAS-CONTAS.md#one-new-turn-after-a-plan-reset).
+
 - **Local Code activity** (`1.50.0`). The optional bridge call `sessionSummaries()`
   uses the window's current document, verified account and exact origin.
   It returns `{source: "desktop", observed_at, sessions: [{id, status}]}`.

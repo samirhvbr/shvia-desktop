@@ -150,6 +150,12 @@ pub(super) struct Registro {
     /// name, the folder, the engine and the last confirmed approval mode.
     info: serde_json::Value,
     pending_approval: Option<PendingApproval>,
+    /// Keep the process's original directory even if a link is later redirected.
+    folder: Option<PathBuf>,
+    /// A second runner may become ready before this one acknowledges its new turn.
+    quota_committing: bool,
+    /// Only a guard against racing a change. The runner must confirm the actual policy.
+    quota_choice: Option<String>,
     seq: u64,
     log: VecDeque<(u64, String)>,
     bytes: usize,
@@ -163,12 +169,16 @@ pub(super) struct Registro {
 
 impl Registro {
     fn novo(gen: u64, retomavel: bool, info: serde_json::Value) -> Self {
+        let folder = info["pasta"].as_str().and_then(|path| std::fs::canonicalize(path).ok());
         Registro {
             gen,
             observation_id: uuid::Uuid::new_v4().to_string(),
             retomavel,
             info,
             pending_approval: None,
+            folder,
+            quota_committing: false,
+            quota_choice: None,
             seq: 0,
             log: VecDeque::new(),
             bytes: 0,
@@ -210,6 +220,9 @@ impl Registro {
         let v: Option<serde_json::Value> = serde_json::from_str(linha).ok();
         let tipo = v.as_ref().and_then(|v| v.get("type")).and_then(|t| t.as_str()).unwrap_or_default();
         let mut aviso = None;
+        if matches!(tipo, "quota_started" | "quota_refused" | "exited" | "turn_done" | "error") {
+            self.quota_committing = false;
+        }
         match tipo {
             "gate_request" | "stop_request" => {
                 self.ocupado = true;
@@ -233,7 +246,7 @@ impl Registro {
             }
             // Output of a turn in flight. `model` (announced at start), `usage` and `warn` say
             // nothing about whether one is.
-            "text" | "tool_call" | "tool_result" => self.ocupado = true,
+            "text" | "tool_call" | "tool_result" | "quota_started" => self.ocupado = true,
             _ => {}
         }
         self.bytes += linha.len();
@@ -315,11 +328,87 @@ fn sessao_da_chave<'a>(chave: &'a str, label: &str) -> Option<&'a str> {
 #[derive(Default)]
 pub struct Sidecars {
     map: Mutex<HashMap<String, Option<Sidecar>>>,
+    pub(super) quota: quota::Ledger,
     next_gen: AtomicU64,
     regs: Mutex<HashMap<String, Registro>>,
 }
 
 impl Sidecars {
+    pub(super) fn expect_quota_approval(&self, key: &str, choice: &serde_json::Value) {
+        if let Ok(mut regs) = self.regs.lock() {
+            if let Some(session) = regs.get_mut(key).filter(|r| r.info["motor"] == "claude") {
+                session.quota_choice = Some(match choice.as_str() {
+                    Some(level @ ("manual" | "edit" | "auto")) => level.to_owned(),
+                    _ => String::new(),
+                });
+            }
+        }
+    }
+
+    pub(super) fn quota_approval(&self, key: &str, gen: u64) -> Option<String> {
+        let regs = self.regs.lock().ok()?;
+        let session = regs.get(key).filter(|r| r.gen == gen && !r.encerrada)?;
+        // The live approval bridge updates session metadata only on a runner reply.
+        // No offer may use the launch value while a different choice is in flight.
+        let confirmed = session.info["aprovacao"].as_str()?;
+        if session.quota_choice.as_deref().is_some_and(|level| level != confirmed) {
+            return None;
+        }
+        Some(confirmed.to_owned())
+    }
+
+    pub(super) fn idle_for_quota(&self, key: &str, gen: u64) -> bool {
+        self.regs.lock().is_ok_and(|regs| Self::can_continue(&regs, key, gen))
+    }
+
+    fn can_continue(regs: &HashMap<String, Registro>, key: &str, gen: u64) -> bool {
+        let Some(session) = regs.get(key) else { return false };
+        let Some(folder) = session.folder.as_ref() else { return false };
+        // Include this session and all live processes in other windows, even during
+        // reload. If a busy process's folder is unknown, keep continuation manual.
+        session.gen == gen && session.retomavel && session.anexada && !session.encerrada
+            && !regs.values().any(|other| {
+                !other.encerrada && (other.ocupado || other.quota_committing || !other.abertos.is_empty())
+                    && other.folder.as_ref().is_none_or(|path| path == folder)
+            })
+    }
+
+    pub(super) fn send_quota_commit(&self, key: &str, gen: u64, line: &str) -> bool {
+        self.send_turn(key, line, Some(gen))
+    }
+
+    // Reserve the folder before writing to the pipe. Manual input can always
+    // start work. Automatic input must find the folder idle under this same lock.
+    fn send_turn(&self, key: &str, line: &str, quota_gen: Option<u64>) -> bool {
+        let (gen, seq, busy) = {
+            let Ok(mut regs) = self.regs.lock() else { return false };
+            if quota_gen.is_some_and(|gen| !Self::can_continue(&regs, key, gen)) {
+                return false;
+            }
+            let Some(session) = regs.get_mut(key) else { return false };
+            let busy = session.ocupado;
+            if quota_gen.is_some() {
+                session.quota_committing = true;
+            } else {
+                session.ocupado = true;
+            }
+            (session.gen, session.seq, busy)
+        };
+        if self.write_line(key, line, Some(gen)) {
+            return true;
+        }
+        if let Ok(mut regs) = self.regs.lock() {
+            if let Some(session) = regs.get_mut(key).filter(|s| s.gen == gen) {
+                if quota_gen.is_some() {
+                    session.quota_committing = false;
+                } else if session.seq == seq {
+                    session.ocupado = busy;
+                }
+            }
+        }
+        false
+    }
+
     /// Ends ONE session (the page's "Parar", "Novo chat", a new engine for that project).
     pub(super) fn kill_sessao(&self, chave: &str) {
         // Remove sob o lock, mas mata/espera FORA dele — child.wait() pode bloquear
@@ -346,6 +435,7 @@ impl Sidecars {
             regs.retain(|k, _| !da_janela(k, label));
         }
         self.matar_da_janela(label, |_| true);
+        self.quota.stop_window(label);
     }
 
     /// Removes and ends the sessions of `label` that `alvo` picks, off the calling thread.
@@ -578,8 +668,15 @@ impl Sidecars {
         self.sessoes_da_janela(label) > 0
     }
 
-    /// Mata todos (saída do app — anti-órfão).
+    pub(crate) fn begin_code_waits(&self, cache: Option<PathBuf>, data: Option<PathBuf>, temp: &std::path::Path) {
+        self.quota.begin_process(cache, data, temp);
+    }
+
+    /// Stop all agent processes on application exit.
     pub fn kill_all(&self) {
+        // Only a normal app exit hands outstanding waits to the next launch.
+        // Closing one window instead revokes its waits in kill_one.
+        self.quota.prepare_restart();
         if let Ok(mut regs) = self.regs.lock() {
             regs.clear();
         }
@@ -612,8 +709,9 @@ impl Sidecars {
     /// the stdout thread exists, so the engine's first line always has somewhere to go.
     fn insert_com(&self, chave: String, child: Child, stdin: ChildStdin, retomavel: bool, info: serde_json::Value) -> u64 {
         let gen = self.next_gen.fetch_add(1, Ordering::Relaxed) + 1;
+        let record = Registro::novo(gen, retomavel, info);
         if let Ok(mut regs) = self.regs.lock() {
-            regs.insert(chave.clone(), Registro::novo(gen, retomavel, info));
+            regs.insert(chave.clone(), record);
         }
         let old = self.map.lock().ok().and_then(|mut m| {
             m.insert(
@@ -664,7 +762,7 @@ impl Sidecars {
     /// Importante: o `writeln!+flush` acontece FORA do Mutex global — se o pipe
     /// do anna encher (tool longa, gate bloqueante), só esta chamada trava;
     /// outras janelas e o spawn/kill continuam funcionando.
-    fn send_line(&self, chave: &str, line: &str) -> bool {
+    pub(super) fn send_line(&self, chave: &str, line: &str) -> bool {
         self.write_line(chave, line, None)
     }
 
@@ -782,7 +880,8 @@ fn anna_requires_a_compatible_binary_and_receives_one_credential_line() {
     );
 }
 
-pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, owner_window: &str, owner_scope: String) {
+pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, owner_window: &str, grant: resume_owner::Grant, restore: Option<quota::Restore>) {
+    let owner_scope = grant.scope;
     let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or_default().to_string();
     let Ok(sessao) = sessao_do_pedido(v) else {
         return reply(window, req, false, serde_json::json!({ "error": "nome de sessão inválido", "codigo": "sessao_invalida" }));
@@ -873,6 +972,7 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     // Conta resolvida, para a resposta ecoar o que de fato valeu. Só o motor Claude tem
     // conta; no `anna` fica `None` e o campo não sai.
     let mut resolvida: Option<(String, String)> = None;
+    let mut quota_profile = true;
     if is_claude {
         // Assinatura via cliente oficial: NADA de SHVIA_API_KEY nem `--url` — este
         // motor não passa pelo gateway, então chave e endpoint do ShvIA não se
@@ -920,6 +1020,23 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             }
         };
         crate::contas_claude::aplicar(&mut cmd, conta_dir.as_ref());
+        if v["quotaNewTurn"] == true {
+            // A credential-only profile shares the default client's usage
+            // cache. Consult its isolated usage home, exactly as the Usage tab
+            // does. The shared default itself cannot prove whose meter it is.
+            use crate::contas_claude::{casa_para_uso, Var};
+            if conta_dir.as_ref().is_some_and(|a| a.var == Var::SecureStorage) {
+                let home = window.app_handle().path().app_cache_dir().ok()
+                    .and_then(|cache| casa_para_uso(conta_dir.as_ref(), account_id, &cache));
+                if let Some(dir) = home {
+                    cmd.arg("--quota-read-home").arg(dir);
+                } else {
+                    quota_profile = false;
+                }
+            } else if conta_dir.is_none() && contas.iter().any(|c| c.var == Var::SecureStorage) {
+                quota_profile = false;
+            }
+        }
         resolvida = contas
             .iter()
             .find(|c| c.id == if account_id.trim().is_empty() { crate::contas_claude::PADRAO } else { account_id.trim() })
@@ -983,6 +1100,16 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             }));
         }
     }
+    let motor = if engine.is_empty() { "gateway" } else { engine.as_str() };
+    let info = info_da_sessao(v.get("meta"), &dir, motor, &s("approval"));
+    let account = resolvida.as_ref().map(|c| c.0.as_str()).unwrap_or("codex");
+    let launch = quota::Launch::new(v, &info, account, &grant.quota_owner).filter(|_| quota_profile);
+    if !window.state::<Sidecars>().quota.allow_launch(&grant.quota_owner, &sessao, launch.as_ref(), restore.as_ref()) {
+        return reply(window, req, false, serde_json::json!({"codigo":"quota_conflict"}));
+    }
+    if launch.is_some() {
+        cmd.arg("--quota-new-turn");
+    }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = match cmd.spawn() {
@@ -1003,6 +1130,13 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     let stdout = child.stdout.take().expect("stdout piped");
     let stderr = child.stderr.take().expect("stderr piped");
     let mut stdin = child.stdin.take().expect("stdin piped");
+    if let Some(ref saved) = restore {
+        if !saved.bind(&mut stdin) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return reply(window, req, false, serde_json::json!({"codigo":"quota_refused"}));
+        }
+    }
     if exe_base == "anna" && credencial_inicial(&mut stdin, &key).is_err() {
         drop(stdin);
         let _ = child.kill();
@@ -1017,13 +1151,14 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     // nothing of its own needs to serve the session again (1.8.2). Only a named session can be
     // resumed: the single session of before has no name to be picked up by.
     let retomavel = !sessao.is_empty() && v.get("retomavel").and_then(|x| x.as_bool()).unwrap_or(false);
-    let motor = if engine.is_empty() { "gateway" } else { engine.as_str() };
-    let info = info_da_sessao(v.get("meta"), &dir, motor, &s("approval"));
 
     // Guarda no state, matando um sidecar anterior da MESMA sessão (respawn). As outras
     // sessões da janela seguem trabalhando (1.8.0). A geração desta sessão acompanha a
     // thread de stdout (guarda o 'exited').
     let gen = window.app_handle().state::<Sidecars>().insert_com(chave_sessao.clone(), child, stdin, retomavel, info);
+    if let Some(ref saved) = restore {
+        window.state::<Sidecars>().quota.restored(saved, gen);
+    }
     iniciar_vigia(window.app_handle());
     // Every event carries the session it came from, so the page can file it under its project
     // while another one is on screen. Empty for the single session of before 1.8.0: the shim
@@ -1051,6 +1186,12 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
             if line.trim().is_empty() {
                 continue;
             }
+            let line = if line.contains("__quota_") {
+                let Some(line) = quota::runner_event(&win, &owner_scope, &exit_chave, gen, launch.as_ref(), line) else { continue };
+                line
+            } else {
+                line
+            };
             let Some((seq, anexada, aviso)) = app.state::<Sidecars>().anotar_saida(&exit_chave, gen, &line) else {
                 continue;
             };
@@ -1095,6 +1236,8 @@ pub(super) fn spawn(window: &WebviewWindow, req: &str, v: &serde_json::Value, ow
     if let Some((id, rotulo)) = resolvida {
         resposta["accountId"] = serde_json::json!(id);
         resposta["accountLabel"] = serde_json::json!(rotulo);
+    } else if engine == "codex" && v["quotaNewTurn"] == true {
+        resposta["accountId"] = serde_json::json!("codex");
     }
     reply(window, req, true, resposta);
 }
@@ -1120,7 +1263,7 @@ pub(super) fn send_approval(window: &WebviewWindow, req: &str, v: &serde_json::V
     true
 }
 
-pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: &str) -> bool {
+pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: &str, owner: &str) -> bool {
     let Ok(sessao) = sessao_do_pedido(v) else {
         return false;
     };
@@ -1130,6 +1273,12 @@ pub(super) fn send(window: &WebviewWindow, v: &serde_json::Value, owner_window: 
     };
     let k = chave(owner_window, &sessao);
     let sidecars = window.app_handle().state::<Sidecars>();
+    if !sidecars.quota.allow_page_input(owner, &sessao, &v["payload"]) {
+        return false;
+    }
+    if v["payload"]["type"] == "user" {
+        return sidecars.send_turn(&k, &line, None);
+    }
     let ok = sidecars.send_line(&k, &line);
     if ok {
         sidecars.anotar_entrada(&k, &line);
@@ -1575,6 +1724,83 @@ mod tests_sessoes {
 }
 
 #[cfg(test)]
+mod tests_quota_folder {
+    use super::*;
+
+    #[test]
+    fn a_changed_level_waits_for_confirmation_from_the_same_process() {
+        let sc = Sidecars::default();
+        let key = chave("main", "waiting");
+        let meta = info_da_sessao(None, "/demo", "claude", "auto");
+        sc.regs.lock().unwrap().insert(key.clone(), Registro::novo(4, true, meta));
+        assert_eq!(sc.quota_approval(&key, 4).as_deref(), Some("auto"));
+        sc.expect_quota_approval(&key, &"manual".into());
+        assert!(sc.quota_approval(&key, 4).is_none());
+        // Simulate the session metadata change on the live bridge's private reply.
+        sc.regs.lock().unwrap().get_mut(&key).unwrap().info["aprovacao"] = "manual".into();
+        assert_eq!(sc.quota_approval(&key, 4).as_deref(), Some("manual"));
+        assert!(sc.quota_approval(&key, 5).is_none());
+        sc.expect_quota_approval(&key, &"full".into());
+        assert!(sc.quota_approval(&key, 4).is_none());
+    }
+
+    #[test]
+    fn quota_refuses_other_work_in_the_same_folder_until_the_turn_finishes() {
+        let sc = Sidecars::default();
+        let info = serde_json::json!({"pasta":std::env::temp_dir(),"motor":"claude","projectId":"42"});
+        let key = chave("main", "waiting");
+        let other = chave("main", "other");
+        sc.regs.lock().unwrap().insert(key.clone(), Registro::novo(4, true, info.clone()));
+        sc.regs.lock().unwrap().insert(other.clone(), Registro::novo(6, true, info));
+        assert!(sc.idle_for_quota(&key, 4));
+        assert!(!sc.idle_for_quota(&key, 3));
+        sc.anotar_entrada(&other, r#"{"type":"user","text":"work"}"#);
+        assert!(!sc.idle_for_quota(&key, 4));
+        sc.anotar_saida(&other, 6, r#"{"type":"turn_done"}"#).unwrap();
+        assert!(sc.idle_for_quota(&key, 4));
+    }
+
+    #[test]
+    fn failed_writes_release_only_the_reservation_they_made() {
+        let sc = Sidecars::default();
+        let info = serde_json::json!({"pasta":std::env::temp_dir()});
+        let key = chave("main", "waiting");
+        sc.regs.lock().unwrap().insert(key.clone(), Registro::novo(1, true, info));
+        // The process is gone. No write can reach its stdin.
+        assert!(!sc.send_quota_commit(&key, 1, "{}"));
+        assert!(sc.idle_for_quota(&key, 1));
+        assert!(!sc.send_turn(&key, "{}", None));
+        assert!(sc.idle_for_quota(&key, 1));
+        sc.anotar_entrada(&key, r#"{"type":"user"}"#);
+        assert!(!sc.send_turn(&key, "{}", None));
+        sc.anotar_saida(&key, 1, r#"{"type":"quota_refused"}"#).unwrap();
+        assert!(!sc.idle_for_quota(&key, 1));
+    }
+
+    #[test]
+    fn quota_checks_the_canonical_folder_across_windows_and_engines() {
+        let sc = Sidecars::default();
+        let dir = std::env::temp_dir().join(format!("code-busy-{}", uuid::Uuid::new_v4()));
+        let nested = dir.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let key = chave(&chave("main", "owner"), "waiting");
+        let other = chave(&chave("other-window", "other-owner"), "waiting");
+        let project = serde_json::json!({"pasta":dir,"motor":"claude","projectId":"42"});
+        sc.regs.lock().unwrap().insert(key.clone(), Registro::novo(1, true, project));
+        for (folder, available) in [(nested.clone(), true), (nested.join(".."), false)] {
+            let info = serde_json::json!({"pasta":folder,"motor":"codex","projectId":"531"});
+            sc.regs.lock().unwrap().insert(other.clone(), Registro::novo(2, true, info));
+            sc.anotar_saida(&other, 2, r#"{"type":"gate_request","id":"g"}"#).unwrap();
+            sc.soltar_janela("other-window");
+            assert_eq!(sc.idle_for_quota(&key, 1), available);
+            sc.anotar_fim(&other, 2, r#"{"type":"exited"}"#).unwrap();
+            assert!(sc.idle_for_quota(&key, 1));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
 // 1.8.2: an agent survives a new document in its window (ADR-037). The engine side
 // runs real processes, like `tests_sessoes`: who is let go of and who is ended lives in the
 // choreography. The log and the state a bare page needs are read straight from `Registro`.
@@ -1634,6 +1860,8 @@ mod tests_retomada {
         };
         let (old, first) = request("edit");
         assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Empty), "a pipe write alone cannot confirm a change");
+        sc.expect_quota_approval(&key, &"manual".into());
+        assert!(sc.quota_approval(&key, gen).is_none());
         let (current, second) = request("manual");
         assert_eq!(old.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         ack(gen, &first, "edit");
@@ -1643,6 +1871,7 @@ mod tests_retomada {
         assert_eq!(sc.listar("main")[0]["info"]["aprovacao"], "auto");
         ack(gen, &second, "manual");
         assert_eq!(current.try_recv().unwrap(), "manual");
+        assert_eq!(sc.quota_approval(&key, gen).as_deref(), Some("manual"));
         ack(gen, &second, "auto");
         sc.soltar_janela("main");
         let session = &sc.listar("main")[0];
@@ -1679,6 +1908,48 @@ mod tests_retomada {
 
     fn ha_quanto(segundos: u64) -> Instant {
         Instant::now().checked_sub(Duration::from_secs(segundos)).expect("clock too young for the test")
+    }
+
+    #[test]
+    fn quota_commit_reserves_the_folder_across_processes_before_acknowledgment() {
+        let sc = Sidecars::default();
+        let one = chave("first", "session");
+        let two = chave("second", "session");
+        let (child, input) = processo();
+        let first = sc.insert_com(one.clone(), child, input, true, info("first"));
+        let (child, input) = processo();
+        let second = sc.insert_com(two.clone(), child, input, true, info("second"));
+        let commit = r#"{"type":"__quota_commit"}"#;
+        assert!(sc.idle_for_quota(&one, first));
+        assert!(sc.idle_for_quota(&two, second));
+        assert!(!sc.send_quota_commit(&one, second, commit));
+        assert!(sc.send_quota_commit(&one, first, commit));
+        assert!(!sc.send_quota_commit(&two, second, commit));
+        sc.anotar_saida(&one, first, r#"{"type":"quota_refused"}"#).unwrap();
+        assert!(sc.send_quota_commit(&two, second, commit));
+        sc.anotar_saida(&two, second, r#"{"type":"quota_started"}"#).unwrap();
+        assert!(!sc.send_quota_commit(&one, first, commit));
+        sc.anotar_saida(&two, second, r#"{"type":"turn_done"}"#).unwrap();
+        assert!(sc.idle_for_quota(&one, first));
+        // Hold the pipe registry to observe the interval before a user's first
+        // byte is written. The other runner must already see that turn as busy.
+        std::thread::scope(|scope| {
+            let pipes = sc.map.lock().unwrap();
+            let writer = scope.spawn(|| sc.send_turn(&two, r#"{"type":"user"}"#, None));
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while sc.idle_for_quota(&one, first) && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let blocked = !sc.idle_for_quota(&one, first);
+            drop(pipes);
+            assert!(writer.join().unwrap());
+            assert!(blocked);
+        });
+        assert!(!sc.idle_for_quota(&one, first));
+        morre(&sc, &two);
+        sc.anotar_fim(&two, second, r#"{"type":"exited"}"#).unwrap();
+        assert!(sc.idle_for_quota(&one, first));
+        morre(&sc, &one);
     }
 
     /// 🔴 The owner's case (26/09/2026): a reload used to end the agent at work. A resumable

@@ -68,6 +68,7 @@ if (-not $NodeAbs) { Write-Output 'erro: Node 18+ não encontrado no PATH.'; exi
 New-Item -ItemType Directory -Force -Path $Dest, $Bin, $Politica | Out-Null
 foreach ($f in $Files) { Copy-Item -Force -LiteralPath (Join-Path $Dir $f) -Destination $Dest }
 Copy-Item -Force -LiteralPath (Join-Path (Join-Path (Split-Path -Parent $Dir) 'claude-runner') 'politica.mjs') -Destination $Politica
+Copy-Item -Force -LiteralPath (Join-Path (Join-Path (Split-Path -Parent $Dir) 'claude-runner') 'quota.mjs') -Destination $Politica
 
 # The schema the payload validation reads: from the installed codex when it can generate it,
 # otherwise the repository's copy, said out loud (install.sh has the same two branches).

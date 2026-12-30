@@ -73,7 +73,7 @@ function caso(nome, ok, detalhe) { if (!ok) falhas.push(`${nome}: ${detalhe}`); 
 // Cases 7 and 8: an install of claude-runner 1.0.0 already in place, with a stand-in SDK, and a source at
 // 2.0.0 whose lock either needs a package npm must fetch (offline with an empty cache, `npm ci` fails the
 // way a lost network makes it fail) or needs nothing (it passes, with no network).
-const MODULOS = ["claude-runner.mjs", "politica.mjs", "parada.mjs", "orientacao.mjs", "uso.mjs", "ai-memory.mjs"];
+const MODULOS = ["claude-runner.mjs", "politica.mjs", "parada.mjs", "orientacao.mjs", "uso.mjs", "quota.mjs", "ai-memory.mjs"];
 function manifestos(versao, dependencia) {
   const deps = dependencia ? { "left-pad": "1.3.0" } : undefined;
   const raiz = { name: "shvia-claude-runner", version: versao, ...(deps && { dependencies: deps }) };
@@ -138,6 +138,7 @@ try {
   caso("codex-runner installs", c3.code === 0 && /✓ codex-runner \S+ instalado/.test(c3.out)
     && ["codex-runner.mjs", "protocolo.mjs", "esquema.mjs", "plataforma.mjs", "package.json"].every((f) => tem(join(d3, f)))
     && tem(join(c3.lad, "claude-runner", "politica.mjs"))
+    && tem(join(c3.lad, "claude-runner", "quota.mjs"))
     && tem(join(d3, "schemas", "codex_app_server_protocol.v2.schemas.json"))
     && tem(join(c3.lad, "shvia", "bin", "codex-runner.cmd")),
     `exit ${c3.code}\n${c3.out.slice(-800)}`);

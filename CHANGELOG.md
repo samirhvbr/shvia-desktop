@@ -1,5 +1,101 @@
 # Changelog
 
+## 1.53.2 - Check Claude usage without reopening the waiting session
+
+Claude can now retry an unavailable meter without changing the saved
+session. The published client updates its journal when a query resumes,
+even before receiving a message. That change used to end the wait on the
+next check. Usage checks now keep input suspended in both the default
+and separate usage profiles. They send no prompt and leave the journal
+intact. The runner checks the session again after reading usage and
+verifies the account on the resumed query before accepting a new turn.
+
+This builds on #334 and still requires a compatible Web client and
+explicit consent for the run.
+
+## 1.53.1 - Retry unavailable Claude usage and bind each wait to the confirmed session level
+
+An offline Claude meter can return null even when it advertises usage.
+Retry an existing wait after a minute and start a fresh pair of idle
+readings. The original deadline and consent still apply.
+
+A new offer uses the level confirmed for this session. A different selection
+revokes the earlier wait before the next check. Recovery after an orderly
+exit requires matching, single-use files in the app cache, app data and
+OS temporary directory. Clearing temporary files requires manual continuation.
+
+This branch builds on #334 and inherits live Claude approval from #338.
+The Web page must support both live approval and the wait controls before
+it can offer automatic continuation. Nothing is activated here.
+
+## 1.53.0 - Bind Code waits to the approved policy and an idle project folder
+
+A compatible Web client must show the runner's actual approval policy and
+confirm it alongside the current selection. Older clients keep manual
+continuation. Desktop refuses automatic work when another local session
+in the same folder is busy or has an open decision.
+
+Only an orderly app exit can authorize recovery on the next launch.
+Closing a window, signing out or switching accounts revokes its waits
+even when storage denies deletion. Crashes and older journals require
+manual continuation. The Claude and Codex installers include the shared
+`quota.mjs` module. This change builds on Desktop #334 and requires a
+separate Web client for consent. It does not enable the feature.
+
+## 1.52.4 - Recognize personal Claude subscriptions across account and usage reports
+
+Desktop matches the SDK account names `Claude Max` and `Claude Pro` with the
+respective usage IDs `max` and `pro`. Stored IDs remain valid. Other plans,
+missing account information and conflicting usage reports stay ineligible.
+
+## 1.52.3 - Cancel Code waits when a window loses its owner
+
+Signing out, changing accounts or closing a window removes its offers and
+saved waits and releases its sleep inhibitors. A fresh sign-in cannot start
+a turn from the old consent. Other windows and ordinary reloads keep their
+waits. The new owner can bind only after cleanup.
+
+## 1.52.2 - Confirm idle Code renewals despite small reset shifts and rising usage
+
+Claude and Codex can confirm an idle window even if another session raised
+weekly usage between checks. Each open window's reset time can drift by up
+to one minute. A window change, a larger shift or an unavailable reading
+breaks the pair. The same account, session, authorization and original
+12-hour deadline still apply.
+
+## 1.52.1 - Confirm idle plan resets on two matching Code usage checks
+
+After the known reset time, a local Claude or Codex session can confirm
+zero use without a reset timestamp on two consecutive checks. If the original
+window is absent, both readings must include another valid open window.
+A missing report keeps the wait pending within the original 12 hours.
+Account and session checks, the Run limits and explicit authorization for
+one turn still apply.
+
+## 1.52.0 - Preserve Run limits and retry incomplete plan readings in Code
+
+With a compatible Web pilot, people can authorize a single new local
+Claude or Codex turn before a Run starts or during a plan pause. A missing
+window or zero usage without a reset time triggers another check within the
+original 12 hours. The Desktop retains the Run's cost, iteration and caps
+across restarts. Only a confirmed renewal can release the message. A page
+that loses a cancellation reply can confirm the same cancellation again.
+
+## 1.51.1 - Start the macOS Code sleep inhibitor through the shared process helper
+
+The plan wait launches `caffeinate` through the Desktop process helper,
+preserving its existing arguments and lifetime.
+
+## 1.51.0 - Continue local Code in one new turn after a plan reset
+
+With a compatible Web pilot, people can opt in during a plan pause and
+cancel while waiting. The Desktop can recover the wait after a restart,
+keeps the computer awake while the app holds the wait and checks again
+for up to 12 hours. The local Claude and Codex runners require a confirmed
+subscription, the same recoverable session and an open plan window. The
+Desktop verifies the owner, folder and Git revision before authorizing a
+single new message. Capped Runs and uncertain readings stay manual.
+
 ## 1.50.3 - Require a confirmed plan limit before pausing Code
 
 Claude must name a rejected plan window. Codex must report the plan limit

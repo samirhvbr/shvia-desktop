@@ -189,6 +189,10 @@ pub const BRIDGE_JS: &str = r#"(function () {
     saveAgentResumeState: function (snapshot) { return post('saveAgentResumeState', { snapshot: snapshot }); },
     // Minimal, read-only view for this verified document. A summary ID cannot drive a session.
     sessionSummaries: function () { return post('sessionSummaries'); },
+    // A quota operation has its own action. Nest it to preserve the transport action.
+    quotaCheck: function (o) { return post('quotaCheck', { quota: o || {} }); },
+    resumeQuota: function (o) { return post('resumeQuota', { quota: o || {} }); },
+    cancelQuota: function (o) { return post('cancelQuota', { quota: o || {} }); },
     sessions: function () { return post('sessions'); }, // {janela, sessoes:[{sessao, seq, ocupado, encerrada, anexada, abertos, info}]} — as retomáveis desta janela (recursos.retomada)
     attach: function (sessao, desde) { return post('attach', { sessao: sessao, desde: desde || 0 }); }, // {ate, lacuna, encerrada}; as linhas depois de `desde` chegam em seguida pelo onEvent
     onEvent: function (cb) { if (typeof cb === 'function') listeners.push(cb); },
@@ -434,7 +438,7 @@ pub const BRIDGE_JS: &str = r#"(function () {
     //           The value is the largest file accepted, in bytes. Without it the page shows no "Contexto do teste".
     //   claudeApproval: send({type: "approval", level}, session) resolves with the level
     //           acknowledged by the local Claude runner. Treat rejection as unconfirmed.
-    recursos: { claudeApproval: true, imagem: true, conta: true, run: true, sessoes: true, retomada: true, retomadaPorConta: true, plano: true, orientar: true, aparelho: true, uso: true, assinatura: __SHVIA_ASSINATURA__, varreduraIPv4: true, captura: true, pentestRuns: 5, navegadorControle: true, pentestContext: 65536 },
+    recursos: { claudeApproval: true, quotaContinuation: true, quotaNewTurn: true, quotaRun: true, quotaApproval: true, imagem: true, conta: true, run: true, sessoes: true, retomada: true, retomadaPorConta: true, plano: true, orientar: true, aparelho: true, uso: true, assinatura: __SHVIA_ASSINATURA__, varreduraIPv4: true, captura: true, pentestRuns: 5, navegadorControle: true, pentestContext: 65536 },
     // chamados pelo Rust (eval):
     _reply: function (id, ok, data) { var r = reqs[id]; if (r) { delete reqs[id]; ok ? r.res(data) : r.rej(data); } },
     _emit: function (evt, sessao, seq) { if (evt && typeof evt === 'object') { if (sessao) evt.sessao = sessao; if (seq) evt.seq = seq; } for (var i = 0; i < listeners.length; i++) { try { listeners[i](evt); } catch (e) {} } }

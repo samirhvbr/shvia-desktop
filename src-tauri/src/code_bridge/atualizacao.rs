@@ -168,12 +168,11 @@ pub(crate) fn versao_em(pasta: &Path) -> Option<String> {
     v.get("version").and_then(|x| x.as_str()).map(str::to_string)
 }
 
-/// Files a runner uses from OUTSIDE its folder, as a path relative to it. The Codex runner imports
-/// `../claude-runner/politica.mjs`, and its installers keep that copy: without comparing it, a
-/// policy change that did not bump the Codex version would never reach the Codex engine.
+/// Files a runner imports from outside its folder. The Codex installers copy the shared
+/// policy and quota controller. Changes there must also refresh the installed runner.
 fn arquivos_de_fora(base: &str) -> &'static [&'static str] {
     match base {
-        "codex-runner" => &["../claude-runner/politica.mjs"],
+        "codex-runner" => &["../claude-runner/politica.mjs", "../claude-runner/quota.mjs"],
         _ => &[],
     }
 }
@@ -196,6 +195,9 @@ pub(crate) fn arquivos_iguais(empacotada: &Path, instalada: &Path, base: &str) -
         })
         .collect();
     for rel in arquivos_de_fora(base) {
+        if empacotada.join(rel).is_file() && !instalada.join(rel).is_file() {
+            return false;
+        }
         pares.push((empacotada.join(rel), instalada.join(rel)));
     }
     pares
@@ -656,6 +658,18 @@ mod tests {
         runner_igual(&p);
         p.escrever("casa/claude-runner/politica.mjs", "politica velha");
         assert!(!arquivos_iguais(&p.empacotada(), &p.instalada(), "codex-runner"));
+    }
+
+    #[test]
+    fn codex_requires_the_shared_quota_module() {
+        let p = Pastas::novas("code-plan");
+        runner_igual(&p);
+        p.escrever("app/claude-runner/quota.mjs", "current");
+        assert!(!arquivos_iguais(&p.empacotada(), &p.instalada(), "codex-runner"));
+        p.escrever("casa/claude-runner/quota.mjs", "previous");
+        assert!(!arquivos_iguais(&p.empacotada(), &p.instalada(), "codex-runner"));
+        p.escrever("casa/claude-runner/quota.mjs", "current");
+        assert!(arquivos_iguais(&p.empacotada(), &p.instalada(), "codex-runner"));
     }
 
     /// The three callbacks a test does not care about.

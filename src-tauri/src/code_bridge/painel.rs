@@ -660,7 +660,7 @@ fn parse_git_status(bytes: &[u8]) -> serde_json::Value {
     serde_json::json!({ "repo": true, "branch": branch, "files": files, "truncated": truncated })
 }
 
-fn review_head(root: &str) -> Option<String> {
+pub(super) fn review_head(root: &str) -> Option<String> {
     let mut cmd = crate::processo::comando("git");
     cmd.args(["-C", root, "rev-parse", "--verify", "HEAD"]);
     let output = saida_com_prazo(cmd, PRAZO_GIT).ok().filter(|o| o.status.success())?;

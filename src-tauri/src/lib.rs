@@ -1124,15 +1124,14 @@ pub(crate) fn build_shvia_window(
                                 ))
                                 .blocking_show();
                             if sim {
-                                // Mata o sidecar ANTES de destruir a janela: depois de
-                                // `destroy` o label sai do mapa de janelas e ninguém mais
-                                // sabe qual `anna` era desta — é assim que nasce órfão, e
-                                // já há um zumbi de 06/08 nesta máquina para provar.
-                                app.state::<code_bridge::Sidecars>().kill_one(janela.label());
-                                // `destroy`, NUNCA `close`: `close` reemite
-                                // `CloseRequested` e cairíamos aqui de novo, perguntando
-                                // para sempre.
-                                let _ = janela.destroy();
+                                // Serialize revocation and destruction with app exit so an
+                                // accepted close cannot race the Code restart handoff.
+                                let _ = app.run_on_main_thread(move || {
+                                    janela.state::<code_bridge::resume_owner::ResumeOwners>().forget(janela.label());
+                                    janela.state::<code_bridge::Sidecars>().kill_one(janela.label());
+                                    // close() would emit CloseRequested and prompt again.
+                                    let _ = janela.destroy();
+                                });
                             }
                         });
                     }
@@ -1787,6 +1786,11 @@ pub fn run() {
             // Load before the first navigation checks `is_server_origin`, otherwise
             // the configured destination would open in the OS browser.
             server::load(app.handle());
+            app.state::<code_bridge::Sidecars>().begin_code_waits(
+                app.path().app_cache_dir().ok(),
+                app.path().app_data_dir().ok(),
+                &std::env::temp_dir(),
+            );
             #[cfg(unix)]
             code_bridge::pentest_engine_init(app.handle());
             #[cfg(unix)]
@@ -1850,8 +1854,8 @@ pub fn run() {
         } => {
             code_bridge::stop_pentest(Some(&label));
             code_bridge::release_traffic(Some(&label));
-            app_handle.state::<code_bridge::Sidecars>().kill_one(&label);
             app_handle.state::<code_bridge::resume_owner::ResumeOwners>().forget(&label);
+            app_handle.state::<code_bridge::Sidecars>().kill_one(&label);
             // The last real window is gone (closed with "close keeps running" off, or after
             // the Code question): the app would end here, as it did before 1.10.0 — but a
             // hidden quick window still counts as a window and would keep it alive with

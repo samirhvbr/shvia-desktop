@@ -1,11 +1,26 @@
 # ShvIA Desktop — Estado e Continuidade
 
-> Local development, 2026-12-30 (version 1.50.3). Changes skips optional Git locks
-> and reports partial lists above 1,000 files or 256 KiB. The activity summary uses the
-> window's verified account and still needs installed WebView tests.
-> Local runners require explicit plan evidence to pause the queue.
-> Billing and overload errors do not establish a plan limit. No engine guarantees automatic continuation of
-> an interrupted operation. Code can check a local review
+> Local development, 2026-12-30 (version 1.53.2). Code can send one new
+> turn to a verified local subscription session after an explicit opt-in.
+> Closing the window, signing out or changing accounts cancels its waits.
+> Only an orderly exit can transfer a live wait to the next app launch.
+> Recovery requires the cache index and matching one-use values in app
+> data and OS temporary storage.
+> Claude reads usage without reopening the waiting session. Both profiles
+> retry null usage reports and follow the last confirmed
+> level. Desktop includes #338. Live changes still need a compatible Web client.
+> The Web client must confirm the actual runner policy and current selection.
+> A busy local session in the same folder blocks automatic continuation.
+> The Desktop preserves Run limits and the original 12-hour deadline.
+> Two consecutive checks must agree on the idle state and window set.
+> Usage can change within open sibling windows. A drift of up to 60 seconds
+> in each reset timestamp is allowed. Missing telemetry breaks the pair.
+> Claude Max and Pro labels were checked against SDK 0.3.358 offline.
+> Tests use simulated providers. Real renewals and installed
+> sleep inhibitors still need platform validation. The activity summary uses
+> the window's verified account. Pauses require explicit plan evidence.
+> Changes skips optional Git locks and reports partial lists above 1,000
+> files or 256 KiB. Code can check a local review
 > against its HEAD and patch. The Git tests use temporary repositories. A signed
 > build with the Web review screen still needs validation on each platform.
 

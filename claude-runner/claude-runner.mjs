@@ -49,6 +49,8 @@ import { EDICAO, LEITURA, PATH_ARG, decidirSeguro, previa, decidirNoPlano } from
 import { encerrarPendentes, esperarDecisao, montarStopRequest, opcoesDaRun, orcamentoDoTurno, saidaDoHook } from "./parada.mjs";
 // Steering the turn in flight (1.11.0): pure for the same reason, proved by `orientacao.test.mjs`.
 import { criarOrientacao } from "./orientacao.mjs";
+import { accountKey, boundedRead, claudeMarker, claudeWindows, continuation, renewal } from "./quota.mjs";
+import { metodoDeUso } from "./uso.mjs";
 
 // ---------------------------------------------------------------- saída NDJSON
 function emit(obj) {
@@ -130,7 +132,7 @@ if (process.env.ANTHROPIC_API_KEY) {
 // ERR_MODULE_NOT_FOUND e o desktop lia isso como "binário corrompido", quando o
 // diagnóstico certo é "está lá, faltam as dependências". Agora `--version`
 // responde mesmo sem o SDK, que é exatamente quando o diagnóstico é mais útil.
-const { query } = await import("@anthropic-ai/claude-agent-sdk");
+const { query, getSessionInfo } = await import("@anthropic-ai/claude-agent-sdk");
 
 const MODEL = argOf("--model"); // 'opus'|'sonnet'|'haiku'|'fable'|id completo
 const EFFORT = argOf("--effort"); // 'low'|'medium'|'high'|'xhigh'|'max'
@@ -178,7 +180,7 @@ if (process.argv.includes("--modelos")) {
  * from the desktop — measured 13/10/2026: without it the second account got the first one's numbers.
  */
 if (process.argv.includes("--uso")) {
-  const { metodoDeUso, normalizarUso } = await import("./uso.mjs");
+  const { normalizarUso } = await import("./uso.mjs");
   const q = query({ prompt: "", options: { cwd: PROJECT_DIR, settingSources: [], persistSession: false } });
   try {
     const metodo = metodoDeUso(q);
@@ -236,6 +238,7 @@ process.on("exit", () => AI_MEMORY.end());
 const pendingStops = new Map();
 let stopSeq = 0;
 let stopsNoTurno = 0;
+let resumedIterationLimit;
 
 /**
  * The `Stop` hook. The model wants to end the turn; the runner asks the host and does
@@ -261,6 +264,7 @@ async function stopHook(input) {
   if (decisao.motivo === "teto") {
     process.stderr.write(`[parada] ${id}: sem resposta do host em 60 s — o turno encerra\n`);
   }
+  if (stopsNoTurno >= resumedIterationLimit) return {};
   return saidaDoHook(decisao);
 }
 
@@ -588,10 +592,9 @@ function traduzirMensagem(message, estado, modelo) {
 // executes is the same session, with the plan in its memory.
 let turnoPlano = false;
 
-async function runTurn(text, images, plano = false) {
-  turnoPlano = plano === true;
+function turnOptions(run) {
   const orcamento = orcamentoDoTurno(RUN.maxBudgetUsd, custoDaSessao);
-  const options = {
+  return {
     cwd: PROJECT_DIR,
     includePartialMessages: true, // deltas de texto via stream_event
     permissionMode: "default",
@@ -602,9 +605,8 @@ async function runTurn(text, images, plano = false) {
     disallowedTools: ["AskUserQuestion"],
     hooks: mergeHooks({
       PreToolUse: [{ hooks: [preToolUse] }], // política única de permissão
-      // Only with `--parada host` (RUN-20260910, B2). Absent, the SDK ends the turn
-      // as before and no `stop_request` ever leaves this process.
-      ...(RUN.parada ? { Stop: [{ hooks: [stopHook] }] } : {}),
+      // A Run may start in a session opened before the user selected it.
+      ...(RUN.parada || run ? { Stop: [{ hooks: [stopHook] }] } : {}),
     }, AI_MEMORY_HOOKS), // ai-memory capture, after ours and never deciding (ADR-053)
     // The run's cost cap, straight to the SDK. A hit cap comes back as `error_max_budget_usd`, which
     // `traduzirMensagem` turns into `warn` + `turn_done`. The SDK counts the SESSION's cost against it
@@ -616,7 +618,10 @@ async function runTurn(text, images, plano = false) {
     // which the page counts and enforces at every stop; the SDK's `maxTurns` counts the agent's own
     // tool rounds, and one Run is one held-open turn — a hundred of those is an hour of work, and the
     // SDK threw "Reached maximum number of turns (100)" on iteration 2 of a Run capped at 100.
-    ...(orcamento ? { maxBudgetUsd: orcamento } : {}),
+    // The SDK measures lifetime session spend. Carry only the unused
+    // allowance of the interrupted Run into its authorized continuation.
+    ...(run ? { maxBudgetUsd: orcamentoDoTurno(run.maxCostUsd - run.costUsd, custoDaSessao) }
+      : orcamento ? { maxBudgetUsd: orcamento } : {}),
     ...(MODEL ? { model: MODEL } : {}),
     // `effort` guides how deeply the model reasons ('low'…'max'). It goes in only when asked for:
     // without the flag Claude Code applies its default for the model, and sending an invented value
@@ -627,23 +632,156 @@ async function runTurn(text, images, plano = false) {
     ...(EFFORT ? { effort: EFFORT } : {}),
     ...(sessionId ? { resume: sessionId } : {}),
   };
+}
+
+const quotaEnabled = process.argv.includes("--quota-new-turn") && !!MODEL &&
+  typeof getSessionInfo === "function";
+const usageHome = argOf("--quota-read-home");
+let restored;
+
+async function marker() {
+  if (!sessionId) return null;
+  return claudeMarker(sessionId, PROJECT_DIR, await getSessionInfo(sessionId, { dir: PROJECT_DIR }));
+}
+
+// An empty input stream holds back the new user message until the *same*
+// query has identified its account and the native host commits its wait.
+function heldQuery({ signal, run, options = turnOptions(run) } = {}) {
+  let release;
+  const pending = new Promise(resolve => { release = resolve; });
+  const prompt = (async function* () {
+    const text = await pending;
+    if (text) yield {
+      type: "user", message: { role: "user", content: text },
+      parent_tool_use_id: null, session_id: sessionId,
+    };
+  })();
+  const q = query({ prompt, options });
+  const close = () => {
+    signal?.removeEventListener("abort", close);
+    release(null);
+    q.close?.();
+  };
+  signal?.addEventListener("abort", close, { once: true });
+  return { q, release, close, run };
+}
+
+// SDK 0.3.358 updates the session journal as soon as a query resumes it.
+// Read usage without resuming so a delayed check cannot invalidate its own proof.
+async function readQuota(proof, signal) {
+  const options = { cwd: PROJECT_DIR, settingSources: [], persistSession: false };
+  // Even an empty string can start a model request. Never release a user
+  // message to either of these control queries.
+  const client = heldQuery({ signal, options });
+  let meter = client;
+  try {
+    const account = await client.q.accountInfo();
+    const identity = accountKey("claude", account);
+    if (signal.aborted || !identity || identity !== proof.identity) return null;
+    if (usageHome) {
+      meter = heldQuery({ signal, options: {
+        ...options, env: { ...process.env, CLAUDE_CONFIG_DIR: usageHome },
+      } });
+      if (accountKey("claude", await meter.q.accountInfo()) !== identity || signal.aborted) return null;
+    }
+    const method = metodoDeUso(meter.q);
+    if (!method) return null;
+    const reading = claudeWindows(account, await meter.q[method]({ skipBehaviors: true }), proof.window);
+    return { identity, reading };
+  } finally {
+    if (!signal.aborted) {
+      if (meter !== client) meter.close();
+      client.close();
+    }
+  }
+}
+
+const quotaControl = continuation({
+  enabled: quotaEnabled, emit,
+  approval: () => APROVACAO,
+  idle: () => !busy && !queue.length && !pendingGates.size && !pendingStops.size,
+  restore(proof) {
+    if (!sessionId && proof?.session) {
+      restored = proof;
+      sessionId = proof.session;
+      custoDaSessao = proof.spent;
+    }
+  },
+  async prepare(proof, signal, run, previous) {
+    if ((argOf("--teto-iteracoes") || argOf("--teto-custo")) &&
+        (!run || Number(argOf("--teto-iteracoes")) !== run.maxIterations || RUN.maxBudgetUsd !== run.maxCostUsd)) return null;
+    if (run && (!Number.isFinite(proof.turnCost) || proof.turnCost < 0 || run.costUsd < proof.turnCost)) return null;
+    if (sessionId !== proof.session || proof.marker !== await marker() || signal.aborted) return null;
+    const usage = await readQuota(proof, signal);
+    if (!usage || signal.aborted || sessionId !== proof.session) return null;
+    const result = renewal(proof, { ...usage, marker: await marker() }, Date.now(), previous);
+    if (signal.aborted || !result?.ready) return result;
+    const held = heldQuery({ signal, run });
+    if (accountKey("claude", await held.q.accountInfo()) !== proof.identity || signal.aborted) return null;
+    return { ...result, held };
+  },
+  start(text, proof, { held }) {
+    queue.push({ text, held });
+    pump();
+  },
+});
+
+async function runTurn(text, images, plano = false, held = null) {
+  turnoPlano = plano === true;
 
   // O estado atravessa as mensagens do turno: `sessionId` para o `resume` do
   // turno seguinte, `sawTextDelta` para o fallback de texto do bloco assistant.
   let estado = { sessionId, sawTextDelta: false, custoDaSessao };
-  stopsNoTurno = 0; // `iteration` of the stop_request counts within the turn
+  stopsNoTurno = held?.run?.iteration ?? 0;
+  resumedIterationLimit = held?.run?.maxIterations ?? Infinity;
 
-  consultaAtual = query({ prompt: montarPrompt(text, images), options });
+  const automatic = !!held;
+  if (restored && !held) {
+    // A manual message after canceling a restored wait also belongs to the
+    // original session. Never fall through to a brand-new one.
+    if (images?.length || await marker() !== restored.marker) throw new Error("The original Code session changed.");
+    held = heldQuery();
+    try {
+      if (accountKey("claude", await held.q.accountInfo()) !== restored.identity) throw new Error("The Code account changed.");
+    } catch (error) { held.close(); throw error; }
+  }
+  restored = null;
+  consultaAtual = held?.q ?? query({ prompt: montarPrompt(text, images), options: turnOptions() });
+  held?.release(text);
+  const mayOffer = quotaEnabled && !automatic && !turnoPlano;
+  const identity = mayOffer ? boundedRead(() => consultaAtual.accountInfo())
+    .then(account => accountKey("claude", account)).catch(() => null) : null;
+  let plan, turnCost, rejected = false, denied = false;
   for await (const message of consultaAtual) {
     orientacao.observar(message);
+    if (message.type === "assistant" && message.error) {
+      if (message.error === "rate_limit") rejected = true;
+      else denied = true;
+    }
     const r = traduzirMensagem(message, estado, MODEL);
     estado = r.estado;
     sessionId = estado.sessionId;
     custoDaSessao = estado.custoDaSessao;
-    for (const ev of r.eventos) emit(ev);
+    for (const ev of r.eventos) {
+      if (ev.type === "error" && ev.interruption?.kind === "plan_limit") plan = ev.interruption;
+      if (ev.type === "usage" && Number.isFinite(message.total_cost_usd) && message.total_cost_usd >= 0) turnCost = ev.cost;
+      emit(ev);
+    }
     // SDK 0.3.358 can throw the same failure on the next iteration. The
     // result already delivered the provider message, usage and turn_done.
     if (message.type === "result" && message.is_error) break;
+  }
+  // A typed plan rejection and a recoverable, unchanged local session are
+  // both required. A bare 429, credential failure or budget stop stays manual.
+  if (mayOffer && rejected && !denied && plan?.window && plan.resets_at && !queue.length) {
+    try {
+      const owner = await identity;
+      const state = owner && await marker();
+      if (state && !queue.length) emit({ type: "__quota_offer", approval: APROVACAO, proof: {
+        session: sessionId, marker: state, identity: owner,
+        window: plan.window, reset: Date.parse(plan.resets_at), spent: custoDaSessao, turnCost,
+      } });
+    } catch { /* Missing history keeps the pause manual. */ }
   }
 }
 
@@ -653,7 +791,7 @@ async function pump() {
   if (item === undefined) return;
   busy = true;
   try {
-    await runTurn(item.text, item.images, item.plano);
+    await runTurn(item.text, item.images, item.plano, item.held);
   } catch (e) {
     emit({ type: "error", message: String(e?.message ?? e) });
     emit({ type: "turn_done" });
@@ -685,6 +823,7 @@ rl.on("line", (raw) => {
     emit({ type: "warn", message: "linha stdin que não é objeto ignorada" });
     return;
   }
+  if (quotaControl(msg)) return;
   if (msg.type === "approval") {
     APROVACAO = approvalLevel(msg.level === "full" ? "auto" : msg.level);
     // A write to stdin alone cannot prove an older runner understood the request.

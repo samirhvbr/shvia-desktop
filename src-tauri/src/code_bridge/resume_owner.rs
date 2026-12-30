@@ -1,6 +1,7 @@
 //! A local Code agent belongs to the server-verified account and origin that opened it.
 //! A new document must prove that identity before it can use the window's agents.
 use super::{js_str, reply, Sidecars, WebviewWindow};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, io::Read, sync::Mutex, time::{Duration, Instant}};
@@ -17,6 +18,7 @@ struct Page {
 pub(super) struct Grant {
     page: Page,
     pub(super) scope: String,
+    pub(super) quota_owner: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -154,19 +156,33 @@ impl ResumeOwners {
         {
             // A shared cookie jar can change while the old document is still
             // alive. Its in-memory state cannot become another account's.
-            clear();
             *w = WindowOwner::default();
+            drop(windows);
+            clear();
             return None;
         }
-        w.document_owner = Some(owner.clone());
-        if w.owner
-            .as_ref()
-            .is_some_and(|(previous, _)| previous != &owner)
-        {
-            clear();
+        let w = if w.owner.as_ref().is_some_and(|(previous, _)| previous != &owner) {
+            // Quota checks take the ledger before checking the current owner.
+            // Revoke the old grant now, then tear down without this lock. Keep
+            // the new grant private until cleanup finishes for this document.
+            w.bound = false;
+            w.binding = true;
             w.owner = None;
             w.snapshot = None;
-        }
+            w.token_hashes.clear();
+            drop(windows);
+            clear();
+            windows = self.0.lock().ok()?;
+            let w = windows.get_mut(label)?;
+            if w.page.as_ref() != Some(page) || !w.binding {
+                return None;
+            }
+            w.binding = false;
+            w
+        } else {
+            w
+        };
+        w.document_owner = Some(owner.clone());
         let (_, scope) = w
             .owner
             .get_or_insert_with(|| (owner, uuid::Uuid::new_v4().simple().to_string()));
@@ -226,10 +242,13 @@ impl ResumeOwners {
         {
             return None;
         }
-        let (_, scope) = w.owner.as_ref()?;
+        let (owner, scope) = w.owner.as_ref()?;
         Some(Grant {
             page: w.page.clone()?,
             scope: scope.clone(),
+            // Session permissions still require the current document's grant. This stable
+            // partition only lets that owner rediscover a wait after the app restarts.
+            quota_owner: format!("{}:{label}", URL_SAFE_NO_PAD.encode(Sha256::digest(json!([owner.origin, owner.id]).to_string()))),
         })
     }
 
@@ -288,6 +307,10 @@ impl ResumeOwners {
             .clone()
     }
 
+    pub(super) fn still_bound(&self, label: &str, scope: &str) -> bool {
+        self.delivery(label, scope).is_some()
+    }
+
     fn delivery(&self, label: &str, scope: &str) -> Option<Page> {
         let windows = self.0.lock().ok()?;
         let w = windows.get(label)?;
@@ -315,6 +338,7 @@ impl ResumeOwners {
         // current document can do this before proof finishes, but cannot list,
         // attach, send to or kill a named agent without a verified grant.
         *w = WindowOwner::default();
+        drop(windows);
         clear();
         true
     }
@@ -429,7 +453,12 @@ pub(super) fn bind(window: &WebviewWindow, req: &str, nonce: &str, origin: &str,
                     w.state::<Sidecars>().kill_one(w.label());
                 });
             match scope {
-                Some(scope) => reply(&w, &req, true, json!({ "scope": scope })),
+                Some(scope) => {
+                    if let Some(grant) = w.state::<ResumeOwners>().grant(w.label(), &page.nonce, &page.origin) {
+                        w.state::<Sidecars>().quota.bind(&grant.quota_owner);
+                    }
+                    reply(&w, &req, true, json!({ "scope": scope }));
+                }
                 None => refused(&w, &req),
             }
         });
@@ -753,5 +782,119 @@ mod tests {
             target.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
+    }
+
+    #[test]
+    fn navigation_during_cleanup_cannot_bind_the_replacement_account_to_a_new_page() {
+        let owners = ResumeOwners::default();
+        let origin = "https://ai.shvia.org";
+        let nonce = owners.finished("main", origin.into()).unwrap();
+        let first = owners.begin("main", &nonce, origin).unwrap();
+        owners.complete("main", &first, Some(7), "first", || panic!()).unwrap();
+        owners.started("main");
+        let second = owners.finished("main", origin.into()).unwrap();
+        let page = owners.begin("main", &second, origin).unwrap();
+        let scope = owners.complete("main", &page, Some(8), "second", || {
+            assert!(owners.0.try_lock().is_ok());
+            assert!(owners.grant("main", &second, origin).is_none());
+            assert!(owners.begin("main", &second, origin).is_none());
+            owners.started("main");
+        });
+        assert!(scope.is_none());
+        assert!(owners.grant("main", &second, origin).is_none());
+    }
+
+    #[test]
+    fn cleanup_can_lock_the_wait_ledger_without_holding_the_owner_lock() {
+        for event in ["logout", "same-document switch", "new-document switch"] {
+            let owners = ResumeOwners::default();
+            let origin = "https://ai.shvia.org";
+            let nonce = owners.finished("main", origin.into()).unwrap();
+            let first = owners.begin("main", &nonce, origin).unwrap();
+            owners.complete("main", &first, Some(7), "first", || panic!()).unwrap();
+            let mut cleared = false;
+            let cleanup = || {
+                let windows = owners.0.try_lock().expect("owner lock held during wait cleanup");
+                assert!(!windows["main"].bound);
+                cleared = true;
+            };
+            if event == "logout" {
+                assert!(owners.clear("main", &nonce, origin, cleanup));
+            } else {
+                let reload = event == "new-document switch";
+                let nonce = if reload {
+                    owners.started("main");
+                    owners.finished("main", origin.into()).unwrap()
+                } else {
+                    nonce
+                };
+                let next = owners.begin("main", &nonce, origin).unwrap();
+                let scope = owners.complete("main", &next, Some(8), "second", cleanup);
+                assert_eq!(scope.is_some(), reload);
+            }
+            assert!(cleared);
+        }
+    }
+
+    #[cfg(unix)]
+    fn check_storage_failure(event: &str) {
+        for mode in [0o600, 0o400] {
+            storage_failure(event, mode);
+        }
+    }
+
+    #[cfg(unix)]
+    fn storage_failure(event: &str, mode: u32) {
+        let owners = ResumeOwners::default();
+        let origin = "https://ai.shvia.org";
+        let nonce = owners.finished("main", origin.into()).unwrap();
+        let first = owners.begin("main", &nonce, origin).unwrap();
+        owners.complete("main", &first, Some(7), "first", || panic!()).unwrap();
+        let owner = owners.grant("main", &nonce, origin).unwrap().quota_owner;
+        super::super::quota::check_revocation(&owner, mode, |agents| {
+            let cleanup = || agents.kill_one("main");
+            match event {
+                "logout" => assert!(owners.clear("main", &nonce, origin, cleanup)),
+                "close" => {
+                    owners.forget("main");
+                    cleanup();
+                }
+                "switch" => {
+                    let next = owners.begin("main", &nonce, origin).unwrap();
+                    assert!(owners.complete("main", &next, Some(8), "second", cleanup).is_none());
+                }
+                "reload-switch" => {
+                    owners.started("main");
+                    let nonce = owners.finished("main", origin.into()).unwrap();
+                    let next = owners.begin("main", &nonce, origin).unwrap();
+                    assert!(owners.complete("main", &next, Some(8), "second", cleanup).is_some());
+                }
+                _ => unreachable!(),
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn logout_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("logout");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn window_close_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("close");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn account_switch_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("switch");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn account_switch_after_reload_cannot_revive_consent_after_storage_recovers() {
+        check_storage_failure("reload-switch");
     }
 }

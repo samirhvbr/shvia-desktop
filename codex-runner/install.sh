@@ -22,7 +22,7 @@ cp "$DIR/codex-runner.mjs" "$DIR/protocolo.mjs" "$DIR/esquema.mjs" "$DIR/platafo
 # esta linha entrega um runner que não carrega, e foi exatamente assim que o
 # `claude-runner` já saiu quebrado uma vez. A prova de carga abaixo pega.
 mkdir -p "$DEST/../claude-runner"
-cp "$DIR/../claude-runner/politica.mjs" "$DEST/../claude-runner/"
+cp "$DIR/../claude-runner/politica.mjs" "$DIR/../claude-runner/quota.mjs" "$DEST/../claude-runner/"
 mkdir -p "$DEST/schemas"
 
 # 🔴 The schema is REGENERATED from the Codex that is actually installed, not copied
