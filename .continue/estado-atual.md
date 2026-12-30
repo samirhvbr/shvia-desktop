@@ -1,5 +1,9 @@
 # ShvIA Desktop — Estado e Continuidade
 
+Local validation on 2026-12-30 (version 1.48.0) covers the sandbox around what the Claude engine runs with no card (ADR-056). Open: a round on
+a real Mac with a real account; the page telling the runner that the level is Full (it sends `auto`); labels of its own for the new cards
+(`outside_sandbox`, `sandbox_network`), which today show as commands; and Linux through `anna`'s isolation instead of the SDK's.
+
 Local validation on 2026-12-30 (version 1.47.18) covers a stale approval level in open Claude sessions. The Web page must check
 `recursos.claudeApproval`, send the level and await confirmation. The standalone Desktop
 change leaves Codex and the quota work separate. No rollout is included.

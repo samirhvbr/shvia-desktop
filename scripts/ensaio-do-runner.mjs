@@ -92,8 +92,11 @@ export async function abrirEnsaio(nome) {
 
   return {
     base,
-    /** Runs the turns through the real runner. `responder(card)` is the person: true approves. `ferramentas`: what the model was offered. */
-    rodar({ projeto, nivel, turnos, responder = () => true, ambiente = {} }) {
+    /**
+     * Runs the turns through the real runner. `responder(card, send)` is the person: true approves, and `send` writes another line to the
+     * runner first. `antes` are lines sent before the first turn. `ferramentas`: what the model was offered.
+     */
+    rodar({ projeto, nivel, turnos, responder = () => true, antes = [], ambiente = {} }) {
       roteiro = turnos;
       const env = { ...process.env };
       delete env.ANTHROPIC_API_KEY;
@@ -120,7 +123,7 @@ export async function abrirEnsaio(nome) {
           for (let i; (i = buf.indexOf("\n")) >= 0;) {
             const line = buf.slice(0, i); buf = buf.slice(i + 1);
             let ev; try { ev = JSON.parse(line); } catch { continue; }
-            if (ev.type === "gate_request") { cards.push(ev); send({ id: ev.id, decision: responder(ev) ? "approve" : "reject" }); }
+            if (ev.type === "gate_request") { cards.push(ev); send({ id: ev.id, decision: responder(ev, send) ? "approve" : "reject" }); }
             if (ev.type === "tool_result") results.push(String(ev.content).trim());
             if (ev.type === "warn") avisos.push(ev.message);
             if (ev.type === "error") results.push(`ERROR ${ev.message}`);
@@ -128,6 +131,7 @@ export async function abrirEnsaio(nome) {
           }
         });
         child.on("exit", () => { clearTimeout(limit); resolve({ cards, results, avisos, turns, stderr, ferramentas }); });
+        antes.forEach(send);
         send({ type: "user", text: "TURN-1" });
       });
     },
