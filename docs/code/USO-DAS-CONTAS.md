@@ -85,8 +85,9 @@ a failed turn needs explicit evidence of a plan limit.
   A retry, account change or new turn clears that evidence. The error may
   arrive in the completion alone. Both window fields remain null.
   `serverOverloaded` signals `unavailable`.
-- A Claude SDK `api_retry` or Codex `willRetry` is a `provider_retry` warning
-  while the turn is still live. With insufficient evidence the page gets
+- The first Claude SDK `api_retry` or Codex `willRetry` in each turn emits a
+  `provider_retry` warning. Every retry clears the previous attempt's plan
+  evidence, including retries that produce no warning. With insufficient evidence the page gets
   the original error. Classification requires no extra provider calls or
   matching of translated messages.
 

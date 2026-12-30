@@ -86,7 +86,7 @@ rl.on("line", (l) => {
     "the rejected turn must finish before the queued turn runs");
 });
 
-test("Codex scopes the plan signal to the failed turn, including completion-only failures", () => {
+test("Codex warns once per turn and clears plan evidence on every retry", () => {
   const run = rodar(`
 const out = o => console.log(JSON.stringify(o));
 require("node:readline").createInterface({input:process.stdin}).on("line", line => {
@@ -108,18 +108,28 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
   if (turnId === "completed") out({method:"turn/completed",params:{threadId,turn:{id:"old",status:"completed"}}});
   reply({turn:{id:turnId}});
   const error = {message:turnId, codexErrorInfo:"usageLimitExceeded"};
-  if (turnId !== "billing") out({method:"account/rateLimits/updated",params:{rateLimits:{
+  const limits = () => out({method:"account/rateLimits/updated",params:{rateLimits:{
     limitId:"codex", rateLimitReachedType:turnId === "credits" ? "workspace_owner_credits_depleted" : "rate_limit_reached"
   }}});
-  if (turnId === "retry") out({method:"error",params:{threadId,turnId,willRetry:true,error}});
+  if (turnId !== "billing") limits();
+  if (turnId.startsWith("retry")) {
+    for (let i = 1; i <= 10; i++) {
+      if (i === 10) limits();
+      out({method:"error",params:{threadId,turnId,willRetry:true,error:{message:turnId + " " + i}}});
+    }
+  }
   if (turnId === "switch") out({method:"account/updated",params:{}});
   if (turnId !== "completed") out({method:"error",params:{threadId,turnId,willRetry:false,error}});
   if (turnId !== "plan") out({method:"turn/completed",params:{threadId,turn:{id:turnId,status:"failed",error}}});
-});`, [], ["plan", "billing", "credits", "retry", "switch", "completed"].map(text => JSON.stringify({type:"user", text}) + "\n").join(""));
+});`, [], ["plan", "billing", "credits", "retry", "retry2", "switch", "completed"].map(text => JSON.stringify({type:"user", text}) + "\n").join(""));
   assert.equal(run.status, 0, run.stderr);
   assert.deepEqual(erros(run).map(e => [e.message, e.interruption?.kind]), [
     ["plan", "plan_limit"], ["billing", undefined], ["credits", undefined],
-    ["retry", undefined], ["switch", undefined], ["completed", "plan_limit"],
+    ["retry", undefined], ["retry2", undefined], ["switch", undefined], ["completed", "plan_limit"],
   ]);
-  assert.equal(run.stdout.split("\n").filter(line => line && JSON.parse(line).type === "turn_done").length, 6);
+  const events = run.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => e.type === "warn").map(e => [e.message, e.interruption?.kind]), [
+    ["retry 1", "provider_retry"], ["retry2 1", "provider_retry"],
+  ]);
+  assert.equal(events.filter(e => e.type === "turn_done").length, 7);
 });
