@@ -5,8 +5,9 @@
 - **At Auto, a test, a build or a script ran with the person's keys, files and network.** It now runs in the Agent SDK's sandbox: it writes only in the
   project and in a temporary folder, does not read SSH keys and other logins, does not change `.git`, the hooks or the files that instruct an agent, and
   has no network. `git`, `gh`, `docker ps` and what else does only what its line says run as before, and so does what a card approved, and all of Full.
-- **New cards at Auto**, which the page never answers by itself: to run one line outside, after it failed in there; to open one address
-  (`registry.npmjs.org`), once for each session; and for a `git add` that would take another repository lying in the project.
+- **New cards at Auto**, which the page never answers by itself: to run a program outside, after it failed in there; to open an address
+  (`registry.npmjs.org`); both good until the session ends. And for a `git add` that would take another repository lying in the project.
+- Swift, Xcode and the simulator do not work in there. They are asked about before the attempt, once for the session.
 - On macOS it is on. `SHVIA_SANDBOX=off`, or `sandbox = "off"` in `anna`'s config, turns it off. On Linux it is off until asked for, because there the SDK
   leaves empty files in the project while a command runs. Windows has none.
 - What it does not cover is in ADR-056 and in the runner's README. Two that matter: a git hook of the project still runs outside with `git commit`, and on

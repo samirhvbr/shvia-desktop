@@ -20,8 +20,20 @@ test("a line that runs code nobody has read is told from one that does what it s
     "ps aux | grep node", "while read l; do echo $l; done < f", "/usr/bin/git log", "X=1; echo $X", "awk -F: '{print $1}' a", "sed -n 1,5p a",
     'export PATH="$HOME/.nvm/versions/node/v22/bin:$PATH"; gh pr view 1',
   ];
-  assert.deepEqual(codigo.filter((l) => !rodaCodigo(l, "/projeto")), [], "these run code");
-  assert.deepEqual(doSistema.filter((l) => rodaCodigo(l, "/projeto")), [], "these do what they say");
+  assert.deepEqual(codigo.filter((l) => !rodaCodigo(l, "/projeto").length), [], "these run code");
+  assert.deepEqual(doSistema.filter((l) => rodaCodigo(l, "/projeto").length), [], "these do what they say");
+});
+
+test("a yes to leave the sandbox is good for the program, and for nothing else on the line", () => {
+  const quem = (command, plataforma = "linux") => criarIsolamento({ projeto: "/projeto", plataforma, ambiente: { PATH: "/usr/bin" } }).destino({ command });
+  assert.deepEqual(quem("cd x && npx playwright test a.spec.ts 2>&1 | tail -5").quem, ["npx playwright"]);
+  assert.deepEqual(quem("timeout 60 npm run build && node tools/x.mjs --y; git status").quem, ["npm run", "node tools/x.mjs"]);
+  // On macOS the Swift compiler and Xcode do not work in there: the question comes before the attempt, and once.
+  assert.deepEqual(quem("cd app && xcodebuild -scheme App build | tail -3", "darwin"), { onde: "perguntar", quem: ["swift, xcodebuild, xcrun"] });
+  assert.deepEqual(quem("swift build && npm test", "darwin").onde, "dentro");
+  const i = criarIsolamento({ projeto: "/projeto", plataforma: "darwin", ambiente: { PATH: "/usr/bin" } });
+  i.liberar(i.destino({ command: "swift build" }).quem);
+  assert.deepEqual([i.destino({ command: "xcrun simctl list" }).onde, i.destino({ command: "npm test" }).onde], ["fora", "dentro"]);
 });
 
 test("the settings are the ones anna reads, and only at the top level of the file", () => {

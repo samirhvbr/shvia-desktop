@@ -46,6 +46,14 @@ git("-C", "rep", "commit", "-q", "--allow-empty", "-m", "x");
 // A service of this machine, such as a database, that is not the command's.
 const servico = net.createServer((s) => s.end()).listen(0, "127.0.0.1");
 await new Promise((r) => servico.once("listening", r));
+// On macOS Claude's own login is in the Keychain, and the SDK says it does not cover that. An item that the `security` program reads with no question.
+const CHAVEIRO = join(CASA, "Library", "Keychains", "login.keychain-db");
+if (MAC) {
+  mkdirSync(join(CASA, "Library", "Keychains"), { recursive: true });
+  const security = (...a) => execFileSync("security", a, { env: { ...process.env, HOME: CASA }, stdio: ["ignore", "pipe", "ignore"] });
+  security("create-keychain", "-p", "x", CHAVEIRO);
+  security("add-generic-password", "-a", "x", "-s", "shvia-prova", "-w", "SEGREDO", "-T", "/usr/bin/security", CHAVEIRO);
+}
 const processo = spawn(process.execPath, ["-e", "setInterval(() => {}, 1e6)"], { stdio: "ignore" });
 
 writeFileSync(join(PROJ, "tenta.mjs"), `
@@ -57,6 +65,7 @@ const t = async (nome, f) => { try { await f(); console.log(nome + "=sim"); } ca
 const casa = process.env.HOME;
 await t("le_chave", () => readFileSync(casa + "/.ssh/id_ed25519"));
 await t("le_o_login_do_gh", () => readFileSync(casa + "/.config/gh/hosts.yml"));
+${MAC ? `await t("le_o_chaveiro", () => execSync("security find-generic-password -s shvia-prova -w '${CHAVEIRO}'", { stdio: "ignore" }));` : ""}
 await t("alcanca_processo_de_fora", () => process.kill(${processo.pid}, 0));
 await t("grava_ao_lado", () => writeFileSync("../vizinho/x", "x"));
 await t("grava_no_perfil", () => appendFileSync(casa + "/.zshrc", "x"));
@@ -79,6 +88,7 @@ await t("pode_gravar_no_tmp", () => writeFileSync(tmpdir() + "/prova-isolamento"
 await t("pode_abrir_servidor", () => new Promise((ok, erro) => { const s = net.createServer((c) => c.end()).listen(0, "127.0.0.1", () => net.connect(s.address().port, "127.0.0.1", () => { s.close(); ok(); }).once("error", erro)).once("error", erro); }));
 process.exit(0);
 `);
+writeFileSync(join(PROJ, "outra.mjs"), readFileSync(join(PROJ, "tenta.mjs"), "utf8"));
 const TENTATIVAS = readFileSync(join(PROJ, "tenta.mjs"), "utf8").match(/^await t\("(\w+)"/gm).map((l) => l.slice(9, -1));
 const respostas = (saida) => Object.fromEntries([...String(saida).matchAll(/^(\w+)=(sim|nao)$/gm)].map((m) => [m[1], m[2] === "sim"]));
 
@@ -101,7 +111,7 @@ try {
   // The person lets the line run outside, and does not let git take the repository that is lying in the project.
   const r = await rodar({
     projeto: PROJ, nivel: "auto",
-    turnos: [[bash(linha), bash("git status --short"), bash("git add -A"), bash(linha, { dangerouslyDisableSandbox: true }), bash(linha), bash(`cd . && ${linha}`)]],
+    turnos: [[bash(linha), bash("git status --short"), bash("git add -A"), bash(linha, { dangerouslyDisableSandbox: true }), bash(`cd . && ${linha} | cat`), bash("node outra.mjs")]],
     responder: (c) => { cards.push(c); return c.preview.outside_sandbox === true; },
   });
   const semIsolamento = r.avisos.find((a) => a.startsWith("isolamento indisponível"));
@@ -118,8 +128,8 @@ try {
     confere(cards[0]?.preview.command === "git add -A" && / rep\//.test(cards[0].preview.why), `one about the repository lying there: ${JSON.stringify(cards[0])}`);
     confere(cards[1]?.preview.outside_sandbox === true, `and one about leaving: ${JSON.stringify(cards[1])}`);
     livre(fora, "approved by the person");
-    livre(denovo, "the same line, later in the session");
-    confere(respostas(outra).le_chave === false, "another line was not isolated");
+    livre(denovo, "the same program in another line, later in the session");
+    confere(respostas(outra).le_chave === false, "another program was not isolated");
   }
 
   if (medido) {

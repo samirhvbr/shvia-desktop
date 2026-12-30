@@ -365,19 +365,19 @@ async function depoisDaFalha({ tool_use_id, error }) {
 /** A Bash call that the level released with no card. What runs the project's code goes isolated. */
 async function soltar(id, toolInput, motivo) {
   if (!(await isolando)) return allowDecision(motivo);
-  const destino = cheio ? "fora" : ISOLAMENTO.destino(toolInput);
-  if (destino === "dentro") {
+  const { onde, quem } = cheio ? { onde: "fora" } : ISOLAMENTO.destino(toolInput);
+  if (onde === "dentro") {
     isoladas.set(id, toolInput);
     return allowDecision("isolado", { ...toolInput, command: ISOLAMENTO.dentro(toolInput.command), dangerouslyDisableSandbox: false });
   }
-  if (destino === "perguntar") {
+  if (onde === "perguntar") {
     // The model asks because of what the project printed, so neither the level nor a remembered answer of the page decides it.
     const cartao = { ...previa("Bash", toolInput), outside_sandbox: true };
-    cartao.why = `[fora do isolamento, até o fim da sessão] ${cartao.why}`;
+    cartao.why = `[fora do isolamento até o fim da sessão, e vale para: ${quem.join(", ").slice(0, 200)}] ${cartao.why}`;
     if (!(await perguntar(id, "Bash", toolInput, "sair do isolamento", "always", cartao))) return denyDecision("Rejeitado pelo usuário.");
-    ISOLAMENTO.liberar(toolInput.command);
+    ISOLAMENTO.liberar(quem);
   }
-  const { aninhados = [], marcadores = [] } = destino === "fora" ? ISOLAMENTO.indevidos(toolInput.command) : {};
+  const { aninhados = [], marcadores = [] } = onde === "fora" ? ISOLAMENTO.indevidos(toolInput.command) : {};
   if (marcadores.length) {
     return denyDecision(`Um comando isolado ainda está rodando, e enquanto isso há arquivos vazios dele no projeto (${marcadores.slice(0, 5).join(", ")}…). ` +
       "Passe ao git add só os arquivos que você mudou, ou espere aquele comando terminar.");

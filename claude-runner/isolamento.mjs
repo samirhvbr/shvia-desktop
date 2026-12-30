@@ -49,6 +49,8 @@ const SHELLS = palavras("sh bash zsh dash ksh ash fish");
 const PASTA_DO_SISTEMA = /^\/(?:usr|bin|sbin|opt\/homebrew|System|Library\/Developer)\//;
 /** `git` runs what these are given, and Docker what a file of the project says. */
 const GIT_QUE_RODA = palavras("bisect filter-branch difftool mergetool");
+/** On macOS these do not work in there: the Swift compiler, Xcode and the simulator (measured). They are asked about at once, and together. */
+const DA_APPLE = /^(?:swift|swiftc|xcodebuild|xcrun)(?: |$)/;
 const COMPOSE_QUE_RODA = palavras("up build run create start restart watch");
 
 /** The settings of git that name a program for it to run by itself. */
@@ -106,24 +108,27 @@ function mudaOPath(linha, projeto) {
 }
 
 /**
- * Does this line run code that nobody has read: a script, a test, a build, a program of the project? The page shows the line, and not
- * what it runs. What is not known runs code. Throws what `segmentosEfetivos` throws; the policy has already asked about those lines.
+ * What in this line runs code that nobody has read: a script, a test, a build, a program of the project. The page shows the line, and not
+ * what it runs. What is not known runs code. Each one is named by its first two words (`npx playwright`, `node a.js`, `make`), which is
+ * what a yes to leave the sandbox is good for. Throws what `segmentosEfetivos` throws; the policy has already asked about those lines.
  */
 export function rodaCodigo(linha, projeto = "/") {
-  return mudaOPath(String(linha ?? ""), projeto) || segmentosEfetivos(String(linha ?? "")).some((seg) => {
+  const texto = String(linha ?? "");
+  const nome = ({ palavra, args }) => [palavra, args.find((a) => a && !a.startsWith("-"))].filter(Boolean).join(" ");
+  const comandos = segmentosEfetivos(texto).flatMap((seg) => {
     const [primeiro, ...depois] = comandosDoSegmento(seg);
-    if (!primeiro) return false;
-    if (!depois.length) return !doSistema(primeiro, projeto);
+    if (!primeiro || !depois.length) return primeiro ? [primeiro] : [];
     // `timeout 60 gh pr view`, `xargs -n1 npm test`: the first word that is a known program decides.
-    if (primeiro.cmd === "command" && primeiro.args.some((a) => /^-[vV]$/.test(a))) return false;
+    if (primeiro.cmd === "command" && primeiro.args.some((a) => /^-[vV]$/.test(a))) return [];
     if (primeiro.cmd === "find") {
       const execs = primeiro.args.flatMap((a, i) => (/^-(?:exec|ok)(?:dir)?$/.test(a) ? [primeiro.args.slice(i + 1)] : []));
-      return execs.some(([palavra = "", ...args]) => !doSistema({ cmd: basename(palavra).toLowerCase(), args, palavra }, projeto));
+      return execs.map(([palavra = "", ...args]) => ({ cmd: basename(palavra).toLowerCase(), args, palavra }));
     }
     const c = depois.find((x) => DO_SISTEMA.has(x.cmd) || SHELLS.has(x.cmd) || RODAM_CODIGO.has(x.cmd) || /[\\/]/.test(x.palavra))
       ?? depois.find((x) => !/^[\d.]+[smhd]?$/.test(x.palavra));
-    return c ? !doSistema(c, projeto) : false;
+    return c ? [c] : [];
   });
+  return [...new Set([...(mudaOPath(texto, projeto) ? [texto] : []), ...comandos.filter((c) => !doSistema(c, projeto)).map(nome)])];
 }
 
 /** Of what git does not know yet, what does this line put in it? A test for a path of the project, or null when the line puts nothing. */
@@ -248,7 +253,7 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
   const chamaOProjeto = () => doGit("config", "-z", "--get-regexp", GIT_RODA_DA_CONFIG)
     .flatMap((f) => f.split("\n").slice(1).join(" ").split(/[\s"']+/)).filter((p) => /[/.]/.test(p) && !/^[-%]/.test(p))
     .some((p) => existe(resolve(raiz, p)) && dentroDe(raiz, real(resolve(raiz, p))));
-  const liberadas = new Set(); // lines the person let run outside, until this process ends
+  const liberados = new Set(); // programs the person let run outside, until this process ends (`rodaCodigo` names them)
   const enderecos = new Set(); // hosts the person opened, the same
   let motivo; // see `impedimento`; looked for once, the first time it matters
   const ativo = () => ajuste.ligado && (motivo ??= impedimento(plataforma, pastas, raiz) ?? "sem suporte") === "";
@@ -276,13 +281,19 @@ export function criarIsolamento({ projeto, ambiente = process.env, plataforma = 
       };
     },
 
-    /** Where a line that the level released goes: `"dentro"`, `"fora"`, or `"perguntar"` when the model asks to take it out. */
+    /**
+     * Where a line that the level released goes: `onde` is `"dentro"`, `"fora"`, or `"perguntar"` when the model asks to take it out. `quem` is
+     * what a yes is good for. Once the code of the project ran outside, asking again for the same program protects nothing.
+     */
     destino({ command, dangerouslyDisableSandbox }) {
-      if (!pathDoProjeto && !rodaCodigo(command, raiz) && !(gitRodaOProjeto && /\bgit\b/.test(command))) return "fora";
-      if (liberadas.has(command)) return "fora";
-      return dangerouslyDisableSandbox ? "perguntar" : "dentro";
+      const codigo = rodaCodigo(command, raiz);
+      if (!codigo.length && (pathDoProjeto || (gitRodaOProjeto && /\bgit\b/.test(command)))) codigo.push(command);
+      const apple = (p) => plataforma === "darwin" && DA_APPLE.test(p);
+      const quem = [...new Set(codigo.map((p) => (apple(p) ? "swift, xcodebuild, xcrun" : p)))].filter((p) => !liberados.has(p));
+      if (!quem.length) return { onde: "fora", quem };
+      return { onde: dangerouslyDisableSandbox || codigo.every(apple) ? "perguntar" : "dentro", quem };
     },
-    liberar: (command) => liberadas.add(command),
+    liberar: (quem) => quem.forEach((p) => liberados.add(p)),
     /** Does a line with only git run outside? */
     gitVaiFora: () => !gitRodaOProjeto && !pathDoProjeto,
 
