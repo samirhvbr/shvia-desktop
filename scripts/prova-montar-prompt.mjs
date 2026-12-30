@@ -225,6 +225,42 @@ conferir("An internal retry does not close a turn", tipos(retry) === "warn" &&
   retry.eventos[0].interruption?.kind === "provider_retry", retry.eventos);
 const ordinary = traduzir({ type: "result", is_error: true, result: "rate limit" });
 conferir("Error text cannot identify a quota", !ordinary.eventos[1].interruption, ordinary.eventos);
+
+// The SDK also calls a temporary throttle, high demand and missing usage credits "rate_limit".
+function failedClaudeTurn(...messages) {
+  let state;
+  for (const msg of messages) state = traduzir(msg, state).estado;
+  return traduzir({ type: "result", subtype: "success", is_error: true, result: "Provider detail" }, state).eventos[1];
+}
+const refusal = (rateLimitType, extra = {}) => ({ type: "rate_limit_event",
+  rate_limit_info: { status: "rejected", rateLimitType, resetsAt: 1800000000, ...extra } });
+const throttle = { type: "assistant", error: "rate_limit" };
+for (const [label, messages] of [
+  ["bare rate limit", [throttle]],
+  ["no window", [refusal(undefined), throttle]],
+  ["unknown window", [refusal("unknown"), throttle]],
+  ["overage", [refusal("overage", { overageDisabledReason: "out_of_credits" }), throttle]],
+  ["paid credits", [refusal("five_hour", { isUsingOverage: true }), throttle]],
+  ["credits required", [refusal("five_hour", { errorCode: "credits_required" }), throttle]],
+  ["shared spend cap", [refusal("seven_day", { limitScope: "group_pool" }), throttle]],
+  ["billing error", [refusal("five_hour"), { type: "assistant", error: "billing_error" }]],
+  ["subagent failure", [refusal("five_hour"), { ...throttle, parent_tool_use_id: "child" }]],
+  ["recovered request", [refusal("five_hour"), { type: "assistant" }, throttle]],
+  ["retry", [refusal("five_hour"), { type: "system", subtype: "api_retry" }, throttle]],
+]) {
+  const failure = failedClaudeTurn(...messages);
+  conferir(`Claude preserves the provider error for ${label}`,
+    failure.type === "error" && failure.message === "Provider detail" && !failure.interruption, failure);
+}
+for (const window of ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included"]) {
+  const failure = failedClaudeTurn(refusal(window), throttle);
+  conferir(`Claude identifies the rejected ${window} window`,
+    failure.interruption?.kind === "plan_limit" && failure.interruption.window === window, failure);
+}
+for (const error of ["overloaded", "server_error"]) {
+  const failure = failedClaudeTurn(refusal("five_hour"), { type: "assistant", error });
+  conferir(`Claude reports ${error} as unavailable`, failure.interruption?.kind === "unavailable", failure);
+}
 // E o turno normal continua limpo: `success` sem `is_error` não ganha nem aviso.
 const limpo = traduzir({ type: "result", subtype: "success", is_error: false, result: "pronto" });
 conferir("success sem is_error fecha limpo (só usage e turn_done)", tipos(limpo) === "usage,turn_done", limpo.eventos);

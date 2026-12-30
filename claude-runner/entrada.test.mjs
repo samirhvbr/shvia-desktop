@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -146,4 +146,33 @@ test("only valid tickets get an acknowledgment and unknown or missing levels rev
     await verdict("deny");
     await done();
   }
+});
+
+test("a failed Claude result followed by an SDK exception ends the turn once", t => {
+  const dir = mkdtempSync(join(tmpdir(), "claude-result-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const file of readdirSync(new URL("./", import.meta.url))) {
+    if (file.endsWith(".mjs") && !file.endsWith(".test.mjs")) {
+      copyFileSync(new URL(file, import.meta.url), join(dir, file));
+    }
+  }
+  const sdk = join(dir, "node_modules", "@anthropic-ai", "claude-agent-sdk");
+  mkdirSync(sdk, { recursive: true });
+  writeFileSync(join(sdk, "package.json"), JSON.stringify({ type: "module", main: "index.mjs" }));
+  writeFileSync(join(sdk, "index.mjs"), `
+    export async function* query() {
+      yield { type: "assistant", error: "rate_limit" };
+      yield { type: "result", subtype: "success", is_error: true, result: "Server busy" };
+      throw new Error("Claude Code returned an error result: Server busy");
+    }
+  `);
+  const result = spawnSync(process.execPath, ["claude-runner.mjs", "--cwd", dir], {
+    cwd: dir, input: '{"type":"user","text":"Example"}\n', encoding: "utf8", timeout: 5000,
+    env: { HOME: dir, USERPROFILE: dir, SHVIA_AI_MEMORY: "0" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  const events = result.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.deepEqual(events.filter(e => ["error", "turn_done"].includes(e.type)), [
+    { type: "error", message: "Server busy" }, { type: "turn_done" },
+  ]);
 });

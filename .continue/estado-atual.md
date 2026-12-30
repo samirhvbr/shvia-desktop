@@ -1,10 +1,10 @@
 # ShvIA Desktop — Estado e Continuidade
 
-> Local development, 2026-12-30 (version 1.50.2). Changes skips optional Git locks
+> Local development, 2026-12-30 (version 1.50.3). Changes skips optional Git locks
 > and reports partial lists above 1,000 files or 256 KiB. The activity summary uses the
 > window's verified account and still needs installed WebView tests.
-> The local runners report
-> interruption categories. No engine guarantees automatic continuation of
+> Local runners require explicit plan evidence to pause the queue.
+> Billing and overload errors do not establish a plan limit. No engine guarantees automatic continuation of
 > an interrupted operation. Code can check a local review
 > against its HEAD and patch. The Git tests use temporary repositories. A signed
 > build with the Web review screen still needs validation on each platform.

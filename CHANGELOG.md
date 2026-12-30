@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.50.3 - Require a confirmed plan limit before pausing Code
+
+Claude must name a rejected plan window. Codex must report the plan limit
+reason for the active turn. Billing, missing credits and ambiguous failures
+keep the provider's message. An outage can report unavailability. A Claude
+error result ends the turn once even when the SDK raises the same error
+afterward. A delayed Codex completion cannot close a later turn.
+
 ## 1.50.2 - Bound the Changes panel read without taking Git's optional index lock
 
 Refreshing Changes leaves the index available for commands such as `git add`.
