@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.50.5 - Report command and file outcomes from Claude and Codex
+
+The runners pass the engine's error flag and any known command exit code to Code.
+A file change that Codex refused or could not write is reported as an error too.
+A command that Codex could not start has no exit code: its -1 is not one.
+A Codex approval names the tool call it is about, so that a page can show the
+result on the card that was approved. The native replay log keeps the original
+event. Using the new fields requires a Web client that reads them. Older pages
+keep their existing labels.
+
 ## 1.50.4 - Show one provider retry warning per Code turn
 
 Claude and Codex show the first retry warning in each turn. Later attempts

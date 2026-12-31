@@ -1834,6 +1834,16 @@ mod tests_retomada {
         assert_eq!(r.log.len(), antes + 1);
     }
 
+    #[test]
+    fn replay_preserves_command_outcomes_verbatim() {
+        let mut r = Registro::novo(1, true, info("x"));
+        let ok = r#"{"type":"tool_result","id":"a","content":"Exit code 1","is_error":false}"#;
+        let failed = r#"{"type":"tool_result","id":"b","content":"","is_error":true,"exit_code":7}"#;
+        r.anotar_saida(ok);
+        r.anotar_saida(failed);
+        assert_eq!(r.depois_de(0), (vec![(1, ok.to_owned()), (2, failed.to_owned())], false));
+    }
+
     /// Past the cap the oldest lines go, and the page that asks from before them is told.
     #[test]
     fn log_cheio_perde_o_mais_velho_e_diz_que_perdeu() {

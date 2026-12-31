@@ -37,8 +37,8 @@
 //     {"type":"model","model","server"}
 //     {"type":"text","delta"}
 //     {"type":"tool_call","id","name","arguments"}
-//     {"type":"tool_result","id","name","bytes","content"}
-//     {"type":"gate_request","id","scope","policy","preview"}   (BLOCKS)
+//     {"type":"tool_result","id","name","bytes","content"} plus is_error and exit_code when known
+//     {"type":"gate_request","id","scope","policy","preview"}   (BLOCKS) plus tool_call_id when known
 //     {"type":"usage","tokens","cost","estimated"}
 //     {"type":"steer_applied","text"}                   the steer went into the turn in flight
 //     {"type":"steer_deferred","text"}                  it could not: the host decides (sends it next)
