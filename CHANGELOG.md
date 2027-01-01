@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.50.6 - Update zbus to 5.19.3, for an advisory about a deadlock this app could not hit
+
+`cargo deny` fails on any push since RustSec listed RUSTSEC-2026-0752 on
+31/12/2026. The deadlock stops a D-Bus service that registers, removes or looks
+up objects while it answers a call. On Linux the app offers one service, the
+single instance: it registers its only object at start, and its only method
+just calls the app back.
+
+Only `zbus` and `zbus_macros` move in the lock. The new version rewrites how a
+service keeps its objects, so the single instance was tried again with the real
+app: a second launch goes to the open window in 48 ms.
+
 ## 1.50.5 - Report command and file outcomes from Claude and Codex
 
 The runners pass the engine's error flag and any known command exit code to Code.
