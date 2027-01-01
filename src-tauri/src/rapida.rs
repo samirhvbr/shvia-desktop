@@ -374,8 +374,13 @@ mod tests {
         }
         let second_start = before(after(&lib, "tauri_plugin_single_instance::init("), "}));");
         assert!(
-            second_start.contains("tray::mostrar(app)"),
+            second_start.contains("tray::mostrar(&handle)"),
             "a second start no longer goes through `tray::mostrar`: with only the agent's window left, it brings nothing up"
         );
+        // Neither may touch a window from the D-Bus thread that brings it on Linux: the app froze
+        // when it was quitting at that moment (see the comment at `on_open_url`).
+        for (what, arrival) in [("a second start", second_start), ("a link", before(after(&lib, ".on_open_url("), "});"))] {
+            assert!(arrival.contains(".run_on_main_thread("), "{what} no longer goes to the main thread");
+        }
     }
 }
