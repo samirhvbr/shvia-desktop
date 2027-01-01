@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.50.9 - A Codex that closes as soon as it opens is reported, instead of ending without a word
+
+When the `codex` app-server was gone before the runner wrote its first line,
+the write failed with EPIPE, nothing listened for that, and the runner left
+with a stack trace in the log. The page learned only that the engine had ended,
+not why. With a `codex` that exits at once it happened 300 times out of 300.
+Now all 300 say "o app-server do Codex encerrou sem aviso (código 3)", and so
+do the model list and the plan usage. A `codex` that closes its input and stays is ended too, so
+nothing waits for its answer.
+
+It also made the CI fail now and then, in "an app-server that dies before
+answering `initialize`": 3 of 300 runs on a busy machine.
+
 ## 1.50.7 - A shvia:// link opens its window on Linux instead of freezing the app
 
 With the app open on Linux, a link that opens a window (`shvia://chat`,
