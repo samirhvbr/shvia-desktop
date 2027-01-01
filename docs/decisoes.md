@@ -2557,7 +2557,8 @@ is the system's own shortcut settings bound to `xdg-open shvia://rapida`. That i
 4. `xdg-open 'shvia://chat?q=resuma%20isto'` (Linux), `start shvia://chat?q=oi` (Windows),
    `open 'shvia://chat?q=oi'` (macOS) → a new window at the chat, the text in the composer, not
    sent. `shvia://configuracoes/github` → the GitHub settings pane. On Linux,
-   `scripts/medir-links.sh` does this by itself. Until 1.50.7 a link that opens a window froze the
+   `scripts/medir-links.sh` does this by itself, and checks that the quick window opens centered
+   (until 1.50.8 it did not, the first time). Until 1.50.7 a link that opens a window froze the
    app there: it arrives on the D-Bus thread, and restoring the window from that thread waited for
    the main one, which waited for it. So a link and a second start are served on the main thread.
 5. With "Fechar mantém rodando" off, open the quick window, then close the main window → the app

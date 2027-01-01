@@ -3,7 +3,7 @@
 # runs on a virtual display (Xvnc) inside a private D-Bus session and a throwaway HOME, so it
 # touches no ShvIA you have open. On Linux a link arrives on the D-Bus thread, and until 1.50.7
 # one that opens a window froze the whole app, which no unit test can see. Not part of CI (it
-# needs Xvnc and xdotool). NOT measured here: macOS, Windows, and what the chat does with the text.
+# needs Xvnc, xdotool and xwininfo). NOT measured here: macOS, Windows, and what the chat does with the text.
 #
 #   scripts/medir-links.sh            # uses src-tauri/target/debug/shvia-desktop
 #   BIN=/path/to/shvia-desktop TELA=:97 scripts/medir-links.sh
@@ -31,12 +31,17 @@ if [ "${1:-}" = inside ]; then
   start 2 'shvia://chat?q=resuma%20isto'
   start 3 'shvia://configuracoes/github'
   start 3 'shvia://rapida'
+  # Its first time on screen: until 1.50.8 the left edge was on the middle (x 800 of 1600).
+  quick=$(for w in $(xdotool search --onlyvisible --name '^ShvIA$'); do xwininfo -id "$w"; done |
+    awk '/Absolute upper-left X/ {x = $4} /Width:/ && $2 == 520 {print x}')
+  if [ "${quick:-0}" -ge 535 ] && [ "$quick" -le 545 ]; then echo "ok    the quick window is centered"
+  else echo "FAIL  the quick window is at x ${quick:-unknown}, 540 expected"; bad=1; fi
   start 3
   kill %1 2>/dev/null; sleep 1; kill -9 %1 2>/dev/null
   exit $bad
 fi
 
-for f in Xvnc xdotool dbus-run-session python3; do command -v "$f" >/dev/null || { echo "missing: $f" >&2; exit 2; }; done
+for f in Xvnc xdotool xwininfo dbus-run-session python3; do command -v "$f" >/dev/null || { echo "missing: $f" >&2; exit 2; }; done
 [ -x "$BIN" ] || { echo "no binary at $BIN (run cargo build in src-tauri)" >&2; exit 2; }
 [ -f "$RAIZ/dist/index.html" ] || { echo "no dist/ (npm run build): the app's local shell" >&2; exit 2; }
 [ -e "/tmp/.X11-unix/X${TELA#:}" ] && { echo "display $TELA is in use: pick another one (TELA=:98)" >&2; exit 2; }
