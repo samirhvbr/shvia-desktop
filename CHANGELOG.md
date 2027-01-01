@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.50.7 - A shvia:// link opens its window on Linux instead of freezing the app
+
+With the app open on Linux, a link that opens a window (`shvia://chat`,
+`shvia://configuracoes/<section>`) froze the whole app, and every later start
+hung too. It has been so since 1.26.2 at least.
+
+The link arrives on the D-Bus thread. There, restoring the new window's place
+held a lock while it asked the main thread for the window's size, and the main
+thread waited for that lock to announce the same window. Restoring and showing
+a window now always happen on the main thread. A second start that rebuilds
+the main window took the same path and is covered too. On macOS and Windows a
+clicked link already reaches the app on the main thread.
+
+Quitting while a link arrives could freeze the app as well: the main thread
+waited for D-Bus to release the instance's name, and the D-Bus thread waited
+for the main one to open the window. A link and a second start are now served
+on the main thread. Of 30 exits 30 to 59 ms after the link, 3 froze with the
+chat and 20 with the quick window. Now none does.
+
+`scripts/medir-links.sh` opens the real app and sends it every kind of link. In
+1.50.6 no window opens and nothing answers afterwards. Now each link opens its
+window where it was left, and the second start ends in about 70 ms.
+
 ## 1.50.6 - Update zbus to 5.19.3, for an advisory about a deadlock this app could not hit
 
 `cargo deny` fails on any push since RustSec listed RUSTSEC-2026-0752 on
