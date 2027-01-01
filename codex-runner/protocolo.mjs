@@ -173,18 +173,24 @@ export const PEDIDOS_QUE_BLOQUEIAM = new Set([
  *
  * The preview shapes (`command` | `diff`) are the ones the card already knows how
  * to draw, so no client change is needed to show a Codex gate.
+ *
+ * `tool_call_id` is the item the request is about: the id of the `tool_call` before it and of the
+ * `tool_result` after it. Those never carry the request's own number, so without this field a client
+ * cannot tell which card a result belongs to. It is absent when the server does not name the item.
  */
 export function pedidoParaGate(msg) {
   const { id, method, params } = msg || {};
   if (!PEDIDOS_QUE_BLOQUEIAM.has(method)) return null;
   const p = params || {};
   const why = String(p.reason ?? "");
+  const item = typeof p.itemId === "string" && p.itemId ? { tool_call_id: p.itemId } : {};
 
   if (method === "execCommandApproval" || method === "item/commandExecution/requestApproval") {
     const cmd = Array.isArray(p.command) ? p.command.join(" ") : String(p.command ?? "");
     return {
       type: "gate_request",
       id,
+      ...item,
       scope: "Bash",
       policy: "confirm",
       preview: { kind: "command", command: cmd, why },
@@ -200,6 +206,7 @@ export function pedidoParaGate(msg) {
   return {
     type: "gate_request",
     id,
+    ...item,
     scope: "Edit",
     policy: "confirm",
     preview: diff
@@ -264,9 +271,18 @@ export function traduzirNotificacao(msg, rateLimits) {
         return { type: "warn", message: String(item.message ?? "") };
       }
       if (item.type === "commandExecution" || item.type === "fileChange") {
+        const outcome = {};
+        // -1 is Codex's own mark for a command that never started, not a code.
+        if (item.type === "commandExecution" && Number.isSafeInteger(item.exitCode) && item.exitCode !== -1) {
+          outcome.exit_code = item.exitCode;
+          outcome.is_error = item.exitCode !== 0;
+        } else if (["completed", "failed", "declined"].includes(item.status)) {
+          outcome.is_error = item.status !== "completed";
+        }
         const content = String(item.aggregatedOutput ?? item.output ?? "");
         return {
           type: "tool_result",
+          ...outcome,
           id: String(item.id ?? ""),
           name: item.type === "commandExecution" ? "Bash" : "Edit",
           bytes: Buffer.byteLength(content, "utf8"),
