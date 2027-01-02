@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.50.11 - A search by the Claude engine's Grep leaves protected files out, or asks
+
+`Grep` was released at every level, Manual and Plan included, if its folder was
+inside the project. It goes into hidden files, and its filter reaches even what
+Git ignores, so it could bring a `.env` or a key to the model with no card.
+
+Now a filter that asks for protected files, like `.env*`, waits for the person.
+Any other search runs without them, and the model is told.
+
+Claude Code offers `Grep` by default only on Windows. On Linux and macOS the
+model searches with `grep` in the shell, and on Auto that still reaches a
+protected file that Git does not ignore. The runner's README says so now.
+
 ## 1.50.10 - When Codex asks to leave its sandbox, the person decides, also on Auto
 
 Codex asks only to run or write outside its sandbox, with the person's own

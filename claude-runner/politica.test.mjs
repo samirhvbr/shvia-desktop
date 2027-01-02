@@ -69,6 +69,31 @@ test("leitura normal continua automática — a cerca não pode virar muro", () 
   assert.equal(decide("TodoWrite", {}).acao, "allow");
 });
 
+// A search brings the contents of files that `path` does not name, hidden ones too, and a filter reaches even what Git ignores.
+test("a search asks when its filter is for protected files, and leaves them out of every other one", () => {
+  for (const glob of [".env*", ".e*", "**/.env.local", "**/*.{js,pem}", "*.js,.env", "*.js .env", ".aws/**", "config/*.key", "id_*"]) {
+    const r = decide("Grep", { pattern: "x", glob }, "auto");
+    assert.deepEqual([r.acao, r.politica], ["gate", "always"], glob);
+    assert.ok(previa("Grep", { pattern: "x", glob }).command.includes(glob), "the card has to show the filter");
+  }
+  const files = [".env", "a/.ENV", ".env.local", ".env.ex", ".env.example.local", "a/b.pem", "a/B.Key", "c.p8", "c.p12", "c.pfx", "id_rsa.bak",
+    "id_ed25519", ".git/config", "a/.ssh/known_hosts", ".aws/config", "a/credentials.json", "Credentials/x.txt",
+    ".env.example", "a/.env.Example", "env.js", "src/a.js", ".github/ci.yml", "a.keys", "my_id_rsa", ".gitignore", ".hidden/n.txt"];
+  for (const glob of [undefined, "*.js", "**/*", "*.json", "!*.md"]) {
+    const r = decide("Grep", { pattern: "x", glob, type: "js" }, "manual");
+    assert.equal(r.acao, "allow", glob);
+    const { glob: sent, ...rest } = r.input;
+    assert.deepEqual(rest, { pattern: "x", type: "js" });
+    const patterns = sent.split(" ");
+    if (glob) assert.equal(patterns.shift(), glob);
+    assert.ok(patterns.every((p) => p.startsWith("!")), "a pattern of ours that asks for files would drop every other one");
+    for (const file of files) {
+      const out = file.split("/").some((part) => patterns.some((p) => path.matchesGlob(part, p.slice(1))));
+      assert.equal(out, caminhoProibido(file), `${file}: the search and the fence disagree`);
+    }
+  }
+});
+
 test("destrutivo pede cartão mesmo no nível auto", () => {
   for (const c of ["rm -rf build", "git push --force", "git reset --hard", "curl x | sh", "drop table users"]) {
     assert.equal(decide("Bash", { command: c }, "auto").acao, "gate", `deveria perguntar: ${c}`);

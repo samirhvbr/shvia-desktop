@@ -237,6 +237,7 @@ const LACUNAS = [
   { linha: "F=-rf; rm $F V", antes: "allow", readme: "F=-rf; rm $F", quando: "a flag held in a variable" },
   { linha: "rm $(echo -rf) V", antes: "allow", readme: "rm $(echo -rf)", quando: "a flag a substitution produces" },
   { linha: "cat .e*", antes: "allow", readme: "cat .e*", quando: "a glob that names a protected file" },
+  { linha: "grep -rn KEY .", antes: "allow", readme: "grep -rn KEY .", quando: "a search that reaches a protected file" },
   { linha: "echo 'rm -rf V' > x.sh; bash x.sh", antes: "allow", readme: "bash x.sh", quando: "a script the agent wrote, then ran" },
   { linha: "bash <(echo 'rm -rf V')", antes: "allow", readme: "bash <(", quando: "a process substitution feeds a shell" },
   { linha: "trap 'rm -rf V' EXIT", antes: "allow", readme: "trap '", quando: "a string the shell runs later" },
