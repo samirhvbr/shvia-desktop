@@ -12,11 +12,11 @@ import { spawnSync } from "node:child_process";
  * could not come, and the page sat on "working" forever. Each case runs with a 5 s timeout, so a
  * hang is a FAILURE here, not a skip. The fake app-server follows `catalogue.test.mjs`.
  */
-function rodar(corpoDoFalso, args, input) {
+function rodar(corpoDoFalso, args, input, interpreter = process.execPath) {
   const dir = mkdtempSync(join(tmpdir(), "shvia-ciclo-"));
   try {
     const fake = join(dir, "codex");
-    writeFileSync(fake, `#!${process.execPath}\n${corpoDoFalso}\n`, { mode: 0o755 });
+    writeFileSync(fake, `#!${interpreter}\n${corpoDoFalso}\n`, { mode: 0o755 });
     return spawnSync(process.execPath, [new URL("./codex-runner.mjs", import.meta.url).pathname, ...args, "--cwd", dir], {
       env: { ...process.env, SHVIA_CODEX_BIN: fake }, input, encoding: "utf8", timeout: 5000,
     });
@@ -34,6 +34,24 @@ test("an app-server that dies before answering `initialize` ends the runner with
   assert.equal(run.error, undefined, "the runner hung waiting for an answer from a dead process");
   assert.equal(run.status, 1);
   assert.ok(erros(run).some((e) => /encerrou/.test(e.message)), run.stdout);
+});
+
+// A shell is gone before the runner writes `initialize`; Node, above, usually is not. The write then
+// failed with EPIPE and the runner left without a word.
+test("an app-server already gone when `initialize` is written is reported too", () => {
+  for (const args of [[], ["--modelos"], ["--uso"]]) {
+    const run = rodar("exit 3", args, undefined, "/bin/sh");
+    assert.equal(run.status, 1);
+    assert.match(run.stdout, /encerrou sem aviso \(código 3\)/, `${args}: ${run.stderr}`);
+  }
+});
+
+// One that closes its stdin and stays must not leave the runner waiting for an answer.
+test("an app-server that closes its stdin and stays ends the runner with an error", () => {
+  const run = rodar("exec 0<&-; exec sleep 30", [], undefined, "/bin/sh");
+  assert.equal(run.error, undefined, "the runner hung waiting for an answer");
+  assert.equal(run.status, 1);
+  assert.match(run.stdout, /encerrou sem aviso/);
 });
 
 // In `--modelos` the failure is the `erro` line — the only error line the desktop reads in that mode

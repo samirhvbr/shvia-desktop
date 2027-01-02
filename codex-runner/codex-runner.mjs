@@ -221,6 +221,11 @@ child.on("error", (e) => {
   process.exit(1);
 });
 
+// Writing to an app-server that is already gone raises `error` on its stdin, before or after `exit`.
+// Without a listener that ended the runner with nothing said to the page. `exit` is what reports the
+// death; the kill is for one that closed its stdin and stayed.
+child.stdin.on("error", () => child.kill());
+
 // The app-server logs to stderr. It is diagnostics, not protocol — forwarding it
 // as `warn` would put Rust log lines in the user's timeline.
 child.stderr.on("data", (d) => process.stderr.write(d));
