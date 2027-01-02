@@ -35,7 +35,7 @@
 //! The way there is the system's own shortcut settings, bound to `xdg-open shvia://rapida`
 //! (`esquema.rs`), and the tray says that instead of pretending.
 
-use tauri::{AppHandle, Manager, PhysicalPosition, WebviewUrl, WebviewWindow};
+use tauri::{AppHandle, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 /// The quick window's label. Every place that counts or picks "the app's windows" leaves it out
@@ -190,6 +190,13 @@ pub fn posicao(tela_pos: (i32, i32), tela_tam: (u32, u32), janela: (u32, u32)) -
     (x as i32, y as i32)
 }
 
+/// The size to center with. GTK learns the frame when the window is first shown: until then the
+/// outer size is 0 x 0, and the window opened with its left edge on the middle of the screen. The
+/// inner size is right from the start.
+fn size_to_place(outer: PhysicalSize<u32>, inner: PhysicalSize<u32>) -> (u32, u32) {
+    (outer.width.max(inner.width), outer.height.max(inner.height))
+}
+
 /// Toggles the quick window. The shortcut, `shvia://rapida` and the tray all come here.
 pub fn alternar(app: &AppHandle) {
     let janela = app.get_webview_window(JANELA);
@@ -232,12 +239,12 @@ fn mostrar(app: &AppHandle, w: &WebviewWindow) {
         .and_then(|p| app.monitor_from_point(p.x, p.y).ok().flatten())
         .or_else(|| w.current_monitor().ok().flatten())
         .or_else(|| app.primary_monitor().ok().flatten());
-    if let (Some(m), Ok(tam)) = (tela, w.outer_size()) {
+    if let (Some(m), Ok(outer), Ok(inner)) = (tela, w.outer_size(), w.inner_size()) {
         let area = m.work_area();
         let (x, y) = posicao(
             (area.position.x, area.position.y),
             (area.size.width, area.size.height),
-            (tam.width, tam.height),
+            size_to_place(outer, inner),
         );
         let _ = w.set_position(PhysicalPosition::new(x, y));
     }
@@ -286,6 +293,13 @@ mod tests {
     fn it_sits_centered_with_its_top_at_22_percent() {
         assert_eq!(posicao((0, 0), (1920, 1080), (520, 680)), (700, 237));
         assert_eq!(posicao((0, 0), (1366, 768), (520, 680)), (423, 88), "pulled up, bottom on screen");
+    }
+
+    #[test]
+    fn it_is_centered_before_the_frame_is_known_too() {
+        let inner = PhysicalSize::new(520, 680);
+        assert_eq!(size_to_place(PhysicalSize::new(0, 0), inner), (520, 680), "Linux, never shown");
+        assert_eq!(size_to_place(PhysicalSize::new(522, 717), inner), (522, 717), "with its frame");
     }
 
     #[test]
