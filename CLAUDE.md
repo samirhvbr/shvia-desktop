@@ -111,8 +111,8 @@ Format: `X.Y.Z - description in English (US)`, the same sentence as the `CHANGEL
   requirements.
 - **The Pentest engine is a Python program built in another repository.** It is the SHVIA fork of
   Strix, frozen with PyInstaller by that repository's `pentest-binaries.yml` and published on its
-  Release as `pentest-<triple>`. This repository holds no Python source, and no `pip` step belongs
-  in the normal Tauri build. The product calls it Pentest everywhere a person or this repository's
+  Release as `pentest-<triple>`. This repository holds none of its source, and no `pip` step belongs
+  in the normal Tauri build; `scripts/pentest_samples.py` runs inside a checkout of the engine, to renew what the tests read. The product calls it Pentest everywhere a person or this repository's
   code reads it; the only `strix` names left are the engine's own file format (`strix_runs/`,
   `strix_version`), named once in `code_bridge/pentest.rs`.
 - **The model key of a Pentest account grant is the one secret this app fetches for a run**

@@ -179,6 +179,21 @@ repos/samirhvbr/strix/releases/tags/<tag> --jq '.assets[] | "\(.name) \(.size)"'
 `pentest-engine.json` with the new version, and raise the floor in `stage-pentest.mjs` and `compatibility.rs` together only if
 the Desktop needs something the older engine lacks.
 
+**Then renew the samples (1.50.13).** The Desktop reads the engine's answers strictly, and its tests do it over samples of the
+real thing (`src-tauri/src/code_bridge/pentest/*-v1-fixture.json`). They stayed those of 1.2.21 to 1.2.49 while the pin went to
+1.2.60, so the tests said nothing about the engine that shipped. `pentest-samples.json` now names the engine that wrote them, and
+`npm run prova:pentest` fails when it is not the pinned one, or when a sample was edited by hand. To renew, from a checkout of
+the fork at the new tag, after `npm run pentest:stage` here:
+
+```bash
+uv sync
+uv run pytest -q -p tests.conftest -p no:cacheprovider <this repository>/scripts/pentest_samples.py
+```
+
+The runs are synthetic, and the pinned binary itself prints the answers about a run directory. The one about a live run comes
+from the checkout's own control socket, since no command prints it. Run `cargo test` after it: that is where a changed contract
+shows.
+
 **Which platforms the pin carries.** The ones this Desktop is published for: the Mac engine is Apple Silicon only (the app itself is universal since 1.44.2, but no Intel Mac engine is
 built) and the Linux packages are x86_64 only, so the pin lists `aarch64-apple-darwin` and `x86_64-unknown-linux-gnu`, and
 `npm run prova:pentest` and the Rust test `the_pin_offers_a_file_for_each_platform_and_refuses_a_malformed_one` refuse a pin
