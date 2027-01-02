@@ -60,6 +60,41 @@ function proibido(alvo) {
 }
 
 /**
+ * The same list as `proibido`, as the patterns that leave those files out of a `Grep` (1.50.11). Ripgrep has no case-blind form
+ * of this option, so each letter goes in both cases. `.env.example` has to be walked around: naming it as wanted would make
+ * ripgrep drop every other file.
+ */
+const LEFT_OUT = (() => {
+  const names = [".git", ".ssh", ".aws", ".env", "*.pem", "*.key", "*.p8", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*", "*credentials*",
+    ".env.example?*"];
+  [..."example"].forEach((letter, i) => {
+    const start = ".env." + "example".slice(0, i);
+    names.push(start, `${start}[!${letter}]*`);
+  });
+  const anyCase = (name) => name.replace(/\[!([a-z])\]|[a-z]/g, (m, not) => (not ? `[!${not}${not.toUpperCase()}]` : `[${m}${m.toUpperCase()}]`));
+  return names.map((name) => "!" + anyCase(name));
+})();
+
+/** File names a wide filter also takes, and the protected ones that a filter for them takes. */
+const ORDINARY = ["a", ".a", "a.b", "a.json", "a.env.js"];
+const PROTECTED = [".env", ".env.local", ".env.production", "a.pem", "a.key", "a.p8", "a.p12", "a.pfx", "id_rsa", "id_ed25519", "credentials", "credentials.json"];
+
+/** Does one pattern of a `Grep` filter (`glob`) ask for protected files? `.env*` and `*.{pem,key}` do; `*.json` and `**` do not. */
+function asksForProtected(pattern) {
+  const braces = /\{([^{}]*)\}/.exec(pattern);
+  if (braces) return braces[1].split(",").some((option) => asksForProtected(pattern.replace(braces[0], () => option)));
+  if (pattern.startsWith("!")) return false;
+  if (caminhoProibido(pattern)) return true;
+  const name = pattern.split("/").pop().toLowerCase().replace(/[.+^$()|\\]/g, "\\$&").replace(/\*+/g, ".*").replace(/\?/g, ".").replace(/\[!/g, "[^");
+  try {
+    const takes = (file) => new RegExp(`^${name}$`).test(file);
+    return PROTECTED.some(takes) && !ORDINARY.some(takes);
+  } catch {
+    return false; // not a pattern ripgrep takes either; the exclusion applies anyway
+  }
+}
+
+/**
  * `~` and `~/…` expanded to the home directory — the way the SDK's CLI does it.
  *
  * 🔴 Until 1.6.13 the fence did not, and the CLI does: `path.resolve(projectDir, "~/.ssh")` is
@@ -1314,7 +1349,7 @@ export const PATH_ARG = {
 /**
  * O veredito, em uma função pura — é ela que o teste exercita e o runner obedece.
  *
- * Devolve `{ acao: "allow"|"gate", motivo, politica? }`. Nunca `deny`: o que esta política não
+ * Devolve `{ acao: "allow"|"gate", motivo, politica?, input? }` (`input`: what runs instead of what was asked). Nunca `deny`: o que esta política não
  * libera vira **cartão**, não recusa — quem nega é o dev, olhando o preview.
  *
  * ## `politica`: which card, and why it is part of the verdict (1.6.12)
@@ -1342,6 +1377,7 @@ export function decidir({ projectDir, toolName, toolInput = {}, nivel = "manual"
     if (cerca.fora) {
       return { acao: "gate", motivo: `leitura fora da pasta do projeto (${cerca.alvo})`, politica: cerca.politicaFora };
     }
+    if (toolName === "Grep") return judgeSearch(toolInput);
     return { acao: "allow", motivo: "leitura (auto)" };
   }
   if (toolName === "WebFetch" || toolName === "WebSearch") {
@@ -1381,6 +1417,21 @@ export function decidir({ projectDir, toolName, toolInput = {}, nivel = "manual"
     return { acao: "allow", motivo: 'liberado pelo nível "auto"' };
   }
   return { acao: "gate", motivo: "", politica: "confirm" };
+}
+
+/**
+ * A `Grep` inside the project (1.50.11). The fence reads `path`, and a search brings the contents of files it does not name: it goes
+ * into hidden ones, and a filter reaches even those that Git ignores (measured, SDK 0.3.358). A filter that asks for protected
+ * files gets a card; any other search runs with them left out (`input`), and the model is told.
+ */
+function judgeSearch(toolInput) {
+  const filter = typeof toolInput.glob === "string" ? toolInput.glob.trim() : "";
+  // Split as the SDK does: at spaces, and at commas outside braces.
+  const patterns = filter.split(/\s+/).flatMap((p) => (/\{.*\}/.test(p) ? [p] : p.split(",")));
+  if (patterns.some(asksForProtected)) {
+    return { acao: "gate", motivo: `busca em arquivo protegido (${filter})`, politica: "always" };
+  }
+  return { acao: "allow", motivo: "leitura (auto)", input: { ...toolInput, glob: [filter, ...LEFT_OUT].filter(Boolean).join(" ") } };
 }
 
 /**
@@ -1495,10 +1546,12 @@ export function previa(toolName, input) {
       why: String(inp.description ?? ""),
     };
   }
-  if (PATH_ARG[toolName] && inp[PATH_ARG[toolName]]) {
+  // A search shows its filter too: it may be what asks for the protected file.
+  const target = [inp[PATH_ARG[toolName]], toolName === "Grep" && inp.glob].filter(Boolean).join(" ");
+  if (target) {
     return {
       kind: "command",
-      command: `${toolName} ${String(inp[PATH_ARG[toolName]])}`,
+      command: `${toolName} ${target}`,
       why: JSON.stringify(inp),
     };
   }

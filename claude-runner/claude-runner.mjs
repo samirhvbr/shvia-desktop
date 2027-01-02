@@ -266,8 +266,8 @@ async function stopHook(input) {
 
 // The gate preview is `previa` in politica.mjs: it lives beside the verdict it must agree with.
 
-function allowDecision(reason) {
-  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason } };
+function allowDecision(reason, updatedInput) {
+  return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", permissionDecisionReason: reason, ...(updatedInput ? { updatedInput } : {}) } };
 }
 function denyDecision(reason) {
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
@@ -312,7 +312,7 @@ async function julgarChamada(input) {
   // projeto" — descrevia uma cerca que **não existia**: `Read` de caminho absoluto e
   // `WebFetch` de qualquer URL eram automáticos, e os dois juntos são a cadeia de
   // exfiltração inteira (F-13). Agora a frase é verdade, e tem teste.
-  const { acao, motivo, politica } = decidirSeguro({
+  const { acao, motivo, politica, input: search } = decidirSeguro({
     projectDir: PROJECT_DIR,
     toolName,
     toolInput,
@@ -320,11 +320,19 @@ async function julgarChamada(input) {
     leitura: LEITURA,
     edicao: EDICAO,
   });
+  if (search) {
+    const decision = allowDecision(motivo, search);
+    decision.hookSpecificOutput.additionalContext = SEARCH_NOTE;
+    return decision;
+  }
   if (acao === "allow") {
     return allowDecision(motivo);
   }
   return gate(id, toolName, toolInput, motivo, politica);
 }
+
+// What the model is told when a search ran without the protected files, so that "no matches" is not taken for the whole project.
+const SEARCH_NOTE = "Protected files (.env, keys, credentials, .git) were left out of this search. To search one, name it in `path`: the person is asked.";
 
 // The calls that the person approved in a card, by tool_use_id.
 const aprovadas = new Set();

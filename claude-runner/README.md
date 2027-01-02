@@ -147,6 +147,12 @@ does is decided by `decidir()` in [`politica.mjs`](politica.mjs):
   read to the end (substitutions nested more than 16 deep, scripts in scripts more than 4 deep)
   asks as `always` too, and so does an error of the policy itself (`decidirSeguro()`, 1.42.6); if
   the hook fails even so, it denies the call instead of throwing.
+- **Every level, a search with `Grep` (1.50.11):** the search goes into hidden files, and its filter (`glob`) reaches even
+  those that Git ignores, so a `path` inside the project said nothing about what it would bring. A filter for protected files
+  (`.env*`, `**/*.{pem,key}`) asks with an `always` card. Any other search runs with the protected files left out, and the
+  model is told so, which is how it learns that "no matches" is not about them. Measured with SDK 0.3.358, where the tool
+  exists by default only on Windows: on Linux and macOS the model searches with `grep` in the shell, and that is not covered
+  (see "What `auto` does not cover").
 - **Every level, the file-writing tools (1.36.6):** a write by `Write`, `Edit`, `MultiEdit` or
   `NotebookEdit` goes through the same fence as a read before any level releases it. A protected
   path, an agent instruction file (`ANNA.md`, `AGENTS.md`, `CLAUDE.md`, `CLAUDE.local.md`, as in
@@ -202,6 +208,9 @@ this list is edited in the same commit.
   `echo PWNED > CLAUDE.md` and `echo x >> ~/.bashrc` run with no card at `auto`, where `Write` of
   the same files asks. 1.36.6 said that no level writes an instruction file or a path outside the
   project unasked; that is true of the tools and was never true of the shell.
+- **A search in the shell brings files it does not name.** `grep -rn KEY .` goes into hidden files, so it prints the lines of
+  a `.env`, a key or a credentials file that Git does not ignore. One that Git ignores is skipped, unless the line names it
+  through a glob (`rg -g '.e*' KEY`). Measured in Claude's own shell (SDK 0.3.358, Linux).
 - **A word that is decided when the line runs:** a flag held in a variable (`F=-rf; rm $F V`), or
   made by a substitution (`rm $(echo -rf) V`); a glob that names a protected file (`cat .e*`,
   `cat .en?`, `cat .*` read `.env`). `rm -$X V` and `rm -r$(echo f) V` ask. The same behind a
