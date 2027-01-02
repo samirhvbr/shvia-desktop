@@ -167,9 +167,27 @@ export const PEDIDOS_QUE_BLOQUEIAM = new Set([
 ]);
 
 /**
+ * The files of a `fileChange` item (`changes`), as Codex wrote them. A move names both ends: the
+ * destination may be outside the project.
+ */
+export function filesOfChange(changes) {
+  if (!Array.isArray(changes)) return [];
+  return changes.filter((c) => typeof c?.path === "string" && c.path)
+    .map((c) => (typeof c.kind?.move_path === "string" && c.kind.move_path ? `${c.path} → ${c.kind.move_path}` : c.path));
+}
+
+/** The runner does not know the page's language, so the sentence comes in both. */
+const FILES_NOT_NAMED = "O Codex não informou os arquivos. / Codex did not name the files.";
+
+/**
  * Turn a blocking server request into the `gate_request` the Code-mode card
- * renders. `id` is the JSON-RPC id — the same value the answer has to carry, and
- * the same value the host echoes back in `{"id","decision"}`.
+ * renders. `id` is the JSON-RPC id AS TEXT (1.50.10): the app records an open card only under a text
+ * id, and Codex numbers its requests from 0, so its cards were never among the open ones. The host
+ * echoes the text back in `{"id","decision"}`, and the runner answers Codex with the original id.
+ *
+ * `policy` is always `always` (1.50.10). Codex asks only to leave its sandbox, so what is approved
+ * runs with the person's own permissions. With `confirm`, the page's Auto level, "Always allow" and
+ * "trust this project" answered that on their own.
  *
  * The preview shapes (`command` | `diff`) are the ones the card already knows how
  * to draw, so no client change is needed to show a Codex gate.
@@ -177,41 +195,41 @@ export const PEDIDOS_QUE_BLOQUEIAM = new Set([
  * `tool_call_id` is the item the request is about: the id of the `tool_call` before it and of the
  * `tool_result` after it. Those never carry the request's own number, so without this field a client
  * cannot tell which card a result belongs to. It is absent when the server does not name the item.
+ *
+ * `files` is what the item said it changes (`filesOfChange`): the v2 request names only the item.
  */
-export function pedidoParaGate(msg) {
+export function pedidoParaGate(msg, files = []) {
   const { id, method, params } = msg || {};
   if (!PEDIDOS_QUE_BLOQUEIAM.has(method)) return null;
   const p = params || {};
   const why = String(p.reason ?? "");
   const item = typeof p.itemId === "string" && p.itemId ? { tool_call_id: p.itemId } : {};
+  const card = { type: "gate_request", id: String(id), ...item, policy: "always" };
 
   if (method === "execCommandApproval" || method === "item/commandExecution/requestApproval") {
     const cmd = Array.isArray(p.command) ? p.command.join(" ") : String(p.command ?? "");
-    return {
-      type: "gate_request",
-      id,
-      ...item,
-      scope: "Bash",
-      policy: "confirm",
-      preview: { kind: "command", command: cmd, why },
-    };
+    return { ...card, scope: "Bash", preview: { kind: "command", command: cmd, why } };
   }
   // File change. The v1 `applyPatchApproval` carries the patch itself; the v2
   // request does NOT (its params are threadId/turnId/itemId/grantRoot/reason) —
-  // the diff arrived earlier as `item/fileChange/*` notifications. Inventing a
+  // the change arrived earlier, in the `fileChange` item. Inventing a
   // diff here would be worse than saying which file: a card that shows a patch
   // the agent did not propose is a lie with a diff attached.
   const path = String(p.grantRoot ?? p.path ?? "");
   const diff = typeof p.patch === "string" ? p.patch : "";
+  if (diff) return { ...card, scope: "Edit", preview: { kind: "diff", path, diff } };
+  const named = files.length ? files
+    : filesOfChange(Object.entries(p.fileChanges ?? {}).map(([file, kind]) => ({ path: file, kind })));
+  // The files go in `why`, not in `command`: the page reads `command` as a command line, and a file
+  // name must not be taken for one.
   return {
-    type: "gate_request",
-    id,
-    ...item,
+    ...card,
     scope: "Edit",
-    policy: "confirm",
-    preview: diff
-      ? { kind: "diff", path, diff }
-      : { kind: "command", command: `apply file changes${path ? " in " + path : ""}`, why },
+    preview: {
+      kind: "command",
+      command: `apply file changes${path ? " in " + path : ""}`,
+      why: [named.join(", ") || FILES_NOT_NAMED, why].filter(Boolean).join(" · "),
+    },
   };
 }
 

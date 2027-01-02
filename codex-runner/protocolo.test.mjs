@@ -8,6 +8,7 @@ import {
   PEDIDOS_QUE_BLOQUEIAM,
   decisaoParaResposta,
   ehDecisao,
+  filesOfChange,
   lerSandboxExterno,
   pedidoParaGate,
   POLITICA,
@@ -64,7 +65,7 @@ test("pedido de comando vira cartão com o comando à vista", () => {
     params: { command: ["rm", "-rf", "build"], reason: "limpar artefatos" },
   });
   assert.equal(g.type, "gate_request");
-  assert.equal(g.id, 7);
+  assert.equal(g.id, "7");
   assert.equal(g.scope, "Bash");
   assert.equal(g.preview.kind, "command");
   assert.equal(g.preview.command, "rm -rf build");
@@ -89,11 +90,35 @@ test("a card names the tool call it is about, and only when the server does", ()
   for (const method of ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"]) {
     const gate = card(method, { itemId: "call_7", reason: "x" });
     const call = traduzirNotificacao({ method: "item/started", params: { item: { id: "call_7", type: "commandExecution" } } });
-    // The card keeps the number the answer has to carry. The item is a second field, equal to the call and the result.
-    assert.equal(gate.id, 0);
+    // The item is a second field, equal to the call and the result.
     assert.equal(gate.tool_call_id, call.id);
     for (const itemId of [undefined, null, "", 7]) assert.equal("tool_call_id" in card(method, { itemId }), false);
   }
+});
+
+test("every Codex request asks the person, under a text id", () => {
+  assert.equal(PEDIDOS_QUE_BLOQUEIAM.size, 4);
+  for (const method of PEDIDOS_QUE_BLOQUEIAM) {
+    const gate = pedidoParaGate({ id: 0, method, params: { command: "npm install" } });
+    assert.equal(gate.policy, "always", `${method}: the page's Auto level would approve it alone`);
+    assert.equal(gate.id, "0", `${method}: the app records an open card only under a text id`);
+  }
+});
+
+test("a file change card names the files the item brought, or says Codex did not", () => {
+  const card = (method, params, files) => pedidoParaGate({ id: 0, method, params }, files).preview;
+  const v2 = "item/fileChange/requestApproval";
+  const files = filesOfChange([
+    { path: "src/a.js", kind: { type: "add" }, diff: "x" },
+    { path: "b.js", kind: { type: "update", move_path: "/etc/b.js" }, diff: "" },
+  ]);
+  assert.deepEqual(files, ["src/a.js", "b.js → /etc/b.js"]);
+  assert.deepEqual(card(v2, { itemId: "c", reason: "outside" }, files),
+    { kind: "command", command: "apply file changes", why: "src/a.js, b.js → /etc/b.js · outside" });
+  assert.match(card(v2, { itemId: "c" }).why, /não informou os arquivos/);
+  assert.match(card(v2, { itemId: "c" }, filesOfChange(undefined)).why, /did not name the files/);
+  // The v1 request names them itself.
+  assert.equal(card("applyPatchApproval", { fileChanges: { "c.js": { type: "delete", content: "" } } }).why, "c.js");
 });
 
 test("método que não bloqueia não vira cartão", () => {

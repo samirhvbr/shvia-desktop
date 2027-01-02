@@ -89,6 +89,22 @@ next turn gets back the sandbox `thread/start` reported (`sandboxDoTurno` in
 why it exists here. Proof: `plano.test.mjs`, against a fake app-server that records every
 `turn/start`.
 
+### What a card asks, and who answers it (1.8.5)
+
+A Codex request is always to leave the sandbox, so what is approved runs with the person's own permissions. The runner
+therefore sends every one of the four requests with `policy: "always"`, and the page asks the person. Until 1.8.5 it sent
+`confirm`, and the page's Auto level, "Always allow" and "trust this project" approved on their own whatever did not look
+dangerous in the text, like an `npm install`. They no longer apply to these cards, as they never did to the `always`
+cards of the Claude engine. The phone can refuse one, not approve it. The page decides **Full** before it reads the
+policy, so Full asks nothing new.
+
+- **The id is text.** Codex numbers its requests from 0, and the desktop records an open card only under a text id: with
+  a number, the session read "working" while Codex waited, and the card was not among those given back after a reload. The
+  runner answers Codex with the original number. Test: `ciclo.test.mjs`.
+- **A file change names its files.** The request carries only the item's id, so the runner keeps the paths of the
+  `fileChange` item that came before it, and puts them on the card. Without them the card says that Codex did not name
+  the files. The patch itself is not shown.
+
 ### Against `claude-runner`'s Auto, honestly
 
 Read from `decidir()` in `claude-runner/politica.mjs`, not from memory (the line numbers this

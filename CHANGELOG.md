@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.50.10 - When Codex asks to leave its sandbox, the person decides, also on Auto
+
+Codex asks only to run or write outside its sandbox, with the person's own
+permissions. The runner sent those requests as ordinary ones, so on Auto, the
+default level, the page approved by itself whatever did not look dangerous in
+the text, like an `npm install`. "Always allow" and "trust this project" did
+the same. Now each request waits for the person. Full is as it was.
+
+Such a card can be refused from the phone, but approved only on the computer,
+like the ones the Claude engine marks the same way.
+
+The card also had a number for an id, and the app keeps only text ones. A
+session waiting for the person was shown as working, and its card was not given
+back after a reload. The id is text now, and Codex still gets its own number.
+
+A file change did not say which files. The card now lists them, or says that
+Codex did not.
+
 ## 1.50.9 - A Codex that closes as soon as it opens is reported, instead of ending without a word
 
 When the `codex` app-server was gone before the runner wrote its first line,
