@@ -1834,6 +1834,28 @@ mod tests_retomada {
         assert_eq!(r.log.len(), antes + 1);
     }
 
+    /// Codex numbers its requests from 0, and only a text id is recorded: this is the line its runner sends
+    /// (`codex-runner/ciclo.test.mjs` holds the other end).
+    #[test]
+    fn the_first_codex_card_waits_and_comes_back_after_a_reload() {
+        let sc = Sidecars::default();
+        let key = chave("win", "p1");
+        let card = r#"{"type":"gate_request","id":"0","tool_call_id":"call_1","policy":"always","scope":"Bash","preview":{"kind":"command","command":"npm install","why":""}}"#;
+        let mut r = Registro::novo(1, true, info("x"));
+        r.anotar_entrada(r#"{"type":"user","text":"go"}"#);
+        r.anotar_saida(card);
+        sc.regs.lock().unwrap().insert(key.clone(), r);
+        let status = || sc.session_summaries("win").unwrap()["sessions"][0]["status"].clone();
+        assert_eq!(status(), "waiting");
+
+        assert_eq!(sc.soltar_janela("win"), 1);
+        let open = sc.listar("win")[0]["abertos"].clone();
+        assert_eq!(open, serde_json::json!([serde_json::from_str::<serde_json::Value>(card).unwrap()]));
+
+        sc.regs.lock().unwrap().get_mut(&key).unwrap().anotar_entrada(r#"{"id":"0","decision":"approve"}"#);
+        assert_eq!(status(), "running");
+    }
+
     #[test]
     fn replay_preserves_command_outcomes_verbatim() {
         let mut r = Registro::novo(1, true, info("x"));

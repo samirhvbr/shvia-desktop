@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createInterface } from "node:readline";
 
 /**
  * The app-server dying on its own must end the runner (1.6.17).
@@ -150,4 +151,50 @@ require("node:readline").createInterface({input:process.stdin}).on("line", line 
     ["retry 1", "provider_retry"], ["retry2 1", "provider_retry"],
   ]);
   assert.equal(events.filter(e => e.type === "turn_done").length, 7);
+});
+
+// Codex numbers its requests from 0 and waits for that same number. The card travels to the host as text.
+test("the first request reaches the host under a text id, and Codex gets its own number back", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "shvia-gate-"));
+  const fake = join(dir, "codex");
+  writeFileSync(fake, `#!${process.execPath}
+const out = (o) => console.log(JSON.stringify(o));
+require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+  const q = JSON.parse(line);
+  if (q.method === "initialize") return out({ id: q.id, result: {} });
+  if (q.method === "command/exec") return out({ id: q.id, result: {
+    exitCode: JSON.stringify(q.params.command).includes("shvia-sandbox-controle") ? 0 : 2 } });
+  if (q.method === "thread/start") return out({ id: q.id, result: { thread: { id: "t1" } } });
+  if (q.method === "turn/start") {
+    out({ id: q.id, result: { turn: { id: "u1" } } });
+    out({ method: "item/started", params: { threadId: "t1", turnId: "u1", item: {
+      type: "fileChange", id: "call_1", status: "inProgress", changes: [{ path: "/srv/a.conf", kind: { type: "add" }, diff: "" }] } } });
+    return out({ id: 0, method: "item/fileChange/requestApproval", params: { threadId: "t1", turnId: "u1", itemId: "call_1" } });
+  }
+  if (q.result?.decision) {
+    out({ method: "item/agentMessage/delta", params: { delta: JSON.stringify([q.id, q.result.decision]) } });
+    out({ method: "turn/completed", params: { threadId: "t1", turn: { id: "u1", status: "completed" } } });
+  }
+});
+`, { mode: 0o755 });
+  const run = spawn(process.execPath, [new URL("./codex-runner.mjs", import.meta.url).pathname, "--cwd", dir], {
+    env: { ...process.env, SHVIA_CODEX_BIN: fake }, stdio: ["pipe", "pipe", "ignore"], timeout: 8000,
+  });
+  try {
+    const events = [];
+    run.stdin.write('{"type":"user","text":"go"}\n');
+    for await (const line of createInterface({ input: run.stdout })) {
+      const event = JSON.parse(line);
+      events.push(event);
+      if (event.type === "gate_request") run.stdin.end(JSON.stringify({ id: event.id, decision: "approve" }) + "\n");
+    }
+    assert.deepEqual(events.filter((e) => e.type === "gate_request"), [{
+      type: "gate_request", id: "0", tool_call_id: "call_1", policy: "always", scope: "Edit",
+      preview: { kind: "command", command: "apply file changes", why: "/srv/a.conf" },
+    }]);
+    assert.deepEqual(events.filter((e) => e.type === "text").map((e) => e.delta), ['[0,"accept"]']);
+  } finally {
+    run.kill();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

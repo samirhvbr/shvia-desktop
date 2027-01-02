@@ -60,6 +60,7 @@ import {
   PEDIDOS_QUE_BLOQUEIAM,
   decisaoParaResposta,
   ehDecisao,
+  filesOfChange,
   lerSandboxExterno,
   MOTIVO_SEM_PLANO_EXTERNO,
   pedidoParaGate,
@@ -266,9 +267,11 @@ function responder(id, result) {
 }
 
 // ------------------------------------------------------------- pending gates
-// JSON-RPC id of a blocking request → the function that answers it. Same shape as
+// JSON-RPC id of a blocking request, as text → the function that answers it. Same shape as
 // the Claude runner's `pendingGates`, so the host side of the contract is identical.
 const gatesPendentes = new Map();
+// `fileChange` item in progress → the files it named. The approval request carries only the item's id.
+const filesByItem = new Map();
 
 // ------------------------------------------------------------------ the turn
 let threadId = null;
@@ -437,7 +440,7 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
 
   // 2. a request FROM the server that blocks until we answer — the gate
   if (msg.id !== undefined && PEDIDOS_QUE_BLOQUEIAM.has(msg.method)) {
-    const cartao = pedidoParaGate(msg);
+    const cartao = pedidoParaGate(msg, filesByItem.get(msg.params?.itemId));
     if (!cartao) { responder(msg.id, decisaoParaResposta(msg.method, "reject")); return; }
     emit(cartao);
     const decisao = await new Promise((resolve) => gatesPendentes.set(String(msg.id), resolve));
@@ -450,6 +453,11 @@ readline.createInterface({ input: child.stdout }).on("line", async (linha) => {
   if (msg.id !== undefined && msg.method) { responder(msg.id, {}); return; }
 
   // 4. a notification
+  const item = msg.params?.item;
+  if (item?.type === "fileChange") {
+    if (msg.method === "item/started") filesByItem.set(item.id, filesOfChange(item.changes));
+    else if (msg.method === "item/completed") filesByItem.delete(item.id);
+  }
   // The app-server sends the reason separately from the error. Keep only
   // the latest update in this attempt. A retry needs evidence of its own.
   if (msg.method === "account/rateLimits/updated") {
