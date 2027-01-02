@@ -1,5 +1,10 @@
 # Implemented features — ShvIA Desktop
 
+Since **1.54.0**, on macOS, what the Claude engine runs at Auto with no card runs in a sandbox when it is code of the project
+(a test, a build, a script): no keys, no network, and it writes only in the project. Leaving it, or opening an address, is a
+card. On Linux it is asked for (`SHVIA_SANDBOX=on`). See
+[the runner's README](../claude-runner/README.md#the-sandbox-around-what-nobody-approved-1540).
+
 Since **1.47.18**, a compatible Web page can change approval in an open local Claude
 session. Check [the live approval protocol](../claude-runner/README.md#live-approval)
 before showing the new level. The next tool uses that level even during a turn.

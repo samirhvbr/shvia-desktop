@@ -1,7 +1,7 @@
 {
   "name": "shvia-desktop",
   "private": true,
-  "version": "1.50.9",
+  "version": "1.54.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -20,7 +20,7 @@
     "anna:stage": "node scripts/stage-anna.mjs",
     "traffic-capture:stage": "node scripts/stage-traffic-capture.mjs",
     "pentest:stage": "node scripts/stage-pentest.mjs",
-    "prova:politica": "node --test claude-runner/politica.test.mjs claude-runner/politica-diferencial.test.mjs claude-runner/parada.test.mjs claude-runner/entrada.test.mjs claude-runner/plano.test.mjs claude-runner/orientacao.test.mjs claude-runner/uso.test.mjs claude-runner/ai-memory.test.mjs codex-runner/catalogue.test.mjs codex-runner/protocolo.test.mjs codex-runner/ciclo.test.mjs codex-runner/externo.test.mjs codex-runner/plano.test.mjs codex-runner/orientar.test.mjs codex-runner/plataforma.test.mjs codex-runner/uso.test.mjs codex-runner/atualizar.test.mjs",
+    "prova:politica": "node --test claude-runner/politica.test.mjs claude-runner/politica-diferencial.test.mjs claude-runner/parada.test.mjs claude-runner/entrada.test.mjs claude-runner/plano.test.mjs claude-runner/orientacao.test.mjs claude-runner/uso.test.mjs claude-runner/ai-memory.test.mjs claude-runner/isolamento.test.mjs codex-runner/catalogue.test.mjs codex-runner/protocolo.test.mjs codex-runner/ciclo.test.mjs codex-runner/externo.test.mjs codex-runner/plano.test.mjs codex-runner/orientar.test.mjs codex-runner/plataforma.test.mjs codex-runner/uso.test.mjs codex-runner/atualizar.test.mjs",
     "prova:runner-version": "node claude-runner/claude-runner.mjs --version",
     "runner:sdk-bump": "node scripts/bump-sdk-do-runner.mjs",
     "prova:doc": "node scripts/prova-frescor-da-doc.mjs",
@@ -43,6 +43,7 @@
     "prova:ps1": "node scripts/prova-build-local-ps1.mjs",
     "prova:cd": "node scripts/prova-cd-volta-para-o-projeto.mjs",
     "prova:cartao": "node scripts/prova-o-sim-do-cartao-acontece.mjs",
+    "prova:isolamento": "node scripts/prova-isolamento-do-claude.mjs",
     "prova:instaladores-ps1": "node scripts/prova-instaladores-ps1.mjs",
     "contas": "node scripts/contas-claude.mjs"
   },

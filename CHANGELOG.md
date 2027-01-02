@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.54.0 - What the Claude engine runs with no card is isolated from the person's files (macOS)
+
+- **At Auto, a test, a build or a script ran with the person's keys, files and network.** It now runs in the Agent SDK's sandbox: it writes only in the
+  project and in a temporary folder of its own, does not read SSH keys and other logins, does not change `.git`, the hooks or the files that instruct an
+  agent, and has no network. So does what puts in the project files that the line does not name (`tar x`, `unzip`, `cp -R`). `git`, `gh`, `docker ps` and what
+  else does only what its line says run as before, and so does what a card approved, and all of Full.
+- **New cards at Auto**, which the page never answers by itself: to run a program outside, after it failed in there; to open an address
+  (`registry.npmjs.org`); both good until the session ends. And for a `git add` that would take another repository lying in the project.
+- Swift, Xcode and the simulator do not work in there. They are asked about before the attempt, once for the session.
+- On macOS it is on. `SHVIA_SANDBOX=off`, or `sandbox = "off"` in `anna`'s config, turns it off. On Linux it is off until asked for, because there the SDK
+  leaves empty files in the project while a command runs. Windows has none.
+- A `git commit` in a project whose git hook calls a script of the project, or `lint-staged`, asks once for the session: an isolated test could have changed
+  what the hook runs. A hook of plain shell asks nothing.
+- What it does not cover is in ADR-056 and in the runner's README. One that matters: on macOS the services of this machine on `127.0.0.1` stay open.
+- `prova:isolamento` measures it with the real runner and SDK, on a Mac (`claude-sandbox.yml`) and on Linux.
+
 ## 1.50.9 - A Codex that closes as soon as it opens is reported, instead of ending without a word
 
 When the `codex` app-server was gone before the runner wrote its first line,
