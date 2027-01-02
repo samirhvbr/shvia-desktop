@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.50.13 - The tests read the answers of the Pentest engine that ships, and CI fails when they do not
+
+The Desktop reads the Pentest engine's answers strictly, and its tests do it
+over samples of real ones. Those were from engines 1.2.21 to 1.2.49, and the app
+ships 1.2.60.
+
+The six samples now come from the pinned 1.2.60. Nothing broke: model rows had
+gained two cache fields, and the live answer had lost a field nobody read.
+`npm run prova:pentest` fails when the pin moves and the samples do not.
+`scripts/pentest_samples.py` renews them.
+
 ## 1.50.9 - A Codex that closes as soon as it opens is reported, instead of ending without a word
 
 When the `codex` app-server was gone before the runner wrote its first line,
