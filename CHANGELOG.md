@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.50.12 - Publishing one platform keeps the updates of the others
+
+`release.json` had one version for everything, so a new version started it over
+with the platform being published. Until the others were published too, they
+were offered no update, security fixes included.
+
+Each platform now has its own version and date in it, and a publish changes
+only its own. The server already reads them (SHVIA-WEB 2.114.154). The preview
+before the upload shows the others as preserved.
+
+With `SHVIA_PUBLISH_SEM_MESCLAR=1`, and on a first publish, the `release.json`
+left by an earlier build is dropped too, so its platforms are not published as
+if they were on the server.
+
 ## 1.50.11 - A search by the Claude engine's Grep leaves protected files out, or asks
 
 `Grep` was released at every level, Manual and Plan included, if its folder was

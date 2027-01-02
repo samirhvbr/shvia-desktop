@@ -657,22 +657,29 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    `scp` de um diretório só perde exatamente o arquivo que o updater baixa
    (aconteceu em 28/07/2026). Artefato declarado no manifesto e ausente no disco
    **aborta** a publicação em vez de subir um manifesto quebrado.
-2. **O manifesto publicado é baixado ANTES de gerar o novo**, para o merge de
-   plataformas acontecer sozinho. Sem isso, publicar do macOS apaga a entrada do
-   Windows que estava no servidor, e o sintoma é nenhum: build passa, endpoint
-   responde, e só os usuários de Windows param de receber update. Isso substitui o
-   passo manual de "copiar o `release.json` de uma máquina para a outra".
+2. **The published manifest is downloaded BEFORE the new one is generated**, so the other
+   platforms stay in it. Without this, a macOS publish drops the Windows entry from the server
+   with no symptom: the build passes, the endpoint answers, and only Windows users stop getting
+   updates. It replaces the manual "copy `release.json` from one machine to the other".
 
-   **Since 1.46.14 the publish says when it does NOT merge, and shows the impact before the upload.**
-   The download merges only when the published manifest is the same version as this build. A new
-   version starts the manifest over with this platform alone, and every other platform is offered
-   nothing until it publishes that version too. The Mac publish of 1.46.7 replaced a 1.46.2
-   manifest that had macOS and Linux. From then on the server answered `204` to every Linux
-   install, including those below 1.46.2, which had been offered 1.46.2. The log had said
-   "o manifesto novo mescla em cima disto".
-   - The line after the download now says which of the two happens: same version, merged; or a
-     new version, starting over with nothing of the published one kept. `release-manifest.mjs`
-     names the platforms it drops when it starts over.
+   **Since 1.50.12 each platform has its own version in the manifest**, as
+   `platforms.<p>.version` and `platforms.<p>.generated_at`. Publishing one platform changes only
+   that one, and the others stay on offer at the version they published. The server reads the
+   platform's version first since shvia-web 2.114.154. The manifest's own `version` is the one
+   published last.
+
+   Until then a new version started the manifest over with this platform alone, and every other
+   platform was offered nothing until it published that version too. The Mac publish of 1.46.7
+   replaced a 1.46.2 manifest that had macOS and Linux. From then on the server answered `204` to
+   every Linux install, including those below 1.46.2, which had been offered 1.46.2.
+
+   **What keeps an older offer valid is that its files stay on the server.** A publish only adds
+   files there, and the names carry the version. The exception is the Mac's `ShvIA.app.tar.gz`,
+   which only a Mac publish replaces, together with its entry. Do not delete a package that
+   `release.json` still lists.
+
+   **Since 1.46.14 the publish shows the impact before the upload.**
+   - The line after the download says which version each platform has published.
    - Between the manifest and the upload, `scripts/publish-impact.mjs` compares the published
      manifest, as `fetch_remote_manifest` kept it (`src-tauri/target/release.published.json`),
      with the `release.json` about to go up. It uses the server's own rule (shvia-web
@@ -691,9 +698,8 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      only. When it cannot be read, the preview says the impact on the other platforms is unknown.
      A failed read without that variable still aborts the publish, before the preview, as since
      1.6.20.
-   - The preview never stops the publish and never changes `release.json`: the format,
-     signatures, checksums and the merge rule are the same. Refusing a partial publish is a
-     separate decision.
+   - The preview never stops the publish and never changes `release.json`. Refusing a partial
+     publish is a separate decision.
    - **Since 1.46.15 only a manifest this run generated is compared.** `release-manifest.mjs`
      writes a receipt as its last step (`src-tauri/target/release-manifest.receipt.json`): the
      run's id that `build-local.sh` sets, a status (`ok`, or `no-artifacts` when it wrote nothing)
@@ -730,7 +736,7 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
      only the merge, never this check. Unchanged:
      - a partial publish with a valid manifest goes through, and the loss of a platform stays
        information;
-     - other platforms' entries kept by a same-version merge are only checked for completeness,
+     - the other platforms' entries are only checked for completeness,
        since their files are not on this machine;
      - local builds without `--publish` and the reuse path (it regenerates `release.json` in the same
        run) work as before;
@@ -895,7 +901,8 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    the server's manifest with one holding only this platform — the loss above, triggered by
    a flaky network. Only HTTP 200 (merge) and 404 (first publish ever) are trusted now. To
    discard the published manifest on purpose: `SHVIA_PUBLISH_SEM_MESCLAR=1 ./build-local.sh
-   --publish`. Proven by `npm run prova:manifesto` (a local HTTP server, the real function).
+   --publish`. That also drops the `release.json` an earlier build left at the root, since 1.50.12.
+   Proven by `npm run prova:manifesto` (a local HTTP server, the real function).
 
    **E o merge é por ARTEFATO, não por plataforma (1.1.19).** "Uma máquina por
    plataforma" deixou de valer no Linux: a Arch gera o `.pkg.tar.zst` (`makepkg`,
@@ -904,8 +911,8 @@ Três coisas que o passo manual não fazia, e cada uma corresponde a um erro rea
    o mesmo sintoma nenhum do caso acima, só que um nível abaixo e mais difícil de
    ver, porque as duas máquinas escrevem em `linux`. Agora as entradas se acumulam
    por nome de arquivo dentro da versão, o build atual sempre vence no rehash, e o
-   log diz quais artefatos foram **preservados** de outra máquina. Versão nova
-   continua descartando o manifesto inteiro — nada de outra release sobrevive.
+   log diz quais artefatos foram **preservados** de outra máquina. A new version still
+   replaces everything this platform had: no file of another release stays in its entry.
 3. **Verificação pela URL pública, não pelo diretório.** Confere o `sha256` do
    artefato assinado baixando-o de verdade — é o que pega upload truncado, cujo
    sintoma seria falha de assinatura sem explicação.
@@ -1143,9 +1150,10 @@ staging on that path refuses it before compiling. The capture sidecar must be st
 
 Para forçar: `--force`, ou apague `src-tauri/target/release/bundle`.
 
-> **Windows:** o `build-local.ps1` ainda **não** tem o `--publish` — publique à mão
-> lá, mandando o `-setup.exe`/`.msi` **e** o `release.json`, e confira o `sha256`
-> pela URL pública antes de confiar.
+> **Windows:** `build-local.ps1` has no `--publish` yet, so publish by hand. **Before the build**,
+> download the published `release.json` to the repository root: what it lists is what keeps the
+> other platforms on offer. Then send the `-setup.exe`/`.msi` **and** the `release.json`, and check
+> the `sha256` through the public URL before trusting it.
 
 ### Windows — no code-signing certificate, by decision
 
