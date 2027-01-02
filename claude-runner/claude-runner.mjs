@@ -273,6 +273,9 @@ function denyDecision(reason) {
   return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } };
 }
 
+// What the model is told when a search ran without the protected files, so that "no matches" is not taken for the whole project.
+const SEARCH_NOTE = "Protected files (.env, keys, credentials, .git) were left out of this search. To search one, name it in `path`: the person is asked.";
+
 // PreToolUse hook — a POLÍTICA inteira do Modo Code. Roda antes de CADA tool,
 // bypassa allow-rules. Leitura = allow; o resto vira gate_request e BLOQUEIA
 // até a decisão do card. Usa o tool_use_id REAL (casa com o tool_result).
@@ -330,9 +333,6 @@ async function julgarChamada(input) {
   }
   return gate(id, toolName, toolInput, motivo, politica);
 }
-
-// What the model is told when a search ran without the protected files, so that "no matches" is not taken for the whole project.
-const SEARCH_NOTE = "Protected files (.env, keys, credentials, .git) were left out of this search. To search one, name it in `path`: the person is asked.";
 
 // The calls that the person approved in a card, by tool_use_id.
 const aprovadas = new Set();
