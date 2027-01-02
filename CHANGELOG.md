@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.50.8 - On Linux the quick window opens centered the first time too
+
+The first time it was opened after the app started, its left edge was on the
+middle of the screen: at x 800 of 1600, and not at 540. Hidden and opened again
+it went to the right place. GTK only knows a window's frame after showing it
+once, so its outer size was 0 x 0 when the place was calculated. The size of the
+content, which is right from the start, is now used until then.
+
+`scripts/medir-links.sh` also checks that place in the real app, and fails on
+1.50.7. macOS and Windows already know the size before showing the window.
+
 ## 1.50.7 - A shvia:// link opens its window on Linux instead of freezing the app
 
 With the app open on Linux, a link that opens a window (`shvia://chat`,
