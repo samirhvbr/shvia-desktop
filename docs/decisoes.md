@@ -2547,7 +2547,7 @@ is the system's own shortcut settings bound to `xdg-open shvia://rapida`. That i
 - The scheme is registered by the installers (`.deb`, `.rpm`, MSI, NSIS, the macOS bundle). An
   AppImage registers itself at start (`register_all`), since nothing installed it.
 
-### How to check it (not yet done on a running app)
+### How to check it (only step 4 was done on a running app, and on Linux)
 
 1. `Ctrl+Shift+Espaço` over another app → the window shows on that screen; again → it hides;
    click another app, press it → it comes forward (it does not hide).
@@ -2556,7 +2556,11 @@ is the system's own shortcut settings bound to `xdg-open shvia://rapida`. That i
    use, and a notice says so.
 4. `xdg-open 'shvia://chat?q=resuma%20isto'` (Linux), `start shvia://chat?q=oi` (Windows),
    `open 'shvia://chat?q=oi'` (macOS) → a new window at the chat, the text in the composer, not
-   sent. `shvia://configuracoes/github` → the GitHub settings pane.
+   sent. `shvia://configuracoes/github` → the GitHub settings pane. On Linux,
+   `scripts/medir-links.sh` does this by itself, and checks that the quick window opens centered
+   (until 1.50.8 it did not, the first time). Until 1.50.7 a link that opens a window froze the
+   app there: it arrives on the D-Bus thread, and restoring the window from that thread waited for
+   the main one, which waited for it. So a link and a second start are served on the main thread.
 5. With "Fechar mantém rodando" off, open the quick window, then close the main window → the app
    ends (it does not keep running with the quick window hidden).
 

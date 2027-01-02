@@ -1164,8 +1164,15 @@ pub(crate) fn build_shvia_window(
         // The quick window is placed on the pointer's screen at every show (`rapida.rs`), and
         // shown only when summoned: nothing to restore, and nothing to show now.
         if !e_rapida {
-            let _ = win.restore_state(StateFlags::all());
-            let _ = win.show();
+            // Always on the main thread. The plugin holds a lock while it asks that thread for the
+            // window's size, and that thread wants the same lock to announce the new window. On
+            // Linux a `shvia://` link arrives on the D-Bus thread: the two waited for each other,
+            // and the whole app froze.
+            let window = win.clone();
+            let _ = app.run_on_main_thread(move || {
+                let _ = window.restore_state(StateFlags::all());
+                let _ = window.show();
+            });
         }
     }
 
@@ -1494,7 +1501,9 @@ pub fn run() {
         // there is none. There can be none while the app runs: the agent's browser is not one of
         // the app's windows (1.45.5), and with "fechar mantém rodando" off it keeps the app alive
         // after the last ShvIA window closed.
-        tray::mostrar(app);
+        // On the main thread, as `on_open_url` below and for the same reason.
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || tray::mostrar(&handle));
     }));
     let builder = builder
         // Remote pages have no opener IPC capability. Its default click script
@@ -1821,7 +1830,14 @@ pub fn run() {
                     let _ = app.deep_link().register_all();
                 }
                 let handle = app.handle().clone();
-                app.deep_link().on_open_url(move |evento| ao_abrir_links(&handle, evento.urls()));
+                // Served on the main thread. On Linux a link arrives on the D-Bus thread, where creating
+                // a window or reading its state waits for the main one. If the app was quitting at that
+                // moment, the main thread was waiting for the D-Bus one to release the instance's name:
+                // the app froze instead of ending, and every later start hung on it.
+                app.deep_link().on_open_url(move |evento| {
+                    let (app, links) = (handle.clone(), evento.urls());
+                    let _ = handle.run_on_main_thread(move || ao_abrir_links(&app, links));
+                });
                 if let Ok(Some(links)) = app.deep_link().get_current() {
                     ao_abrir_links(app.handle(), links);
                 }

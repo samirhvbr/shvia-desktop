@@ -45,6 +45,7 @@ scheme and effective port. Another service on the same hostname does not inherit
   Since 1.50.3 a plan pause requires a rejected Claude plan window or explicit
   Codex plan evidence for that turn. Billing errors keep their original detail.
   Since 1.50.4 each runner reports only the first provider retry per turn.
+- **Command results** (`1.50.5`). A `tool_result` can include a boolean `is_error`. Claude passes the SDK flag through, even for background handoffs. Codex reports an integer `exit_code` when available, or uses the final status for the verdict, also for a file change. A command that was declined, or that never started, has no exit code. A Codex `gate_request` can include `tool_call_id`, the id of the `tool_call` and the `tool_result` it is about. Neither runner interprets printed text. Clients must distinguish missing fields from `false` and zero.
 
 - The app shares ShvIA Web's interface and adds native integration. **Local Code** runs anna,
   Claude Code or Codex beside an authorized folder. **Remote Code** runs through the Web's

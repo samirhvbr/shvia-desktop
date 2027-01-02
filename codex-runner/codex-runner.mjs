@@ -37,8 +37,8 @@
 //     {"type":"model","model","server"}
 //     {"type":"text","delta"}
 //     {"type":"tool_call","id","name","arguments"}
-//     {"type":"tool_result","id","name","bytes","content"}
-//     {"type":"gate_request","id","scope","policy","preview"}   (BLOCKS)
+//     {"type":"tool_result","id","name","bytes","content"} plus is_error and exit_code when known
+//     {"type":"gate_request","id","scope","policy","preview"}   (BLOCKS) plus tool_call_id when known
 //     {"type":"usage","tokens","cost","estimated"}
 //     {"type":"steer_applied","text"}                   the steer went into the turn in flight
 //     {"type":"steer_deferred","text"}                  it could not: the host decides (sends it next)
@@ -220,6 +220,11 @@ child.on("error", (e) => {
   emit(listModels || lerUso ? { erro: mensagem } : { type: "error", message: mensagem });
   process.exit(1);
 });
+
+// Writing to an app-server that is already gone raises `error` on its stdin, before or after `exit`.
+// Without a listener that ended the runner with nothing said to the page. `exit` is what reports the
+// death; the kill is for one that closed its stdin and stayed.
+child.stdin.on("error", () => child.kill());
 
 // The app-server logs to stderr. It is diagnostics, not protocol — forwarding it
 // as `warn` would put Rust log lines in the user's timeline.

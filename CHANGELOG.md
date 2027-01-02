@@ -16,6 +16,75 @@
 - What it does not cover is in ADR-056 and in the runner's README. One that matters: on macOS the services of this machine on `127.0.0.1` stay open.
 - `prova:isolamento` measures it with the real runner and SDK, on a Mac (`claude-sandbox.yml`) and on Linux.
 
+## 1.50.9 - A Codex that closes as soon as it opens is reported, instead of ending without a word
+
+When the `codex` app-server was gone before the runner wrote its first line,
+the write failed with EPIPE, nothing listened for that, and the runner left
+with a stack trace in the log. The page learned only that the engine had ended,
+not why. With a `codex` that exits at once it happened 300 times out of 300.
+Now all 300 say "o app-server do Codex encerrou sem aviso (código 3)", and so
+do the model list and the plan usage. A `codex` that closes its input and stays is ended too, so
+nothing waits for its answer.
+
+It also made the CI fail now and then, in "an app-server that dies before
+answering `initialize`": 3 of 300 runs on a busy machine.
+
+## 1.50.8 - On Linux the quick window opens centered the first time too
+
+The first time it was opened after the app started, its left edge was on the
+middle of the screen: at x 800 of 1600, and not at 540. Hidden and opened again
+it went to the right place. GTK only knows a window's frame after showing it
+once, so its outer size was 0 x 0 when the place was calculated. The size of the
+content, which is right from the start, is now used until then.
+
+`scripts/medir-links.sh` also checks that place in the real app, and fails on
+1.50.7. macOS and Windows already know the size before showing the window.
+
+## 1.50.7 - A shvia:// link opens its window on Linux instead of freezing the app
+
+With the app open on Linux, a link that opens a window (`shvia://chat`,
+`shvia://configuracoes/<section>`) froze the whole app, and every later start
+hung too. It has been so since 1.26.2 at least.
+
+The link arrives on the D-Bus thread. There, restoring the new window's place
+held a lock while it asked the main thread for the window's size, and the main
+thread waited for that lock to announce the same window. Restoring and showing
+a window now always happen on the main thread. A second start that rebuilds
+the main window took the same path and is covered too. On macOS and Windows a
+clicked link already reaches the app on the main thread.
+
+Quitting while a link arrives could freeze the app as well: the main thread
+waited for D-Bus to release the instance's name, and the D-Bus thread waited
+for the main one to open the window. A link and a second start are now served
+on the main thread. Of 30 exits 30 to 59 ms after the link, 3 froze with the
+chat and 20 with the quick window. Now none does.
+
+`scripts/medir-links.sh` opens the real app and sends it every kind of link. In
+1.50.6 no window opens and nothing answers afterwards. Now each link opens its
+window where it was left, and the second start ends in about 70 ms.
+
+## 1.50.6 - Update zbus to 5.19.3, for an advisory about a deadlock this app could not hit
+
+`cargo deny` fails on any push since RustSec listed RUSTSEC-2026-0752 on
+31/12/2026. The deadlock stops a D-Bus service that registers, removes or looks
+up objects while it answers a call. On Linux the app offers one service, the
+single instance: it registers its only object at start, and its only method
+just calls the app back.
+
+Only `zbus` and `zbus_macros` move in the lock. The new version rewrites how a
+service keeps its objects, so the single instance was tried again with the real
+app: a second launch goes to the open window in 48 ms.
+
+## 1.50.5 - Report command and file outcomes from Claude and Codex
+
+The runners pass the engine's error flag and any known command exit code to Code.
+A file change that Codex refused or could not write is reported as an error too.
+A command that Codex could not start has no exit code: its -1 is not one.
+A Codex approval names the tool call it is about, so that a page can show the
+result on the card that was approved. The native replay log keeps the original
+event. Using the new fields requires a Web client that reads them. Older pages
+keep their existing labels.
+
 ## 1.50.4 - Show one provider retry warning per Code turn
 
 Claude and Codex show the first retry warning in each turn. Later attempts

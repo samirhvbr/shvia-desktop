@@ -32,7 +32,7 @@
 //     {"type":"model","model","server"}
 //     {"type":"text","delta"}
 //     {"type":"tool_call","id","name","arguments"}
-//     {"type":"tool_result","id","name","bytes","content"}
+//     {"type":"tool_result","id","name","bytes","content"} plus is_error when reported
 //     {"type":"gate_request","id","scope","policy","preview"}   (BLOQUEIA)
 //     {"type":"stop_request","id","iteration","last","reason"}  (BLOQUEIA; só com --parada host)
 //     {"type":"usage","tokens","cost","estimated"}
@@ -590,6 +590,7 @@ function traduzirMensagem(message, estado, modelo) {
           eventos.push({
             type: "tool_result",
             id: block.tool_use_id,
+            ...(typeof block.is_error === "boolean" ? { is_error: block.is_error } : {}),
             name: "",
             bytes: Buffer.byteLength(content),
             content,

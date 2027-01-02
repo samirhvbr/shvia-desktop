@@ -192,3 +192,22 @@ test("a failed Claude result followed by an SDK exception ends the turn once", t
     { type: "error", message: "Server busy" }, { type: "turn_done" },
   ]);
 });
+
+test("Claude forwards each SDK verdict without interpreting the printed text", { timeout: 10000 }, async t => {
+  const { send, next, done } = openClaude(t, "manual", async function* query() {
+    yield { type: "user", message: { content: [
+      { type: "tool_result", tool_use_id: "ok", content: "Exit code 1", is_error: false },
+      { type: "tool_result", tool_use_id: "failed", content: "Permission denied", is_error: true },
+      { type: "tool_result", tool_use_id: "unknown", content: "Exit code 7" },
+    ] } };
+    yield { type: "result", subtype: "success" };
+  });
+  send({ type: "user", text: "run" });
+  for (const [id, content, is_error] of [["ok", "Exit code 1", false], ["failed", "Permission denied", true], ["unknown", "Exit code 7"]]) {
+    assert.deepEqual(await next("tool_result"), {
+      type: "tool_result", id, name: "", content, bytes: Buffer.byteLength(content),
+      ...(is_error === undefined ? {} : { is_error }),
+    });
+  }
+  await done();
+});
