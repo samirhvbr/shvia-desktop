@@ -266,6 +266,12 @@ if can_reuse_build; then printf 'REUSA|%s|%s' "$REUSE_ANNA" "$REUSE_PENTEST"; el
   const comPentest = (extra = {}) => (dir) => ({ NO_PENTEST: 0, ...(typeof extra === "function" ? extra(dir) : extra) });
   const escolhas = [
     { porque: "the run asks for what the bundle was built with", reusa: true },
+    { porque: "another platform published this version last, and the bundle is this platform's older one (1.50.12)", reusa: false,
+      prepara: (d) => {
+        const m = JSON.parse(readFileSync(join(d, "release.json"), "utf8"));
+        m.platforms[plataforma].version = "9.9.8";
+        writeFileSync(join(d, "release.json"), JSON.stringify(m));
+      } },
     { porque: "--bundles deb against a bundle built with every target", vars: () => ({ BUNDLES: "deb" }), reusa: false },
     { porque: "--bundles deb against a bundle built with --bundles deb", vars: () => ({ BUNDLES: "deb" }),
       prepara: (d) => writeFileSync(join(d, "src-tauri/target/release/bundle/.bundles"), "deb\n"), reusa: true },

@@ -17,10 +17,11 @@
 // faria o build do Windows apagar a entrada do macOS — e o D1 leria um manifesto
 // que promete uma plataforma só.
 //
-// A mesma versão é o critério de mesclagem: se o release.json encontrado é de uma
-// versão ANTERIOR, ele é descartado inteiro. Misturar artefatos de versões
-// diferentes no mesmo manifesto é pior que recomeçar, porque o updater baixaria
-// 0.15.0 no macOS e 0.14.0 no Windows achando que são a mesma release.
+// Each platform has its own `version` and `generated_at` (1.50.12), so the others stay at theirs when
+// this one moves on. Until then the version was only the manifest's: a new one dropped every other
+// platform, whose users stopped being offered an update until it was published again. The server
+// reads the platform's version first since SHVIA-WEB 2.114.154. The manifest's own `version` is the
+// one published last, for who reads only that.
 //
 // Node puro, sem dependência — igual ao sync-version.mjs e ao git-sync.mjs.
 //
@@ -246,32 +247,26 @@ const entradas = artefatos
   })
   .sort((a, b) => a.file.localeCompare(b.file));
 
-// ── mescla com o manifesto existente ─────────────────────────────────────────
-let manifesto = { version, generated_at: null, platforms: {} };
+// ── What the other platforms have published stays ────────────────────────────
+const manifesto = { version, generated_at: new Date().toISOString(), platforms: {} };
 
 if (existsSync(MANIFEST)) {
   try {
     const anterior = JSON.parse(readFileSync(MANIFEST, "utf8"));
-    if (anterior?.version === version && anterior?.platforms) {
-      manifesto = anterior;
-    } else if (anterior?.version) {
-      // 1.46.14: say what starting over drops. Until then this line only said "starting over",
-      // and the publish log above it promised a merge: the Mac publish of 1.46.7 dropped Linux.
-      const plats = Object.keys(anterior.platforms ?? {}).join(", ") || "no platform";
-      console.log(
-        `[release-manifest] release.json was ${anterior.version} [${plats}]: starting over for ${version}. ` +
-          `Nothing of ${anterior.version} is kept; the manifest holds only this build's platform (${PLATAFORMA}).`,
-      );
+    for (const [plataforma, release] of Object.entries(anterior?.platforms ?? {})) {
+      // Before 1.50.12 a platform had no version of its own: it was the manifest's.
+      const entrada = { version: anterior.version, generated_at: anterior.generated_at, ...release };
+      if (/^\d+\.\d+\.\d+$/.test(entrada.version) && Array.isArray(entrada.artifacts)) {
+        manifesto.platforms[plataforma] = entrada;
+      } else {
+        // Kept without a version, the server would offer these files as this build's.
+        console.warn(`[release-manifest] ${plataforma} has no version or no artifacts in release.json: not kept.`);
+      }
     }
   } catch {
     console.warn("[release-manifest] release.json ilegível — recomeçando.");
   }
 }
-
-manifesto.version = version;
-// A data é regravada a cada build porque o manifesto é o de "a release 0.15.0
-// como ela está agora", e a última plataforma empacotada é a informação útil.
-manifesto.generated_at = new Date().toISOString();
 
 // ── mescla DENTRO da plataforma, por nome de arquivo ─────────────────────────
 // Trocar `platforms[PLATAFORMA]` inteiro assume "uma máquina por plataforma", e
@@ -284,16 +279,16 @@ manifesto.generated_at = new Date().toISOString();
 // resultante parece íntegro: some um artefato e nada denuncia.
 //
 // A chave é o `file`, e o build ATUAL vence: artefato regerado tem de substituir o
-// hash antigo, nunca conviver com ele. Entrada de outra versão não sobrevive até
-// aqui — o manifesto inteiro é descartado quando a versão muda (acima) —, então o
-// que se acumula é sempre da MESMA release.
-const anteriores = manifesto.platforms[PLATAFORMA]?.artifacts ?? [];
+// hash antigo, nunca conviver com ele. Only files of this same version are kept, so what
+// accumulates is always one release.
+const publicada = manifesto.platforms[PLATAFORMA];
+const anteriores = publicada?.version === version ? publicada.artifacts : [];
 const porArquivo = new Map(anteriores.map((a) => [a.file, a]));
 for (const e of entradas) porArquivo.set(e.file, e);
 const mescladas = [...porArquivo.values()].sort((a, b) => a.file.localeCompare(b.file));
 const preservadas = mescladas.filter((a) => !entradas.some((e) => e.file === a.file));
 
-manifesto.platforms[PLATAFORMA] = { artifacts: mescladas };
+manifesto.platforms[PLATAFORMA] = { version, generated_at: manifesto.generated_at, artifacts: mescladas };
 
 if (flag("--print")) {
   console.log(JSON.stringify(manifesto, null, 2));
@@ -313,6 +308,7 @@ writeReceipt({
 });
 
 const faltando = ["macos", "windows", "linux"].filter((p) => !manifesto.platforms[p]);
+const emOutraVersao = Object.entries(manifesto.platforms).filter(([, r]) => r.version !== version);
 
 console.log(`[release-manifest] ${version} · ${PLATAFORMA}: ${entradas.length} artefato(s) deste build`);
 for (const e of entradas) {
@@ -346,8 +342,9 @@ if (semAssinatura.length === entradas.length) {
 }
 // Dizer o que FALTA é o ponto do manifesto mesclado: sem este aviso, publicar a
 // release com uma plataforma só é um erro silencioso.
+for (const [p, r] of emOutraVersao) console.log(`  ${p} stays at ${r.version}, as it was published.`);
 if (faltando.length > 0) {
   console.log(`  ⚠️ ainda sem artefato: ${faltando.join(", ")} — rode o build nessas máquinas antes de publicar.`);
-} else {
-  console.log("  ✓ as três plataformas estão no manifesto.");
+} else if (emOutraVersao.length === 0) {
+  console.log(`  ✓ as três plataformas estão na ${version}.`);
 }

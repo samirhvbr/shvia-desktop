@@ -2,15 +2,15 @@
 // What a publish does to the update each platform is offered, shown before any upload (1.46.14).
 //
 // ── Why this exists ──────────────────────────────────────────────────────────
-// `release-manifest.mjs` merges this build's platform into the published `release.json` only
-// when both are the SAME version. A new version starts the manifest over, with this build's
-// platform alone: mixing two versions under one `version` would make the updater download one
-// release on macOS and another on Linux as if they were the same. That rule stays.
-//
-// What was missing is saying so before the upload. The Mac publish of 1.46.7 replaced a 1.46.2
+// Until 1.50.12 a new version started the manifest over, with this build's platform alone, and the
+// other platforms stopped being offered an update. The Mac publish of 1.46.7 replaced a 1.46.2
 // manifest that had macOS and Linux. From then on the server answered 204 to every Linux
 // install, including those below 1.46.2, which had been offered 1.46.2 until then. The log
 // said "the new manifest merges on top of this" and listed nothing that would be lost.
+//
+// Since 1.50.12 each platform keeps its own version (`release-manifest.mjs`), so what this shows is
+// that the others are preserved, and what is still lost when the published manifest is discarded on
+// purpose, when this build is older, or when it has fewer formats.
 //
 // ── What it compares ─────────────────────────────────────────────────────────
 // The manifest published before this publish (the copy `build-local.sh` keeps when it
@@ -344,8 +344,7 @@ export function render(rows, context) {
     out.push("    Same version: this build's platform was merged into the published manifest, and the others are kept.");
   } else {
     out.push(`    The ${pub}; the ${cand}.`);
-    out.push(`    A new version STARTS THE MANIFEST OVER: nothing of ${pubVersion ?? "the published version"} is kept, and only the`);
-    out.push(`    platforms below with ${candVersion} stay on offer.`);
+    out.push("    Only this build's platform changes: every other one stays at the version it has published.");
   }
   if (context.unverified) out.push("    (Compared by hand: the candidate was not checked against a generation receipt.)");
   out.push("");

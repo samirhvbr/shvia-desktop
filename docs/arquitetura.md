@@ -371,10 +371,10 @@ not bundle that sidecar.
     for publication. See [build.md](build.md) for the exact per-platform checks.
 - **Checksums e manifesto** (item D9, `scripts/release-manifest.mjs`): um `.sha256`
   ao lado de cada instalador e o **`release.json`** na raiz, que é o manifesto que o
-  update server reads. Within one version it **merges** by platform (one build per machine
-  means overwriting would drop the other OSes' entries) and **says which are missing**. A new
-  version starts it over with the building platform alone; since 1.46.14 a `--publish` shows,
-  before the upload, which platforms lose the update they are offered today
+  update server reads. It **merges** by platform (one build per machine
+  means overwriting would drop the other OSes' entries), each one at its own version since
+  1.50.12, and **says which are missing**. Since 1.46.14 a `--publish` shows, before the upload,
+  which platforms would lose the update they are offered today
   (`scripts/publish-impact.mjs`). O hash é calculado **depois** de assinar, porque assinar altera os bytes.
   `release.json` é **gitignorado**: artefato de build, não fonte. Ver
   [ADR-020](decisoes.md#adr-020--checksums-e-releasejson-saem-do-build-local-assinatura-no-windows).

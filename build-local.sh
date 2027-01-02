@@ -92,11 +92,10 @@
 #   - O `.sig` NÃO sobe, e é de propósito: o conteúdo dele já está embutido no
 #     release.json (campo `signature`), que é de onde o servidor lê.
 #   - BEFORE generating the manifest, the script DOWNLOADS the published release.json to
-#     the repository root. Within the same version this is what merges the platforms: without
-#     it, a macOS publish would drop the Windows entry from the server and Windows users would
-#     stop getting updates with NO SYMPTOM in the build. A NEW version does not merge: the
-#     manifest starts over with this platform alone (release-manifest.mjs), and every other
-#     platform is offered nothing until it publishes that version too.
+#     the repository root. This is what keeps the other platforms: without it, a macOS publish
+#     would drop the Windows entry from the server and Windows users would stop getting updates
+#     with NO SYMPTOM in the build. Since 1.50.12 a new version keeps them too: each platform has
+#     its own version in the manifest (release-manifest.mjs) and stays at the one it published.
 #   - BEFORE the upload, the impact on each platform's updates is printed (1.46.14,
 #     scripts/publish-impact.mjs): the version offered today and after, per platform and
 #     format, and every update that would be lost. It informs; it does not block.
@@ -159,10 +158,10 @@
 # Saída: src-tauri/target/release/bundle/ (+ um .sha256 ao lado de cada instalador)
 #        release.json na raiz — o manifesto que o auto-update (D1) vai ler.
 #
-# Within one version, release.json is MERGED, not overwritten: each OS is packaged on a
-# different machine and none sees the others' artifacts, so the Windows build must not drop
-# the macOS entry. A new version starts it over with this platform alone. The script says
-# which platforms are still missing, and a --publish shows what each platform loses.
+# release.json is MERGED, not overwritten: each OS is packaged on a different machine and none
+# sees the others' artifacts, so the Windows build must not drop the macOS entry. Each platform
+# keeps its own version. The script says which platforms are missing or at another version, and
+# a --publish shows what each platform loses.
 #
 # Obs.: o 1º build compila o Rust inteiro (~minutos); os próximos são incrementais.
 set -euo pipefail
@@ -1155,7 +1154,7 @@ check_updater_key() {
 # do updater é `ShvIA.app.tar.gz`, SEM versão no nome. A identidade dele vem do
 # `sha256` gravado no release.json pelo build que o produziu. Então o teste é:
 #
-#   1. release.json existe e é da versão de version.md;
+#   1. release.json exists and has THIS platform at version.md's version;
 #   2. todo artefato que ele declara para ESTA plataforma existe no disco;
 #   3. o sha256 de cada um ainda confere — é isto que prova que o arquivo sem
 #      versão no nome é o desta versão, e não sobra de um build anterior;
@@ -1171,9 +1170,13 @@ can_reuse_build() {
 
   local ver_disco ver_manifesto
   ver_disco="$(tr -d ' \t\n\r' < version.md)"
+  # The platform's own version (1.50.12): the manifest's may be the one another platform published last.
   ver_manifesto="$(node -e '
-    try { console.log(JSON.parse(require("fs").readFileSync("release.json","utf8")).version || ""); }
-    catch { console.log(""); }
+    try {
+      const m = JSON.parse(require("fs").readFileSync("release.json","utf8"));
+      const p = {darwin:"macos", linux:"linux", win32:"windows"}[process.platform];
+      console.log(m.platforms?.[p]?.version ?? m.version ?? "");
+    } catch { console.log(""); }
   ')"
   if [ -z "$ver_manifesto" ] || [ "$ver_disco" != "$ver_manifesto" ]; then
     return 1
@@ -1322,10 +1325,11 @@ PUBLISHED_MANIFEST_STATE="unknown"
 # never removed by the next run.
 PUBLISH_STAGE="src-tauri/target/publish-stage/$MANIFEST_RUN_ID"
 
-# Downloads the ALREADY PUBLISHED release.json to the root, so release-manifest.mjs merges this
-# machine's platform on top of it when both are the same version. With a new version it is
-# discarded there, and the manifest starts over with this platform alone; the copy kept here
-# is what publish_impact_preview compares against.
+# Downloads the ALREADY PUBLISHED release.json to the root, so release-manifest.mjs puts this
+# machine's platform on top of it and keeps the others, each at its own version. The copy kept
+# here is what publish_impact_preview compares against. When there is nothing to keep (a first
+# publish, or the published one discarded on purpose), the release.json an earlier build left at
+# the root goes too: its other platforms would be published as if they were on the server.
 #
 # Sem este passo, o fluxo "cada SO numa máquina" perde entradas: o macOS publica
 # um manifesto só-macOS, e a entrada do Windows que estava no servidor desaparece.
@@ -1397,6 +1401,7 @@ fetch_remote_manifest() {
       esac
       rm -f "$copia" 2>/dev/null || true
     fi
+    rm -f release.json
     return 0
   fi
   local tmp; tmp="$(mktemp)"
@@ -1407,7 +1412,7 @@ fetch_remote_manifest() {
     recomecar)
       echo "    (nenhum manifesto publicado em $url — primeira publicação, nada a mesclar)"
       PUBLISHED_MANIFEST_STATE="none"
-      rm -f "$tmp"; return 0 ;;
+      rm -f "$tmp" release.json; return 0 ;;
     *)
       echo "" >&2
       echo "  ✗ NÃO CONSEGUI LER o manifesto publicado (curl=$rc, HTTP ${http:-?})." >&2
@@ -1423,20 +1428,12 @@ fetch_remote_manifest() {
     rm -f "$tmp"; return 1
   fi
   guarda_copia_do_publicado "$tmp" || true
-  # 1.46.14: the sentence says what release-manifest.mjs will do with this file. Until then it
-  # always said "the new manifest merges on top of this", also when the version changed and the
-  # manifest started over with this platform alone (the Mac publish of 1.46.7, which dropped Linux).
-  local versao_local=""
-  if [ -f version.md ]; then versao_local="$(tr -d '[:space:]' < version.md)"; fi
   # shellcheck disable=SC2016  # `${...}` aqui é template literal de JS, não de bash
   local resumo; resumo="$(node -e '
     const m = JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));
-    const v = process.argv[2] || "";
-    const head = `published today: ${m.version} [${Object.keys(m.platforms || {}).join(", ") || "no platform"}]`;
-    if (!v) process.stdout.write(head);
-    else if (m.version === v && m.platforms) process.stdout.write(`${head}. Same version as this build: its platform is merged on top, and the others are kept.`);
-    else process.stdout.write(`${head}. This build is ${v}: the manifest STARTS OVER with this platform alone, and nothing of ${m.version} is kept. The impact on each platform is shown before the upload.`);
-  ' "$tmp" "$versao_local")"
+    const plats = Object.entries(m.platforms || {}).map(([p, r]) => `${p} ${r?.version ?? m.version}`);
+    process.stdout.write(`published today: ${plats.join(", ") || "no platform"}. This build goes on top, and the others stay as they are.`);
+  ' "$tmp")"
   mv "$tmp" release.json
   echo "    $resumo"
 }
@@ -1592,7 +1589,7 @@ publish_release() {
   # from the bytes that were checked. The list below is those copies, so nothing can change between
   # the check and the scp, nor before the GitHub Release attachment. A missing file, a wrong size or
   # checksum, or a file that is not the one declared refuses the publish here, before any upload.
-  # Other platforms' entries (a same-version merge) are not looked for: they do not go up from here.
+  # The other platforms' entries are not looked for: their files do not go up from here.
   # Until 1.46.15 the list came from a `find` by name, and the files were sent as they were.
   if ! lista="$(node scripts/publish-impact.mjs --stage-publish "$PUBLISH_STAGE" --candidate release.json \
        --run-id "${MANIFEST_RUN_ID:-none}" --generation-exit "${MANIFEST_GEN_STATUS:-unknown}")"; then

@@ -690,11 +690,13 @@ so a navigation between the load event and evaluation does not transfer capabili
   D1 leria um manifesto que promete uma plataforma só. Cada build atualiza apenas a
   sua e preserva as outras, e o script **diz quais faltam** — sem esse aviso,
   publicar uma release com uma plataforma só é erro silencioso.
-- **Versão diferente descarta o manifesto inteiro.** Misturar artefatos de versões
-  no mesmo `release.json` é pior que recomeçar: o updater baixaria 0.15.0 no macOS e
-  0.14.0 no Windows achando que são a mesma release. Pelo mesmo motivo o script
-  **ignora artefato que não é da versão atual** — pego rodando, um
-  `ShvIA_0.8.2.dmg` esquecido no bundle dir entrou no manifesto da 0.15.0.
+- **Each platform has its own version (amended in 1.50.12).** Until then another version
+  discarded the whole manifest, because it had one version for everything, and the updater would
+  take 0.14.0 on Windows for 0.15.0. The cost was that every publish cut the other platforms'
+  updates, security fixes included, until each one published too. Now each entry carries its
+  `version` and `generated_at`, and the server reads them first. Within a platform the rule
+  stands: the script **ignores an artifact that is not of the current version**. A forgotten
+  `ShvIA_0.8.2.dmg` in the bundle folder once entered the 0.15.0 manifest.
 - **O hash vem DEPOIS de assinar.** Assinatura e `stapler` **alteram os bytes**; um
   sha256 calculado antes descreveria um arquivo que não existe mais, e o updater
   recusaria o download por hash divergente. Nos dois scripts o manifesto é o último
@@ -978,7 +980,7 @@ O macOS mostra o problema: o artefato do updater é `ShvIA.app.tar.gz`, **sem ve
 no nome**. Presença não distingue o build de agora de sobra de um build anterior. A
 identidade vem do `sha256` que o `release.json` gravou, então o teste é:
 
-1. `release.json` existe e é da versão de `version.md`;
+1. `release.json` exists and has this platform at `version.md`'s version;
 2. todo artefato declarado para esta plataforma existe no disco;
 3. o `sha256` de cada um **ainda confere** — é isto que dá identidade ao arquivo sem
    versão no nome;
